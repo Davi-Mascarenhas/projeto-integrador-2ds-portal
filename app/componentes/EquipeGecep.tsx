@@ -37,8 +37,14 @@ type FichaAberta = {
 export default function EquipeGecep() {
   const { dados, carregando, erro } = useConteudoPublico("membros", membros);
   const [ficha, setFicha] = useState<FichaAberta | null>(null);
-  const [ano, setAno] = useState(String(anoDoPortal()));
+  const [anoEscolhido, setAno] = useState<string | null>(null);
   const publicados = dados.filter((item) => item.publicado !== false);
+  const atual = anoDoPortal();
+  // abre a composição antecipada quando ainda não há equipe no ano atual
+  const temEquipeAtual = publicados.some((item) => anoDoRegistro(item, item.criadoEm) === atual);
+  const ano =
+    anoEscolhido ??
+    String(temEquipeAtual ? atual : publicados.find((item) => item.antecipado)?.ano || atual);
   const integrantes = publicados
     .map((item) => {
       const { grupo, titulo, area } = apresentacaoMembro(item);
@@ -67,12 +73,15 @@ export default function EquipeGecep() {
         datas={publicados.map((item) => `${anoDoRegistro(item, item.criadoEm)}-01-01`)}
         alterar={setAno}
       />
+      {publicados.some((item) => item.antecipado && item.ano === Number(ano)) && (
+        <p className="ajuda-busca">Gestão {ano} · composição publicada antecipadamente.</p>
+      )}
       {carregando || erro ? (
         <p role="status">{erro || "Carregando integrantes…"}</p>
       ) : (
         gruposEquipe.map((grupo) => {
           const pessoas = integrantes.filter((item) => item.grupo === grupo.chave);
-          if (grupo.chave === "outros" && !pessoas.length) return null;
+          if ((grupo.chave === "outros" || grupo.chave === "coe") && !pessoas.length) return null;
           return (
             <section
               className="grupo-diretoria-equipe"
@@ -89,7 +98,7 @@ export default function EquipeGecep() {
                     <CartaoIntegrante
                       key={integrante.id ?? `${anoRegistro}-${integrante.nome}-${integrante.cargo}`}
                       integrante={integrante}
-                      ano={ano === "todos" ? anoRegistro : undefined}
+                      ano={ano === "todos" || integrante.antecipado ? anoRegistro : undefined}
                       abrir={setFicha}
                     />
                   ))}

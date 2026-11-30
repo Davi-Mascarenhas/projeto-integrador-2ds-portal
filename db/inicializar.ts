@@ -21,6 +21,7 @@ import {
   arquivarCiclosEscolares,
 } from "./ciclos-anuais";
 import { prepararHistoricoPublicacao } from "./estrutura-publicacao";
+import { prepararEquipe2027 } from "./equipe-2027";
 
 // guarda uma única inicialização em andamento
 let tarefaInicializacao: Promise<void> | null = null;
@@ -323,6 +324,7 @@ async function prepararBanco() {
   await prepararAnosEscolares(d1);
   await prepararDetalhesEscolares(d1);
   await prepararHistoricoPublicacao(d1);
+  await prepararEquipe2027(d1);
   await carregarMapa2026(d1);
   // atualiza a regra de ocupação e publica os mandatos ativos que já estavam cadastrados
   await d1.batch(

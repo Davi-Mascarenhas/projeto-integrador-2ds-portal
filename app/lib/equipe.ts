@@ -33,7 +33,12 @@ export const gruposEquipe = [
     nome: "Diretoria Plena",
     descricao: "As sete diretorias que cuidam das áreas de atuação do grêmio.",
   },
-  { chave: "outros", nome: "Outras funções", descricao: "Conselhos, comissões e apoio à gestão." },
+  {
+    chave: "coe",
+    nome: "Comissão Eleitoral",
+    descricao: "Integrantes responsáveis pela organização do processo eleitoral do grêmio.",
+  },
+  { chave: "outros", nome: "Outras funções", descricao: "Conselhos e apoio à gestão." },
 ] as const;
 type GrupoEquipe = (typeof gruposEquipe)[number]["chave"];
 const areasExecutivas: Record<string, string> = {
@@ -74,7 +79,7 @@ export function apresentacaoCargo(cargo: CargoPainel): {
     };
   if (chave.startsWith("coe-"))
     return {
-      grupo: "outros",
+      grupo: "coe",
       area: "Comissão Eleitoral",
       titulo: `${cargo.nome.split(" — ")[1]} da Comissão Eleitoral`,
       opcao: cargo.nome,

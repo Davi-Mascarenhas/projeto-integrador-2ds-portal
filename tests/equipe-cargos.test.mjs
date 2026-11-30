@@ -43,6 +43,16 @@ test("as diretorias seguem o estatuto e cada vaga tem uma opção distinta no ca
       .map((cargo) => cargo.chave),
     ["social", "comunicacao", "esportes", "saude", "cultura", "academico", "tecnico"],
   );
+  assert.deepEqual(
+    cargosPainel
+      .filter((cargo) => apresentacaoCargo(cargo).grupo === "coe")
+      .map((cargo) => cargo.chave),
+    ["coe-presidente", "coe-vice-presidente", "coe-secretario", "coe-midia"],
+  );
+  assert.equal(
+    apresentacaoMembro({ cargo: "Secretário", diretoria: "Comissão Eleitoral" }).grupo,
+    "coe",
+  );
   for (const cargo of cargosPainel) {
     const area = apresentacaoCargo(cargo);
     assert.ok(area.titulo && area.area && area.titulo !== area.area);

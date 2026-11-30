@@ -2,6 +2,7 @@ import { anoDoPortal } from "./periodos";
 
 // lê os integrantes publicados sem usar nomes ou dados do registro de senhas
 import { getD1 } from "../../db";
+import { membroAntecipado2027 } from "../../db/equipe-2027";
 import { garantirBanco } from "../../db/inicializar";
 import { ErroJsonInvalido } from "../lib/corpo-json";
 import { enquadramentoDaFoto } from "./foto-equipe";
@@ -16,19 +17,27 @@ import {
   type MembroEquipePresenca,
 } from "../lib/equipe";
 
-type LinhaEquipe = { id: number; dados_json: string };
+type LinhaEquipe = { id: number; tipo: string; dados_json: string; criado_em: string };
 
-export async function listarMembrosEquipe(ano = anoDoPortal()): Promise<MembroEquipePresenca[]> {
+export async function listarMembrosEquipe(
+  ano = anoDoPortal(),
+  incluirAntecipados = true,
+): Promise<MembroEquipePresenca[]> {
   await garantirBanco();
+  const antecipados = incluirAntecipados && ano === anoDoPortal();
   const linhas = await getD1()
     .prepare(
-      "SELECT id, dados_json FROM conteudos WHERE tipo = 'membros' AND publicado = 1 AND CAST(COALESCE(json_extract(dados_json, '$.ano'), substr(criado_em, 1, 4)) AS INTEGER) = ? ORDER BY id",
+      `SELECT id, tipo, dados_json, criado_em FROM conteudos WHERE tipo = 'membros' AND publicado = 1
+       ${antecipados ? "" : "AND CAST(COALESCE(json_extract(dados_json, '$.ano'), substr(criado_em, 1, 4)) AS INTEGER) = ?"} ORDER BY id`,
     )
-    .bind(ano)
+    .bind(...(antecipados ? [] : [ano]))
     .all<LinhaEquipe>();
   return linhas.results.flatMap((linha) => {
     try {
-      const membro = dadosMembroEquipe(linha.id, JSON.parse(linha.dados_json));
+      const dados = JSON.parse(linha.dados_json);
+      const anoDoMembro = Number(dados.ano || linha.criado_em.slice(0, 4));
+      if (anoDoMembro !== ano && !membroAntecipado2027(linha, dados)) return [];
+      const membro = dadosMembroEquipe(linha.id, dados);
       return membro ? [membro] : [];
     } catch {
       return [];
@@ -74,7 +83,7 @@ export async function prepararMembroEquipe(
     delete dados.enquadramentoFoto;
   }
   if (!publicado || cargo.chave === "apoio") return;
-  const ocupante = (await listarMembrosEquipe(Number(dados.ano) || anoDoPortal())).find(
+  const ocupante = (await listarMembrosEquipe(Number(dados.ano) || anoDoPortal(), false)).find(
     (membro) => membro.id !== id && membro.cargoChave === cargo.chave && membro.vaga === vaga.chave,
   );
   if (ocupante)

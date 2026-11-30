@@ -143,6 +143,7 @@ export default function PainelConsulta({
             ? {
                 ...item,
                 arquivadoAno:
+                  item.arquivadoAno ??
                   anoDoRegistro(dadosRegistro(item), String(item.criadoEm || "")) !== anoDoPortal(),
               }
             : item,

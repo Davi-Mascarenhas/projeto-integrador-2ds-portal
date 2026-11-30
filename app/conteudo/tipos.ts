@@ -21,6 +21,7 @@ export const tiposConteudoRemoviveis: readonly TipoConteudo[] = ["cardapios", "c
 export type RegistroBase = {
   ano?: number;
   arquivadoAno?: boolean;
+  antecipado?: boolean;
   id?: number;
   publicado?: boolean;
   criadoEm?: string;
@@ -138,6 +139,7 @@ export type RegistroConteudo<T extends TipoConteudo = TipoConteudo> = {
   titulo: string;
   ano?: number;
   arquivadoAno?: boolean;
+  antecipado?: boolean;
   dados: DadosPorTipo[T];
   publicado: boolean;
   jaPublicado?: boolean;

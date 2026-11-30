@@ -418,7 +418,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
             resultado.item.criadoEm,
           );
           setAnoConteudo(String(ano));
-          setArquivoConteudo(ano !== anoDoPortal());
+          setArquivoConteudo(Boolean(resultado.item.arquivadoAno));
         }
         if (tipo === "cardapios" || tipo === "agenda") {
           mostrarResultado({
@@ -552,12 +552,17 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   const somenteConsulta = !pode(recursoAtual, true);
   const anoAtual = anoDoPortal();
   const itensDaSecao = itens.filter((item) => item.tipo === tipo);
+  const anoDaEquipe =
+    tipo === "membros" &&
+    !itensDaSecao.some((item) => item.publicado && !item.arquivadoAno && item.ano === anoAtual)
+      ? itensDaSecao.find((item) => item.antecipado && item.publicado)?.ano || anoAtual
+      : anoAtual;
   // usa uma escolha única de período para evitar filtros incompatíveis
   const itensDoPeriodo = itensDaSecao.filter((item) => {
     if (!tiposComAno.includes(tipo) && tipo !== "movimentos") return true;
     const anoItem = anoDoRegistro(item.dados as unknown as Record<string, unknown>, item.criadoEm);
     if (tipo === "movimentos") return anoItem === anoAtual;
-    const arquivado = anoItem !== anoAtual || (item.jaPublicado && !item.publicado);
+    const arquivado = item.arquivadoAno || (item.jaPublicado && !item.publicado);
     return arquivoConteudo
       ? arquivado && (anoConteudo === "todos" || anoItem === Number(anoConteudo))
       : !arquivado;
@@ -925,7 +930,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                       setAnoConteudo(String(anoAtual));
                     }}
                   >
-                    Ano atual
+                    {tipo === "membros" ? "Gestão atual" : "Ano atual"}
                   </button>
                   <button
                     className="pev-botao"
@@ -942,14 +947,14 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                 <SeletorAno
                   key={tipo}
                   id="ano-conteudo-painel"
-                  ano={anoConteudo}
+                  ano={arquivoConteudo ? anoConteudo : String(anoDaEquipe)}
                   datas={itensDaSecao.map(
                     (item) =>
                       `${anoDoRegistro(item.dados as unknown as Record<string, unknown>, item.criadoEm)}-01-01`,
                   )}
                   alterar={(ano) => {
                     setAnoConteudo(ano);
-                    if (ano !== String(anoAtual)) setArquivoConteudo(true);
+                    setArquivoConteudo(ano !== String(anoDaEquipe));
                   }}
                   rotuloTodos="Todos os anos arquivados"
                 />
@@ -1148,7 +1153,9 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                         {item.arquivadoAno
                           ? `Arquivo · ${item.ano}`
                           : item.publicado
-                            ? "Publicado"
+                            ? item.antecipado
+                              ? `Publicado · ${item.ano}`
+                              : "Publicado"
                             : item.jaPublicado
                               ? "Arquivado"
                               : "Rascunho"}

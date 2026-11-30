@@ -3,6 +3,7 @@ import { tiposComAno, anoDoRegistro } from "../../conteudo/ciclos";
 import { anoDoPortal } from "../../conteudo/periodos";
 import { getD1 } from "../../../db";
 import { garantirBanco } from "../../../db/inicializar";
+import { membroAntecipado2027 } from "../../../db/equipe-2027";
 import type { TipoConteudo } from "../../conteudo/tipos";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
 import { ErroJsonInvalido, lerObjetoJson } from "../../lib/corpo-json";
@@ -130,7 +131,8 @@ export async function GET(request: Request) {
       tipo === "movimentos"
         ? anoFinanceiro
         : anoPedido || (!mostrarTodos && tiposComAno.includes(tipo) ? anoAtual : null);
-    const ano = anoRecebido === "todos" ? null : anoRecebido;
+    const equipeAtual = tipo === "membros" && !mostrarTodos && !anoPedido;
+    const ano = anoRecebido === "todos" || equipeAtual ? null : anoRecebido;
     // usa a data da publicação para consultar um ano sem apagar o histórico
     const colunaAno = ["projetos", "membros"].includes(tipo)
       ? "CAST(COALESCE(json_extract(dados_json, '$.ano'), substr(criado_em, 1, 4)) AS TEXT)"
@@ -142,6 +144,9 @@ export async function GET(request: Request) {
       .all<LinhaConteudo>();
 
     let itens = resultado.results.map(formatarLinha);
+    if (!mostrarTodos && tipo === "membros")
+      itens = itens.filter((item) => item.ano <= Number(anoAtual) || item.antecipado);
+    if (equipeAtual) itens = itens.filter((item) => !item.arquivadoAno);
     if (!mostrarTodos && (tipo === "agenda" || tipo === "cardapios")) {
       const modulos = await obterModulos();
       const modulo = tipo === "agenda" ? "calendario" : "cantina";
@@ -462,6 +467,9 @@ function validarCorpo(corpo: Record<string, unknown>) {
   // limpa os campos e encontra o título principal
   const entrada = corpo.dados as Record<string, unknown>;
   const dados: Record<string, unknown> = limparObjeto(entrada);
+  // o período e a antecipação são calculados pelo servidor
+  delete dados.antecipado;
+  delete dados.arquivadoAno;
   if (tipo === "agenda" && String(entrada.paginaUrl || "").trim() && !dados.paginaUrl)
     throw new ErroJsonInvalido("Escolha um endereço interno válido para o compromisso.");
   // salva a lista de contatos e substitui o campo antigo quando ela é enviada
@@ -599,13 +607,17 @@ function formatarLinha(linha: LinhaConteudo) {
   if (tiposComAno.includes(linha.tipo)) dados.ano = ano;
   // retira a opção antiga também dos registros já existentes
   if (linha.tipo === "movimentos") delete dados.exemplo;
+  const antecipado = membroAntecipado2027(linha, dados);
   // muda os nomes dos campos para o formato do portal
   return {
     id: linha.id,
     tipo: linha.tipo,
     ano,
     arquivadoAno:
-      (tiposComAno.includes(linha.tipo) || linha.tipo === "movimentos") && ano !== anoDoPortal(),
+      (tiposComAno.includes(linha.tipo) || linha.tipo === "movimentos") &&
+      ano !== anoDoPortal() &&
+      !antecipado,
+    antecipado,
     titulo: linha.titulo,
     dados,
     publicado: Boolean(linha.publicado),

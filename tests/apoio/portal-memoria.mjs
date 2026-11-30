@@ -191,6 +191,7 @@ export async function abrirPortalMemoria({ variaveis = {}, assets = false } = {}
     chamar,
     cookies,
     responder,
+    d1,
     sqlite,
     objetos,
     senhaAdmin: ambiente.ADMIN_PASSWORD,
