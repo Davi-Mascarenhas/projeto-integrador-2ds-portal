@@ -66,7 +66,6 @@ export default function PaginaGestao() {
               <span>{String(indice + 1).padStart(2, "0")}</span>
               <h3>{titulo}</h3>
               <p>{texto}</p>
-              <small>Integrantes a publicar</small>
             </article>
           ))}
         </div>

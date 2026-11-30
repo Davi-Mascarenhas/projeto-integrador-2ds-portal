@@ -4,10 +4,160 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFile, readdir } from "node:fs/promises";
 import { cargosPainel } from "../app/lib/cargos.ts";
-import { dadosMembroEquipe, obterCargoEquipe, vagasDoCargo } from "../app/lib/equipe.ts";
+import {
+  apresentacaoCargo,
+  apresentacaoMembro,
+  dadosMembroEquipe,
+  obterCargoEquipe,
+  vagasDoCargo,
+} from "../app/lib/equipe.ts";
+import {
+  enquadramentoDaFoto,
+  enquadramentoInicial,
+  enquadramentoValido,
+  moverEnquadramento,
+} from "../app/conteudo/foto-equipe.ts";
 import { condicaoVagaLivre } from "../app/conteudo/equipe.ts";
 import { contatosDoMembro, enderecoContatoEquipe } from "../app/conteudo/contatos-equipe.ts";
 import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
+
+test("as diretorias seguem o estatuto e cada vaga tem uma opção distinta no cadastro", () => {
+  const areas = cargosPainel.map(apresentacaoCargo);
+  assert.equal(new Set(areas.map((area) => area.opcao)).size, cargosPainel.length);
+  assert.deepEqual(
+    cargosPainel
+      .filter((cargo) => apresentacaoCargo(cargo).grupo === "executiva")
+      .map((cargo) => cargo.chave),
+    [
+      "presidente",
+      "vice-presidente",
+      "primeiro-secretario",
+      "segundo-secretario",
+      "primeiro-tesoureiro",
+      "segundo-tesoureiro",
+    ],
+  );
+  assert.deepEqual(
+    cargosPainel
+      .filter((cargo) => apresentacaoCargo(cargo).grupo === "plena")
+      .map((cargo) => cargo.chave),
+    ["social", "comunicacao", "esportes", "saude", "cultura", "academico", "tecnico"],
+  );
+  for (const cargo of cargosPainel) {
+    const area = apresentacaoCargo(cargo);
+    assert.ok(area.titulo && area.area && area.titulo !== area.area);
+    assert.deepEqual(
+      apresentacaoMembro({ cargoChave: cargo.chave, cargo: cargo.nome, diretoria: "Equipe" }),
+      { grupo: area.grupo, area: area.area, titulo: area.titulo },
+    );
+  }
+  assert.equal(
+    apresentacaoMembro({ cargo: "Diretora de esportes" }).titulo,
+    "Diretora de esportes",
+  );
+  assert.equal(apresentacaoMembro({ cargo: "Tesouraria" }).grupo, "executiva");
+  assert.equal(
+    apresentacaoMembro({ cargo: "Coordenadora", diretoria: "Diretoria Social" }).grupo,
+    "plena",
+  );
+  assert.equal(dadosMembroEquipe(1, { nome: "Integrante antigo", cargo: "Presidência" }), null);
+  assert.deepEqual(
+    apresentacaoMembro({ cargo: "Titular histórico", diretoria: "Comissão antiga" }),
+    { grupo: "outros", area: "Comissão antiga", titulo: "Titular histórico" },
+  );
+});
+
+test("o recorte segue o arraste em fotos quadradas, retratos e paisagens", () => {
+  assert.deepEqual(enquadramentoDaFoto(undefined), enquadramentoInicial);
+  assert.deepEqual(moverEnquadramento(enquadramentoInicial, 1, 100, 50, 50), enquadramentoInicial);
+  assert.deepEqual(moverEnquadramento(enquadramentoInicial, 2, 100, -25, -1000), {
+    x: 75,
+    y: 50,
+    zoom: 1,
+  });
+  assert.deepEqual(moverEnquadramento(enquadramentoInicial, 0.5, 100, 1000, 25), {
+    x: 50,
+    y: 25,
+    zoom: 1,
+  });
+  assert.deepEqual(moverEnquadramento({ x: 50, y: 50, zoom: 3 }, 1, 100, 1000, -1000), {
+    x: 0,
+    y: 100,
+    zoom: 3,
+  });
+  for (const valor of [
+    null,
+    [],
+    { x: 0, y: 0 },
+    { x: "10", y: 40, zoom: 2 },
+    { x: 101, y: 50, zoom: 1 },
+    { x: 50, y: -1, zoom: 1 },
+    { x: 50, y: 50, zoom: 0 },
+    { x: 0, y: 0, zoom: Infinity },
+  ])
+    assert.equal(enquadramentoValido(valor), false);
+});
+
+test("o portal guarda o título e a miniatura sem mudar a foto nem o cargo das atas", async () => {
+  const portal = await abrirPortalMemoria();
+  const dados = {
+    nome: "Integrante de teste",
+    cargoChave: "esportes",
+    vaga: "diretor-2",
+    cargoExibicao: "Diretora de Esporte e Lazer",
+    fotoUrl: "/foto-da-equipe.jpg",
+    enquadramentoFoto: { x: 10, y: 78.5, zoom: 1.6 },
+  };
+  const api = "/api/conteudo";
+  try {
+    const resposta = await portal.chamar(api, {
+      method: "POST",
+      corpo: { tipo: "membros", publicado: true, dados },
+      esperado: 201,
+    });
+    const { item } = await resposta.json();
+    const salvar = async (campos, esperado = 200) =>
+      (
+        await (
+          await portal.chamar(api, {
+            method: "PUT",
+            corpo: { id: item.id, tipo: "membros", publicado: true, dados: campos },
+            esperado,
+          })
+        ).json()
+      ).item;
+    const publicos = (
+      await (await portal.chamar(api + "?tipo=membros&ano=todos", { jar: new Map() })).json()
+    ).itens;
+    assert.deepEqual(publicos.find((pessoa) => pessoa.id === item.id).dados, item.dados);
+    assert.equal(item.dados.diretoria, "Diretoria de Assuntos de Esporte e Lazer");
+    assert.equal(item.dados.cargo, item.dados.diretoria);
+    assert.equal(item.dados.cargoExibicao, dados.cargoExibicao);
+    assert.equal(item.dados.fotoUrl, dados.fotoUrl);
+    assert.deepEqual(item.dados.enquadramentoFoto, dados.enquadramentoFoto);
+    const presencas = (await (await portal.chamar("/api/equipe-presencas")).json()).itens;
+    assert.equal(presencas.find((pessoa) => pessoa.id === item.id).cargo, item.dados.cargo);
+    await salvar({ ...dados, enquadramentoFoto: { x: 0, y: 100, zoom: 3.1 } }, 400);
+    await salvar({ ...dados, cargoExibicao: "a".repeat(121) }, 400);
+    // permite editar pelo formato anterior sem perder o título e o recorte
+    const antigo = {
+      nome: "Novo nome",
+      cargoChave: "esportes",
+      vaga: "diretor-2",
+      fotoUrl: dados.fotoUrl,
+    };
+    const editado = await salvar(antigo);
+    assert.deepEqual(editado.dados.enquadramentoFoto, dados.enquadramentoFoto);
+    assert.equal(editado.dados.cargoExibicao, dados.cargoExibicao);
+    const trocado = await salvar({ ...antigo, fotoUrl: "/outra-foto.jpg", cargoChave: "social" });
+    assert.deepEqual(trocado.dados.enquadramentoFoto, enquadramentoInicial);
+    assert.equal(trocado.dados.cargoExibicao, "Diretor Social");
+    const semFoto = await salvar({ ...antigo, fotoUrl: "" });
+    assert.equal(semFoto.dados.enquadramentoFoto, undefined);
+  } finally {
+    await portal.fechar();
+  }
+});
 
 test("as vagas da equipe seguem o estatuto e usam somente cargos disponíveis no painel", () => {
   assert.deepEqual(

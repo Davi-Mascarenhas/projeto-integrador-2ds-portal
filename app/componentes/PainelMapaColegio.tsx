@@ -13,6 +13,7 @@ import {
 } from "../mapa/tipos";
 import { confirmarSaida, useAvisoMudancas, type AoMudarEstadoSujo } from "./painel-eventos-comum";
 import { confirmarNoPainel, confirmarPublicacao } from "./confirmacao-painel";
+import { useResultadoPublicacao } from "./ResultadoPublicacao";
 import { dataDoPortal } from "../conteudo/periodos";
 import { rotuloDiasDeAula } from "../mapa/dias-de-aula";
 type ValorFormulario = string | number | boolean | null;
@@ -34,6 +35,7 @@ export default function PainelMapaColegio({
   const [mudou, setMudou] = useState(false);
   const [erro, setErro] = useState("");
   const [sucesso, setSucesso] = useState("");
+  const mostrarResultado = useResultadoPublicacao();
   const [vincularTurma, setVincularTurma] = useState(false);
   const [turmaId, setTurmaId] = useState("");
   useAvisoMudancas(mudou, aoMudarEstadoSujo);
@@ -147,11 +149,13 @@ export default function PainelMapaColegio({
       ))
     )
       return;
+    const vaiPublicar = formulario.ativo && formulario.publicado;
     if (
-      formulario.ativo &&
-      formulario.publicado &&
-      !dados.locais.some((item) => item.id === idEditando && item.ativo && item.publicado) &&
-      !(await confirmarPublicacao(String(formulario.nome)))
+      vaiPublicar &&
+      !(await confirmarPublicacao(String(formulario.nome), {
+        removivel: true,
+        detalhe: "Para excluir a sala, ela precisa estar sem vínculos.",
+      }))
     )
       return;
     setSalvando(true);
@@ -194,9 +198,8 @@ export default function PainelMapaColegio({
       }
       setFormulario(null);
       setMudou(false);
-      setSucesso(
-        "Sala salva. Ela já pode ser escolhida no cadastro de turmas quando estiver ativa e publicada.",
-      );
+      if (vaiPublicar) mostrarResultado(String(formulario.nome));
+      else setSucesso("Sala salva fora do público.");
       await carregar();
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Não foi possível salvar a sala.");

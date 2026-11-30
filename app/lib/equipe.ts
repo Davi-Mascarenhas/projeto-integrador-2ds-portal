@@ -1,5 +1,5 @@
 // usa os mesmos cargos do registro de senhas para compor a equipe
-import { cargosPainel, obterCargo } from "./cargos";
+import { cargosPainel, obterCargo, type CargoPainel } from "./cargos";
 
 export type VagaEquipe = { chave: string; nome: string };
 export type MembroEquipePresenca = {
@@ -21,6 +21,73 @@ const diretoriasDuplas = new Set([
   "academico",
   "tecnico",
 ]);
+
+export const gruposEquipe = [
+  {
+    chave: "executiva",
+    nome: "Diretoria Executiva",
+    descricao: "Presidência, vice-presidência, secretaria e tesouraria.",
+  },
+  {
+    chave: "plena",
+    nome: "Diretoria Plena",
+    descricao: "As sete diretorias que cuidam das áreas de atuação do grêmio.",
+  },
+  { chave: "outros", nome: "Outras funções", descricao: "Conselhos, comissões e apoio à gestão." },
+] as const;
+type GrupoEquipe = (typeof gruposEquipe)[number]["chave"];
+const areasExecutivas: Record<string, string> = {
+  presidente: "Presidência",
+  "vice-presidente": "Vice-presidência",
+  "primeiro-secretario": "Secretaria",
+  "segundo-secretario": "Secretaria",
+  "primeiro-tesoureiro": "Tesouraria",
+  "segundo-tesoureiro": "Tesouraria",
+};
+
+// usa a mesma vaga do painel e separa o nome da área do título da pessoa
+export function apresentacaoCargo(cargo: CargoPainel): {
+  grupo: GrupoEquipe;
+  area: string;
+  titulo: string;
+  opcao: string;
+} {
+  const chave = cargo.chave;
+  if (diretoriasDuplas.has(chave))
+    return {
+      grupo: "plena",
+      area: cargo.nome,
+      titulo: cargo.nome.replace(/^Diretoria/, "Diretor"),
+      opcao: cargo.nome,
+    };
+  const area = areasExecutivas[chave];
+  if (area) {
+    const opcao = area === "Secretaria" || area === "Tesouraria" ? `${area} · ${cargo.nome}` : area;
+    return { grupo: "executiva", area, titulo: cargo.nome, opcao };
+  }
+  if (chave.startsWith("conselho-fiscal-"))
+    return {
+      grupo: "outros",
+      area: "Conselho Fiscal",
+      titulo: "Conselheiro fiscal",
+      opcao: cargo.nome,
+    };
+  if (chave.startsWith("coe-"))
+    return {
+      grupo: "outros",
+      area: "Comissão Eleitoral",
+      titulo: `${cargo.nome.split(" — ")[1]} da Comissão Eleitoral`,
+      opcao: cargo.nome,
+    };
+  const tecnica = chave === "geral";
+  const outraArea = tecnica ? "Administração do portal" : "Apoio da diretoria";
+  return {
+    grupo: "outros",
+    area: outraArea,
+    titulo: tecnica ? "Responsável técnico pelo portal" : "Integrante de apoio",
+    opcao: outraArea,
+  };
+}
 export const turnosEquipe = [
   { chave: "", nome: "Não informado" },
   { chave: "manha", nome: "Manhã" },
@@ -79,6 +146,46 @@ export function obterCargoEquipe(dados: Record<string, unknown>) {
     apoio: "apoio",
   };
   return obterCargo(aliases[nome] || "");
+}
+
+// reconhece títulos antigos na ficha sem atribuir novas vagas nas atas
+export function cargoDaFicha(dados: Record<string, unknown>) {
+  const oficial = obterCargoEquipe(dados);
+  if (oficial || dados.cargoChave) return oficial;
+  const nome = simplificar(String(dados.cargo || "")).replace(/^diretora\b/, "diretor");
+  if (nome === "presidencia") return obterCargo("presidente");
+  if (nome === "vice presidencia") return obterCargo("vice-presidente");
+  return cargosPainel.find(
+    (cargo) =>
+      !cargo.chave.startsWith("conselho-fiscal-") &&
+      simplificar(apresentacaoCargo(cargo).titulo) === nome,
+  );
+}
+
+// aproveita os títulos antigos mesmo quando o cadastro não informa a vaga
+export function apresentacaoMembro(dados: {
+  cargo?: unknown;
+  diretoria?: unknown;
+  cargoChave?: unknown;
+  cargoExibicao?: unknown;
+}) {
+  const cargo = cargoDaFicha(dados);
+  const antigo = String(dados.cargo || "").trim();
+  const areaAntiga = String(dados.diretoria || "").trim();
+  const escrito = String(dados.cargoExibicao || "").trim();
+  if (!cargo) {
+    const nomes = [areaAntiga, antigo].map(simplificar);
+    const grupo =
+      gruposEquipe.find((item) => nomes.includes(simplificar(item.nome)))?.chave ??
+      cargosPainel.map(apresentacaoCargo).find((item) => nomes.includes(simplificar(item.area)))
+        ?.grupo ??
+      "outros";
+    return { grupo, area: areaAntiga, titulo: escrito || antigo };
+  }
+  const { grupo, area, titulo } = apresentacaoCargo(cargo);
+  const manterTitulo =
+    antigo && ![cargo.nome, area].some((nome) => simplificar(nome) === simplificar(antigo));
+  return { grupo, area, titulo: escrito || (manterTitulo ? antigo : titulo) };
 }
 
 // deixa o turno do conselho fiscal ligado ao próprio cargo

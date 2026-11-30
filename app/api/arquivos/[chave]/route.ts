@@ -2,6 +2,7 @@ import { exigirAdministradorApi, origemValida } from "../../../lib/autorizacao";
 import { obterAmbiente } from "../../../../worker/ambiente";
 // confere a publicação atual antes de liberar o arquivo
 import { garantirBanco } from "../../../../db/inicializar";
+import { versaoOficialArquivada } from "../../../arquivos/documentos-oficiais";
 import { podeUsarArquivo } from "../../../arquivos/acesso";
 import {
   possuiComprovanteArquivado,
@@ -24,9 +25,12 @@ export async function GET(_request: Request, { params }: { params: Promise<{ cha
   const privado = !(await possuiReferenciaPublica(chave));
   if (privado) {
     const { acesso, resposta } = await exigirAdministradorApi("arquivos", false);
-    if (resposta) return resposta;
-    if (!(await podeUsarArquivo(chave, acesso.usuario!, objeto.customMetadata)))
-      return new Response("Acesso negado.", { status: 403 });
+    if (!acesso.usuario) return resposta!;
+    if (resposta || !(await podeUsarArquivo(chave, acesso.usuario, objeto.customMetadata))) {
+      const normas = await exigirAdministradorApi("oficiais", false);
+      if (normas.resposta || !(await versaoOficialArquivada(chave)))
+        return resposta || new Response("Acesso negado.", { status: 403 });
+    }
   }
 
   // copia os metadados e configura o cache do arquivo

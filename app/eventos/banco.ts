@@ -65,6 +65,28 @@ import {
 type Linha = Record<string, unknown>;
 type Filtros = { sql: string[]; valores: unknown[] };
 
+// retirar do portal guarda o registro e publicar de novo reabre o mesmo cadastro
+function visibilidadeAoSalvar(
+  existente: {
+    ativo: boolean;
+    publicado: boolean;
+    jaPublicado?: boolean;
+    arquivadoEm: string | null;
+  },
+  recebido: Record<string, unknown>,
+) {
+  const pediuArquivo = booleano(recebido.arquivado, false);
+  const pedido = booleano(recebido.publicado, existente.publicado);
+  const ativo = booleano(recebido.ativo, pedido || existente.ativo);
+  const publicado = pedido && ativo && !pediuArquivo;
+  const arquivar =
+    pediuArquivo || (!publicado && Boolean(existente.jaPublicado || existente.arquivadoEm));
+  return { publicado, ativo: ativo && !arquivar, arquivar };
+}
+
+const dataDoArquivo = `arquivado_em = CASE WHEN ? THEN COALESCE(arquivado_em, CURRENT_TIMESTAMP)
+  WHEN ? THEN NULL WHEN ja_publicado = 1 THEN COALESCE(arquivado_em, CURRENT_TIMESTAMP) ELSE arquivado_em END`;
+
 // ---------------------------------------------------------------------------
 // eventos internos
 
@@ -159,31 +181,35 @@ export async function criarEvento(valor: unknown) {
   const dados = validarEventoInterno(valor);
   if (!dados.slug) throw new ErroEventos("Não foi possível criar o endereço do evento.");
   const d1 = getD1();
-  let linha: Linha | null = null;
   try {
-    linha = await d1
-      .prepare(`${sqlInserirEvento} RETURNING *`)
-      .bind(...valoresEvento(dados))
-      .first<Linha>();
+    const [insercao] = await d1.batch([
+      d1.prepare(`${sqlInserirEvento} RETURNING id`).bind(...valoresEvento(dados)),
+      ...comandosLinksEvento(dados.slug, dados.documentos, dados.imagens, dados.publicado),
+    ]);
+    return obterEvento(Number(insercao.results[0].id), true);
   } catch (erro) {
     converterErroUnico(erro, "Já existe um evento com esse endereço.");
   }
-  if (!linha) throw new ErroEventos("Não foi possível criar o evento.", 500);
-  await substituirLinksEvento(Number(linha.id), dados.documentos, dados.imagens, dados.publicado);
-  return obterEvento(Number(linha.id), true);
 }
 
 export async function atualizarEvento(idRecebido: unknown, valor: unknown) {
   const id = idPositivo(idRecebido, "evento");
   const existente = (await obterEvento(id, true)) as EventoInternoAdministrativo;
   const recebido = valor as Record<string, unknown>;
-  const dados = validarEventoInterno({ ...existente, ...recebido });
+  const estado = visibilidadeAoSalvar(existente, recebido);
+  const dados = validarEventoInterno({ ...existente, ...recebido, ...estado });
   try {
     const d1 = getD1();
     const comandos: D1PreparedStatement[] = [
-      d1.prepare(`${sqlAtualizarEvento} WHERE id = ?`).bind(...valoresEvento(dados), id),
+      d1
+        .prepare(`${sqlAtualizarEvento}, ${dataDoArquivo} WHERE id = ?`)
+        .bind(...valoresEvento(dados), binario(estado.arquivar), binario(dados.publicado), id),
     ];
-    if (!existente.publicado && dados.publicado) {
+    if (Object.hasOwn(recebido, "documentos") || Object.hasOwn(recebido, "imagens")) {
+      comandos.push(
+        ...comandosLinksEvento(dados.slug, dados.documentos, dados.imagens, dados.publicado),
+      );
+    } else if (!existente.publicado && dados.publicado) {
       comandos.push(
         d1
           .prepare(
@@ -197,10 +223,6 @@ export async function atualizarEvento(idRecebido: unknown, valor: unknown) {
   } catch (erro) {
     converterErroUnico(erro, "Já existe um evento com esse endereço.");
   }
-  if (Object.hasOwn(recebido, "documentos") || Object.hasOwn(recebido, "imagens")) {
-    await substituirLinksEvento(id, dados.documentos, dados.imagens, dados.publicado);
-  }
-  if (booleano(recebido.arquivado, false)) await arquivarEvento(id);
   return obterEvento(id, true);
 }
 
@@ -302,45 +324,56 @@ export async function obterDocumentoParaSincronizacao(
   return formatarDocumento(linha, true) as DocumentoAdministrativo;
 }
 
-async function substituirLinksEvento(
-  eventoId: number,
+// conserva os anexos que continuam no evento e arquiva só os que saíram
+function comandosLinksEvento(
+  slug: string,
   documentos: string[],
   imagens: string[],
   publicado: boolean,
 ) {
   const d1 = getD1();
-  const comandos = [
-    d1
-      .prepare(
-        "UPDATE documentos_eventos SET ativo = 0, atualizado_em = CURRENT_TIMESTAMP WHERE evento_id = ? AND tipo IN ('documento', 'imagem')",
-      )
-      .bind(eventoId),
-  ];
+  const comandos: D1PreparedStatement[] = [];
   for (const [tipo, links] of [
     ["documento", documentos],
     ["imagem", imagens],
   ] as const) {
-    links.forEach((url, indice) =>
-      comandos.push(
-        d1
-          .prepare(sqlInserirDocumentoEvento)
-          .bind(
-            eventoId,
-            tituloDoArquivo(url, tipo),
-            tipo,
-            "",
-            "",
-            url,
-            "",
-            "",
-            indice,
-            publicado ? 1 : 0,
-            1,
-          ),
-      ),
+    const lista = JSON.stringify(
+      [...new Set(links.filter(Boolean))].map((url) => ({
+        url,
+        titulo: tituloDoArquivo(url, tipo),
+      })),
+    );
+    const origem = `WITH lista AS (
+      SELECT json_extract(value, '$.url') AS url, json_extract(value, '$.titulo') AS titulo, CAST(key AS INTEGER) AS ordem
+      FROM json_each(?)
+    ), evento AS (SELECT id FROM eventos_internos WHERE slug = ?)`;
+    const endereco = "COALESCE(NULLIF(d.arquivo_url, ''), d.link_externo)";
+    const ordemNaLista = `(SELECT lista.ordem FROM lista WHERE lista.url = ${endereco})`;
+    comandos.push(
+      d1
+        .prepare(
+          `${origem} DELETE FROM documentos_eventos AS d WHERE evento_id = (SELECT id FROM evento)
+        AND tipo = ? AND ativo = 1 AND ja_publicado = 0 AND ${ordemNaLista} IS NULL`,
+        )
+        .bind(lista, slug, tipo),
+      d1
+        .prepare(
+          `${origem} UPDATE documentos_eventos AS d SET ativo = ${ordemNaLista} IS NOT NULL,
+        publicado = ? AND ${ordemNaLista} IS NOT NULL, ordem = COALESCE(${ordemNaLista}, ordem),
+        atualizado_em = CURRENT_TIMESTAMP WHERE evento_id = (SELECT id FROM evento) AND tipo = ? AND ativo = 1`,
+        )
+        .bind(lista, slug, binario(publicado), tipo),
+      d1
+        .prepare(
+          `${origem} INSERT INTO documentos_eventos (evento_id, tipo, titulo, arquivo_url, ordem, publicado, ativo)
+        SELECT evento.id, ?, lista.titulo, lista.url, lista.ordem, ?, 1 FROM evento CROSS JOIN lista
+        WHERE NOT EXISTS (SELECT 1 FROM documentos_eventos d
+        WHERE d.evento_id = evento.id AND d.tipo = ? AND d.ativo = 1 AND ${endereco} = lista.url)`,
+        )
+        .bind(lista, slug, tipo, binario(publicado), tipo),
     );
   }
-  await d1.batch(comandos);
+  return comandos;
 }
 
 // ---------------------------------------------------------------------------
@@ -991,12 +1024,30 @@ async function arquivarRegistro(
 export async function excluirRascunhoComplemento(tabela: TabelaComplemento, idRecebido: unknown) {
   const id = idPositivo(idRecebido, "rascunho");
   const d1 = getD1();
-  await exigirExistente(tabela, id, "Registro não encontrado.");
+  const item = await d1
+    .prepare(`SELECT ativo, ja_publicado FROM ${tabela} WHERE id = ?`)
+    .bind(id)
+    .first<Linha>();
+  if (!item) throw new ErroEventos("Registro não encontrado.", 404);
+  if (!bool(item.ativo) || bool(item.ja_publicado))
+    throw new ErroEventos("Este registro faz parte do histórico e não pode ser excluído.", 409);
+  const rascunho = "id = ? AND ativo = 1 AND ja_publicado = 0";
   const comandos =
     tabela === "votacoes_reuniao"
-      ? [d1.prepare("DELETE FROM opcoes_votacao_reuniao WHERE votacao_id = ?").bind(id)]
+      ? [
+          d1
+            .prepare(
+              `DELETE FROM opcoes_votacao_reuniao WHERE votacao_id IN (SELECT id FROM votacoes_reuniao WHERE ${rascunho})`,
+            )
+            .bind(id),
+        ]
       : [];
-  await d1.batch([...comandos, d1.prepare(`DELETE FROM ${tabela} WHERE id = ?`).bind(id)]);
+  const resultados = await d1.batch([
+    ...comandos,
+    d1.prepare(`DELETE FROM ${tabela} WHERE ${rascunho} RETURNING id`).bind(id),
+  ]);
+  if (!resultados.at(-1)?.results.length)
+    throw new ErroEventos("O registro mudou. Consulte a lista novamente.", 409);
   return { excluido: true, id };
 }
 
@@ -1016,11 +1067,11 @@ async function exigirRascunhoExcluivel(
 ) {
   const id = idPositivo(idRecebido, "rascunho");
   const linha = await getD1()
-    .prepare(`SELECT id, publicado, ja_publicado FROM ${tabela} WHERE id = ?`)
+    .prepare(`SELECT id, publicado, ja_publicado, arquivado_em FROM ${tabela} WHERE id = ?`)
     .bind(id)
     .first<Linha>();
   if (!linha) throw new ErroEventos(mensagemNaoEncontrado, 404);
-  if (bool(linha.publicado) || bool(linha.ja_publicado))
+  if (linha.arquivado_em || bool(linha.publicado) || bool(linha.ja_publicado))
     throw new ErroEventos(
       "Somente registros que nunca foram publicados podem ser excluídos. Arquive publicações para ocultá-las do portal.",
       409,
@@ -1392,11 +1443,14 @@ export async function atualizarCampeonato(idRecebido: unknown, valor: unknown) {
   const id = idPositivo(idRecebido, "campeonato");
   const existente = (await obterCampeonato(id, true)).item as CampeonatoAdministrativo;
   const recebido = valor as Record<string, unknown>;
-  const dados = validarCampeonato({ ...existente, ...recebido });
+  const estado = visibilidadeAoSalvar(existente, recebido);
+  const dados = validarCampeonato({ ...existente, ...recebido, ...estado });
   try {
     const d1 = getD1();
     const comandos = [
-      d1.prepare(`${sqlAtualizarCampeonato} WHERE id = ?`).bind(...valoresCampeonato(dados), id),
+      d1
+        .prepare(`${sqlAtualizarCampeonato}, ${dataDoArquivo} WHERE id = ?`)
+        .bind(...valoresCampeonato(dados), binario(estado.arquivar), binario(dados.publicado), id),
     ];
     if (!existente.chavePublicada && dados.chavePublicada) {
       // o comando do painel publica a chave como uma unidade, sem deixar filhos invisíveis
@@ -1417,7 +1471,6 @@ export async function atualizarCampeonato(idRecebido: unknown, valor: unknown) {
   } catch (erro) {
     converterErroUnico(erro, "Já existe um campeonato com esse endereço.");
   }
-  if (booleano(recebido.arquivado, false)) await arquivarRegistro("campeonatos", id);
   return (await obterCampeonato(id, true)).item;
 }
 
@@ -2815,7 +2868,8 @@ export async function atualizarReuniao(idRecebido: unknown, valor: unknown) {
   const id = idPositivo(idRecebido, "reunião");
   const existente = (await obterReuniao(id, true)).item as ReuniaoAdministrativa;
   const recebido = valor as Record<string, unknown>;
-  const dados = validarReuniao({ ...existente, ...recebido });
+  const estado = visibilidadeAoSalvar(existente, recebido);
+  const dados = validarReuniao({ ...existente, ...recebido, ...estado });
   const membros = await prepararMembrosGecep(
     recebido.membrosGecepPresentes,
     existente.membrosGecepPresentes,
@@ -2826,8 +2880,14 @@ export async function atualizarReuniao(idRecebido: unknown, valor: unknown) {
     const d1 = getD1();
     await d1.batch([
       d1
-        .prepare(`${sqlAtualizarReuniao} WHERE id = ?`)
-        .bind(...valoresReuniao(dados), JSON.stringify(membros), id),
+        .prepare(`${sqlAtualizarReuniao}, ${dataDoArquivo} WHERE id = ?`)
+        .bind(
+          ...valoresReuniao(dados),
+          JSON.stringify(membros),
+          binario(estado.arquivar),
+          binario(dados.publicado),
+          id,
+        ),
       ...documentos.map((documento) =>
         d1
           .prepare(
@@ -2841,7 +2901,6 @@ export async function atualizarReuniao(idRecebido: unknown, valor: unknown) {
   } catch (erro) {
     converterErroUnico(erro, "Já existe uma reunião com esse endereço.");
   }
-  if (booleano(recebido.arquivado, false)) await arquivarRegistro("reunioes", id);
   return (await obterReuniao(id, true)).item;
 }
 
@@ -3151,6 +3210,31 @@ export async function gerarPresencasDeRepresentantes(
     total: numero(quantidade?.total),
     presencas: (await obterReuniao(reuniaoId, true)).presencas,
   };
+}
+
+// publica a seleção inteira só se todas as presenças ainda pertencerem à reunião
+export async function publicarPresencasEmMassa(id: unknown, selecao: unknown, publicado: unknown) {
+  const reuniao = idPositivo(id, "reunião");
+  if (
+    !Array.isArray(selecao) ||
+    !selecao.length ||
+    selecao.length > 500 ||
+    typeof publicado !== "boolean"
+  )
+    throw new ErroEventos("Escolha de 1 a 500 presenças e informe a visibilidade.");
+  const ids = [...new Set(selecao.map((valor) => idPositivo(valor, "presença")))];
+  const resposta = await getD1()
+    .prepare(
+      `WITH escolhidas AS (SELECT id FROM presencas_reuniao
+    WHERE reuniao_id = ? AND ativo = 1 AND id IN (SELECT value FROM json_each(?)))
+    UPDATE presencas_reuniao SET publicado = ?, atualizado_em = CURRENT_TIMESTAMP
+    WHERE id IN (SELECT id FROM escolhidas) AND (SELECT COUNT(*) FROM escolhidas) = ? RETURNING id`,
+    )
+    .bind(reuniao, JSON.stringify(ids), binario(publicado), ids.length)
+    .all();
+  if (!resposta.results.length)
+    throw new ErroEventos("A lista de presenças mudou. Confira a seleção e tente de novo.", 409);
+  return { atualizadas: resposta.results.length };
 }
 
 export async function atualizarStatusPresencasEmMassa(

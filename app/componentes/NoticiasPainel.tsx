@@ -6,6 +6,7 @@ import { anoDoPortal, destaqueValido } from "../conteudo/periodos";
 import CheckboxComAjuda, { descricaoCheckbox } from "./CheckboxComAjuda";
 
 // confirma o encerramento antecipado dos destaques
+import { useResultadoPublicacao } from "./ResultadoPublicacao";
 import { confirmarEncerramentoDestaque } from "./encerrar-destaque";
 
 type Noticia = RegistroConteudo<"noticias">;
@@ -18,6 +19,7 @@ export default function NoticiasPainel({
   editar: (item: RegistroConteudo) => void;
   atualizacao: number;
 }) {
+  const mostrarResultado = useResultadoPublicacao();
   const [visao, setVisao] = useState("destaques");
   const [ano, setAno] = useState(String(anoDoPortal()));
   const [busca, setBusca] = useState("");
@@ -204,11 +206,22 @@ export default function NoticiasPainel({
                       explicacao={descricaoCheckbox("destaque")}
                       disabled={salvando}
                       onChange={async () => {
-                        if (!(await confirmarEncerramentoDestaque(item.dados.destaqueAte))) return;
+                        if (
+                          !(await confirmarEncerramentoDestaque(
+                            item.dados.destaqueAte,
+                            false,
+                            item.titulo,
+                          ))
+                        )
+                          return;
                         setSalvando(true);
                         try {
                           await gravar(item, { ...item.dados, destaque: false });
                           atualizar();
+                          mostrarResultado({
+                            titulo: "Destaque encerrado",
+                            mensagem: `“${item.titulo}” continua disponível na página de notícias.`,
+                          });
                         } catch (falha) {
                           setErro(
                             falha instanceof Error

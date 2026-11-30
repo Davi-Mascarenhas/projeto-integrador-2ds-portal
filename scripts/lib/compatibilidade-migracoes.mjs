@@ -23,6 +23,7 @@ const migracoesDaPrevia = [
   "0018_outgoing_nitro.sql",
   "0019_dias_de_aula.sql",
   "0020_historico_publicacao.sql",
+  "0021_arquivo_publicacoes.sql",
 ];
 const identificador = (valor) => `"${valor.replaceAll('"', '""')}"`;
 const normalizarSql = (sql) =>
@@ -153,7 +154,15 @@ export function planejarCompatibilidade(banco, migracoes) {
       if (!migracao) throw new Error(`Migração da prévia não encontrada: ${nome}`);
       referencia.exec(migracao.sql);
       estruturaEsperada = lerEstrutura(referencia);
-      if (!conferirEstrutura(estruturaEsperada, atual).length)
+      // confere também a regra que protege os integrantes já publicados
+      const faltaProtecaoEquipe =
+        nome === "0021_arquivo_publicacoes.sql" &&
+        !banco
+          .prepare(
+            "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'conteudos_preserva_publicados'",
+          )
+          .get();
+      if (!faltaProtecaoEquipe && !conferirEstrutura(estruturaEsperada, atual).length)
         reconhecidas = migracoesDaPrevia.slice(0, indice + 1);
     }
     const registrar = reconhecidas.filter((nome) => !aplicadas.has(nome));

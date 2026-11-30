@@ -21,15 +21,19 @@ import {
 import GradeMesEscolar, { LegendaCalendario } from "./GradeMesEscolar";
 import CheckboxComAjuda from "./CheckboxComAjuda";
 import { confirmarSaida, type AoMudarEstadoSujo } from "./painel-eventos-comum";
-import { confirmarNoPainel } from "./confirmacao-painel";
+import { confirmarNoPainel, confirmarPublicacao } from "./confirmacao-painel";
+import { useResultadoPublicacao } from "./ResultadoPublicacao";
 
 export default function PainelCalendarioEscolar({
   aoMudarEstadoSujo,
   somenteConsulta = false,
+  aoPublicar,
 }: {
   aoMudarEstadoSujo: AoMudarEstadoSujo;
   somenteConsulta?: boolean;
+  aoPublicar: () => void;
 }) {
+  const mostrarResultado = useResultadoPublicacao();
   const [salvos, setSalvos] = useState<CalendarioEscolar[]>([]);
   const [calendario, setCalendario] = useState<CalendarioEscolar | null>(null);
   const [ano, setAno] = useState(anoDoPortal());
@@ -143,15 +147,17 @@ export default function PainelCalendarioEscolar({
       if (diaSujo)
         throw new Error("Aplique a marcação às datas selecionadas antes de salvar o calendário.");
       validarCalendario(calendario);
-      if (
-        !(await confirmarNoPainel(
-          "Salvar calendário escolar?",
-          `${calendario.ano} · ${calendario.modalidade === "anual" ? "anual" : "semestral"}: ${calendario.dias.filter((dia) => dia.letivo).length} dias letivos. ${calendario.publicado ? "As datas e os cálculos públicos serão atualizados." : "Este calendário ficará apenas no painel."}`,
-          "Salvar calendário",
-          "Revisar",
-        ))
-      )
-        return;
+      const nome = `Calendário ${calendario.modalidade} de ${calendario.ano}`;
+      const dias = `${calendario.dias.filter((dia) => dia.letivo).length} dias letivos`;
+      const confirmado = calendario.publicado
+        ? await confirmarPublicacao(nome, { detalhe: `Os cálculos de faltas usarão ${dias}.` })
+        : await confirmarNoPainel(
+            "Salvar calendário escolar?",
+            `${nome} · ${dias}. O calendário ficará apenas no painel.`,
+            "Salvar calendário",
+            "Revisar",
+          );
+      if (!confirmado) return;
       setSalvando(true);
       setErro("");
       const resposta = await fetch("/api/calendario", {
@@ -170,6 +176,13 @@ export default function PainelCalendarioEscolar({
       setCalendario(dados.item);
       setSujo(false);
       setAviso("Calendário salvo.");
+      if (dados.item.publicado) {
+        aoPublicar();
+        mostrarResultado({
+          titulo: "Calendário publicado",
+          mensagem: `${nome}. A calculadora usará as datas salvas quando o calendário estiver habilitado no portal.`,
+        });
+      }
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Não foi possível salvar.");
     } finally {

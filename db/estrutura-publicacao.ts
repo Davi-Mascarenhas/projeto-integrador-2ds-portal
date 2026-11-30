@@ -70,7 +70,7 @@ export const comandosProtecaoPublicacao = tabelas
         WHEN NEW.ja_publicado = 0 AND ${publica}
         BEGIN UPDATE ${tabela} SET ja_publicado = 1 WHERE ${chave}; END`;
       }),
-      `CREATE TRIGGER IF NOT EXISTS ${tabela}_protege_publicacao BEFORE DELETE ON ${tabela}
+      `CREATE TRIGGER IF NOT EXISTS ${tabela === "conteudos" ? "conteudos_preserva_publicados" : tabela + "_protege_publicacao"} BEFORE DELETE ON ${tabela}
       WHEN OLD.ja_publicado = 1${tabela === "conteudos" ? " AND OLD." + excecao : ""}
       BEGIN SELECT RAISE(ABORT, 'registro_ja_publicado'); END`,
     ];
@@ -82,7 +82,8 @@ export const comandosProtecaoPublicacao = tabelas
   WHEN NEW.publicado = 1 AND NEW.ativo = 1
   BEGIN UPDATE ${tabela} SET ja_publicado = 1 WHERE ${chave} = NEW.id AND publicado = 1 AND ativo = 1 AND ja_publicado = 0${condicaoVoto(tabela)}; END`,
     ),
-  );
+  )
+  .concat("DROP TRIGGER IF EXISTS conteudos_protege_publicacao");
 
 // prepara bancos que já foram criados pelo servidor local
 export async function prepararHistoricoPublicacao(d1: D1Database) {

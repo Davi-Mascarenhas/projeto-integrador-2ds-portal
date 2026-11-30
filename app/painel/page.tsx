@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
 import PainelAdministrativo from "../componentes/PainelAdministrativo";
+import { AvisosPublicacao } from "../componentes/ResultadoPublicacao";
 import { exigirUsuarioPainel } from "../lib/sessao";
 
 // evita gerar uma cópia fixa da página privada
@@ -17,7 +18,9 @@ export default async function PaginaPainel() {
   // entrega o nome do usuário ao painel
   return (
     <main id="conteudo">
-      <PainelAdministrativo usuario={usuario} />
+      <AvisosPublicacao>
+        <PainelAdministrativo usuario={usuario} />
+      </AvisosPublicacao>
     </main>
   );
 }

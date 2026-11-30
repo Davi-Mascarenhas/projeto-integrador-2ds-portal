@@ -17,6 +17,7 @@ import {
   type AoMudarEstadoSujo,
 } from "./painel-eventos-comum";
 import { confirmarNoPainel, confirmarPublicacao } from "./confirmacao-painel";
+import { useResultadoPublicacao } from "./ResultadoPublicacao";
 import { anoDoPortal } from "../conteudo/periodos";
 import ArquivoAnual from "./ArquivoAnual";
 import HistoricoTurmaPainel from "./HistoricoTurmaPainel";
@@ -59,6 +60,7 @@ export default function PainelTurmas({
   const [visao, setVisao] = useState("ativas");
   const [erro, setErro] = useState("");
   const [sucesso, setSucesso] = useState("");
+  const mostrarResultado = useResultadoPublicacao();
   const [salvando, setSalvando] = useState(false);
   const [carregando, setCarregando] = useState(true);
   const [mudou, setMudou] = useState(false);
@@ -113,11 +115,7 @@ export default function PainelTurmas({
       primeiroDia.current?.focus();
       return;
     }
-    const vaiPublicar =
-      turma.ativo &&
-      turma.publicado &&
-      turma.ano === anoDoPortal() &&
-      !dados.turmas.some((item) => item.id === turma.id && item.publicado);
+    const vaiPublicar = turma.ativo && turma.publicado && turma.ano === anoDoPortal();
     if (vaiPublicar && !substituirOcupacoes.length && !(await confirmarPublicacao(turma.nome)))
       return;
     setSalvando(true);
@@ -155,7 +153,8 @@ export default function PainelTurmas({
       if (!resposta.ok) throw new Error(resultado.erro || "Não foi possível salvar a turma.");
       setTurma(null);
       setMudou(false);
-      setSucesso("Turma salva. O mapa e os representantes já usam o cadastro atualizado.");
+      if (resultado.item?.ativo && resultado.item.publicado) mostrarResultado(turma.nome);
+      else setSucesso("Turma salva fora do público.");
       await carregar();
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Não foi possível salvar.");
@@ -166,25 +165,24 @@ export default function PainelTurmas({
   // revisa cada mudança da lista usando uma janela do site
   async function alterarEstado(
     item: TurmaAtividadeMapa,
-    acao: "publicar" | "ocultar" | "arquivar" | "restaurar" | "excluir",
+    acao: "publicar" | "arquivar" | "restaurar" | "excluir",
   ) {
     if (salvando) return;
     const perguntas = {
-      publicar: `Publicar a turma “${item.nome}”? Ela ficará disponível no portal e no cadastro de representantes.`,
-      ocultar: `Retirar a turma “${item.nome}” do público? Ela continuará cadastrada, mas não aparecerá como turma pública.`,
       arquivar: `Arquivar a turma “${item.nome}”? Ela sairá do público e sua ocupação de sala será liberada.`,
-      restaurar: `Restaurar a turma “${item.nome}” como rascunho? Confira sua sala antes de publicar novamente.`,
+      restaurar: `Restaurar a turma “${item.nome}” fora do público? Confira sua sala antes de publicar novamente.`,
       excluir: `Excluir definitivamente o rascunho da turma “${item.nome}”? Os vínculos de sala serão removidos. Os representantes e os registros de campeonatos e reuniões serão preservados.`,
     };
-    if (
-      !(await confirmarNoPainel(
-        "Confirmar alteração da turma",
-        perguntas[acao],
-        "Confirmar",
-        "Cancelar",
-      ))
-    )
-      return;
+    const confirmado =
+      acao === "publicar"
+        ? await confirmarPublicacao(item.nome)
+        : await confirmarNoPainel(
+            "Confirmar alteração da turma",
+            perguntas[acao],
+            "Confirmar",
+            "Cancelar",
+          );
+    if (!confirmado) return;
     setSalvando(true);
     setErro("");
     setSucesso("");
@@ -222,9 +220,10 @@ export default function PainelTurmas({
         acao === "excluir"
           ? "Turma excluída. Os registros históricos foram preservados."
           : acao === "restaurar"
-            ? "Turma restaurada como rascunho. Confira a sala e publique quando estiver pronta."
+            ? "Turma restaurada fora do público. Confira a sala e publique quando estiver pronta."
             : "Turma atualizada.",
       );
+      if (acao === "publicar" && resultado.item?.publicado) mostrarResultado(item.nome);
       await carregar();
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Não foi possível alterar a turma.");
@@ -252,7 +251,7 @@ export default function PainelTurmas({
       (item.ano === anoDoPortal() || visao === "arquivadas") &&
       (visao === "todas" ||
         (visao === "arquivadas"
-          ? !item.ativo
+          ? !item.ativo || (item.jaPublicado && !item.publicado)
           : visao === "ocultas"
             ? item.ativo && !item.publicado
             : item.ativo)) &&
@@ -276,7 +275,10 @@ export default function PainelTurmas({
         <ArquivoAnual
           titulo="Turmas arquivadas"
           itens={dados.turmas
-            .filter((item) => !item.ativo || item.ano !== anoDoPortal())
+            .filter(
+              (item) =>
+                !item.ativo || item.ano !== anoDoPortal() || (item.jaPublicado && !item.publicado),
+            )
             .map((item) => ({
               id: item.id,
               ano: item.ano,
@@ -370,7 +372,11 @@ export default function PainelTurmas({
                         item.ativo && item.publicado ? "estado-publicado" : "estado-rascunho"
                       }
                     >
-                      {!item.ativo ? "Arquivada" : item.publicado ? "Publicada" : "Fora do público"}
+                      {!item.ativo || (item.jaPublicado && !item.publicado)
+                        ? "Arquivada"
+                        : item.publicado
+                          ? "Publicada"
+                          : "Rascunho"}
                     </span>
                     <h2>{item.nome}</h2>
                     <p>
@@ -406,16 +412,16 @@ export default function PainelTurmas({
                     </button>
                     {item.ativo ? (
                       <>
-                        <button
-                          className="pev-botao"
-                          type="button"
-                          disabled={salvando}
-                          onClick={() =>
-                            void alterarEstado(item, item.publicado ? "ocultar" : "publicar")
-                          }
-                        >
-                          {item.publicado ? "Tirar do público" : "Publicar"}
-                        </button>
+                        {!item.publicado && (
+                          <button
+                            className="pev-botao"
+                            type="button"
+                            disabled={salvando}
+                            onClick={() => void alterarEstado(item, "publicar")}
+                          >
+                            {item.jaPublicado ? "Republicar" : "Publicar"}
+                          </button>
+                        )}
                         <button
                           className="pev-botao"
                           type="button"
@@ -437,7 +443,7 @@ export default function PainelTurmas({
                         </button>
                       </>
                     )}
-                    {!item.jaPublicado && !item.publicado && (
+                    {item.ativo && !item.jaPublicado && !item.publicado && (
                       <button
                         className="pev-botao pev-botao--perigoso"
                         type="button"

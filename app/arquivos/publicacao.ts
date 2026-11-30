@@ -83,6 +83,8 @@ export async function possuiReferenciaHistorica(chave: string) {
     ) OR EXISTS (
       SELECT 1 FROM documentos_eventos WHERE ja_publicado = 1 AND (arquivo_chave = a.chave OR arquivo_url = a.endereco)
     ) OR EXISTS (
+      SELECT 1 FROM versoes_documentos_oficiais WHERE arquivo_url = a.endereco
+    ) OR EXISTS (
       SELECT 1 FROM documentos_campeonato WHERE ja_publicado = 1 AND (arquivo_chave = a.chave OR arquivo_url = a.endereco)
     ) OR EXISTS (
       SELECT 1 FROM documentos_reuniao WHERE ja_publicado = 1 AND (arquivo_chave = a.chave OR arquivo_url = a.endereco)

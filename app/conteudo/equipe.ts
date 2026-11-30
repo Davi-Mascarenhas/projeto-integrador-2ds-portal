@@ -4,7 +4,10 @@ import { anoDoPortal } from "./periodos";
 import { getD1 } from "../../db";
 import { garantirBanco } from "../../db/inicializar";
 import { ErroJsonInvalido } from "../lib/corpo-json";
+import { enquadramentoDaFoto } from "./foto-equipe";
 import {
+  apresentacaoCargo,
+  apresentacaoMembro,
   dadosMembroEquipe,
   obterCargoEquipe,
   turnoDoCargo,
@@ -38,6 +41,7 @@ export async function prepararMembroEquipe(
   dados: Record<string, unknown>,
   publicado: boolean,
   id?: number,
+  anterior?: Record<string, unknown>,
 ) {
   const cargo = obterCargoEquipe(dados);
   if (!cargo)
@@ -49,10 +53,26 @@ export async function prepararMembroEquipe(
   if (!vaga) throw new ErroJsonInvalido("Escolha a vaga deste integrante no cargo.");
   if (!turnosEquipe.some((turno) => turno.chave === String(dados.turno || "")))
     throw new ErroJsonInvalido("Escolha um turno válido para este integrante.");
+  // mantém o título publicado separado do cargo usado nas atas e nas senhas
+  const mesmoCargo = anterior && obterCargoEquipe(anterior)?.chave === cargo.chave;
+  const titulo = dados.cargoExibicao ?? (mesmoCargo ? apresentacaoMembro(anterior).titulo : "");
+  if (typeof titulo !== "string" || titulo.trim().length > 120)
+    throw new ErroJsonInvalido("Informe um cargo com até 120 caracteres.");
+  const apresentacao = apresentacaoCargo(cargo);
+  dados.cargoExibicao = titulo.trim() || apresentacao.titulo;
+  dados.diretoria = apresentacao.area;
   dados.cargoChave = cargo.chave;
   dados.vaga = vaga.chave;
   dados.cargo = cargo.nome;
   dados.turno = turnoDoCargo(cargo.chave) || String(dados.turno || "");
+  // uma foto nova começa no centro e a ficha sempre usa o arquivo original
+  if (dados.fotoUrl) {
+    const anteriorDaFoto =
+      anterior?.fotoUrl === dados.fotoUrl ? anterior?.enquadramentoFoto : undefined;
+    dados.enquadramentoFoto = enquadramentoDaFoto(dados.enquadramentoFoto ?? anteriorDaFoto);
+  } else {
+    delete dados.enquadramentoFoto;
+  }
   if (!publicado || cargo.chave === "apoio") return;
   const ocupante = (await listarMembrosEquipe(Number(dados.ano) || anoDoPortal())).find(
     (membro) => membro.id !== id && membro.cargoChave === cargo.chave && membro.vaga === vaga.chave,

@@ -1509,3 +1509,34 @@
     grid-template-columns: minmax(0, 1fr);
   }
 }
+
+/* reúne os registros antigos dentro da área que os publicou */
+.arquivo-publicacao {
+  margin-block: 12px;
+  border: 1px solid #d5e2eb;
+  border-radius: 6px;
+  padding: 10px 14px;
+  background: white;
+  color: var(--azul-escuro);
+}
+.arquivo-publicacao summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+.arquivo-publicacao ul {
+  display: grid;
+  gap: 12px;
+  margin-block: 12px 0;
+  padding: 0;
+  list-style: none;
+}
+.arquivo-publicacao li {
+  display: grid;
+  gap: 3px;
+  border-top: 1px solid #e4edf2;
+  padding-top: 10px;
+  overflow-wrap: anywhere;
+}
+.arquivo-publicacao p {
+  margin-block: 6px;
+}

@@ -36,6 +36,7 @@ import type { ContatoRepresentante } from "../eventos/tipos";
 import { nomesContatosRepresentante } from "../eventos/contatos-representante";
 import ArquivoAnual from "./ArquivoAnual";
 import { confirmarNoPainel, confirmarPublicacao } from "./confirmacao-painel";
+import { useResultadoPublicacao } from "./ResultadoPublicacao";
 
 type Representante = {
   ano: number;
@@ -59,6 +60,7 @@ type Representante = {
   contatos: ContatoRepresentante[];
   contatosPublicos: boolean;
   destituidoEm: string;
+  arquivadoEm?: string;
   criadoEm?: string;
   atualizadoEm?: string;
 };
@@ -112,6 +114,7 @@ export default function PainelRepresentantes({
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
   const [sucesso, setSucesso] = useState("");
+  const mostrarResultado = useResultadoPublicacao();
   const [mudou, setMudou] = useState(false);
   const [visao, setVisao] = useState<Visao>("todos");
   const [busca, setBusca] = useState("");
@@ -268,32 +271,35 @@ export default function PainelRepresentantes({
   async function salvar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
     if (!formulario || salvando) return;
-    const anterior = itens.find((item) => item.id === idEditando);
-    const vaiPublicar =
+    const nome = formulario.nomeExibicao || formulario.nome;
+    if (
       formulario.ativo &&
-      (!anterior?.publicado ||
-        (formulario.contatos.length > 0 &&
-          formulario.contatosPublicos &&
-          !anterior.contatosPublicos));
-    if (vaiPublicar && !(await confirmarPublicacao(formulario.nomeExibicao || formulario.nome)))
+      !(await confirmarPublicacao(nome, {
+        detalhe:
+          formulario.contatosPublicos && formulario.contatos.length
+            ? "Os contatos marcados como públicos também aparecerão durante o mandato."
+            : "O cadastro aparecerá durante a vigência do mandato.",
+      }))
+    )
       return;
     setSalvando(true);
     setErro("");
     setSucesso("");
     try {
       const dados = { ...formulario, nomeExibicao: formulario.nomeExibicao || formulario.nome };
-      await requisitarPainel("/api/representantes", {
+      const { item } = await requisitarPainel<{ item: Representante }>("/api/representantes", {
         method: idEditando === null ? "POST" : "PUT",
         ...corpoJson(idEditando === null ? { dados } : { id: idEditando, dados }),
       });
       setFormulario(null);
       setIdEditando(null);
       setMudou(false);
-      setSucesso(
-        idEditando === null
-          ? "Representante cadastrado com sucesso."
-          : "Representante atualizado com sucesso.",
-      );
+      if (item.publicado)
+        mostrarResultado({
+          titulo: "Representante publicado",
+          mensagem: `A ficha de ${nome} aparece no portal durante a vigência do mandato.`,
+        });
+      else setSucesso("Cadastro salvo fora do público.");
       await carregar();
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Não foi possível salvar o representante.");
@@ -362,9 +368,11 @@ export default function PainelRepresentantes({
         method: "PUT",
         ...corpoJson({ id: item.id, dados: { ativo: true } }),
       });
-      setSucesso(
-        "Representante reativado. O cadastro aparece no portal durante a vigência do mandato.",
-      );
+      setSelecionado(null);
+      mostrarResultado({
+        titulo: "Representante reativado",
+        mensagem: `A ficha de ${item.nomeExibicao || item.nome} aparece no portal durante a vigência do mandato.`,
+      });
       await carregar();
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Não foi possível reativar o registro.");
@@ -964,7 +972,7 @@ export default function PainelRepresentantes({
                                   {acaoDestituir(item.funcao)}
                                 </button>
                               )}
-                              {!item.jaPublicado && !item.publicado && (
+                              {!item.arquivadoEm && !item.jaPublicado && !item.publicado && (
                                 <button
                                   type="button"
                                   className="pev-botao pev-botao--perigoso"
@@ -1161,6 +1169,7 @@ function normalizarRepresentante(registro: Record<string, unknown>): Representan
     contatos: Array.isArray(registro.contatos) ? (registro.contatos as ContatoRepresentante[]) : [],
     contatosPublicos: obterBooleano(registro, "contatosPublicos"),
     destituidoEm: obterTexto(registro, "destituidoEm"),
+    arquivadoEm: obterTexto(registro, "arquivadoEm"),
     criadoEm: obterTexto(registro, "criadoEm") || undefined,
     observacaoInterna: obterTexto(registro, "observacaoInterna"),
     atualizadoEm: obterTexto(registro, "atualizadoEm") || undefined,

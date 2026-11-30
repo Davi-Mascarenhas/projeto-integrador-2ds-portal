@@ -19,6 +19,8 @@ export function confirmarNoPainel(
     dialogo.setAttribute("aria-labelledby", cabecalho.id);
     const texto = document.createElement("p");
     texto.textContent = mensagem;
+    texto.id = `${cabecalho.id}-descricao`;
+    dialogo.setAttribute("aria-describedby", texto.id);
     const acoes = document.createElement("div");
     acoes.className = "acoes-dialogo-anonimato";
     function terminar(resultado: boolean) {
@@ -51,10 +53,18 @@ export function confirmarNoPainel(
 }
 
 // revisa a publicação antes de enviar o registro ao portal
-export function confirmarPublicacao(titulo: string) {
+export function confirmarPublicacao(
+  titulo: string,
+  opcoes: { removivel?: boolean; detalhe?: string } = {},
+) {
+  const regra = opcoes.removivel
+    ? "Este cadastro pode ser retirado do portal ou excluído pelo painel."
+    : "Depois de publicar, o registro só poderá ser arquivado. Ele ficará guardado no painel e não poderá ser excluído.";
   return confirmarNoPainel(
     "Publicar no portal?",
-    `“${titulo.trim() || "Registro sem título"}” ficará disponível no portal. Você poderá retirá-lo do público pelo painel.`,
+    [`Deseja publicar “${titulo.trim() || "Registro sem título"}”?`, opcoes.detalhe, regra]
+      .filter(Boolean)
+      .join(" "),
     "Publicar",
     "Cancelar",
   );

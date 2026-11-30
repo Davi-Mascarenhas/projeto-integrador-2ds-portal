@@ -5099,6 +5099,37 @@ html:has(#topo.texto-maior) {
   margin-top: 68px;
 }
 
+/* separa as diretorias dentro do ano escolhido */
+.grupo-diretoria-equipe {
+  margin-block: 28px 44px;
+}
+
+.cabecalho-diretoria-equipe {
+  padding: 5px 0 5px 16px;
+  margin-bottom: 18px;
+  border-left: 4px solid var(--azul);
+}
+
+.cabecalho-diretoria-equipe h3 {
+  margin: 0;
+  color: var(--azul-escuro);
+  font-size: clamp(1.2rem, calc(2.4vw * var(--fator-texto)), 1.55rem);
+  line-height: 1.25;
+}
+
+.cabecalho-diretoria-equipe p,
+.diretoria-sem-integrantes {
+  margin: 6px 0 0;
+  color: #516671;
+  line-height: 1.5;
+}
+
+.diretoria-sem-integrantes {
+  padding: 16px 20px;
+  background: #f3f7f9;
+  border: 1px solid #dce6eb;
+}
+
 /* grade de equipe */
 .grade-equipe {
   display: grid;
@@ -5117,15 +5148,28 @@ html:has(#topo.texto-maior) {
   box-shadow: inset 0 -4px 0 var(--azul-claro);
 }
 
-/* imagem de cartão de integrante */
-.cartao-integrante > img,
-.foto-integrante-vazia {
+/* usa o mesmo recorte quadrado em qualquer tamanho de cartão */
+.miniatura-equipe,
+.cartao-integrante > .foto-integrante-vazia {
+  position: relative;
   width: 100%;
-  height: 205px;
-  margin-bottom: 19px;
-  object-fit: cover;
-  object-position: center;
+  aspect-ratio: 1;
+  overflow: hidden;
   background: #e8f1f4;
+}
+
+.miniatura-equipe img {
+  position: absolute;
+  display: block;
+  max-width: none;
+  max-height: none;
+  object-fit: cover;
+  user-select: none;
+}
+
+.cartao-integrante > .miniatura-equipe,
+.cartao-integrante > .foto-integrante-vazia {
+  margin-bottom: 19px;
 }
 
 /* foto integrante vazia */
@@ -5147,7 +5191,7 @@ html:has(#topo.texto-maior) {
 }
 
 /* título de cartão de integrante */
-.cartao-integrante h3 {
+.cartao-integrante h4 {
   margin: 9px 0 4px;
   color: #304952;
   font-size: 1.3125rem;
@@ -5307,7 +5351,7 @@ html:has(#topo.texto-maior) {
   font-size: 0.875rem;
 }
 
-/* recorta a foto sem esticar e mantém o rosto na parte de cima */
+/* mostra a foto inteira na ficha aberta */
 .retrato-ficha-integrante > img,
 .retrato-ficha-integrante > .foto-integrante-vazia {
   display: block;
@@ -5315,13 +5359,147 @@ html:has(#topo.texto-maior) {
   height: auto;
   aspect-ratio: 3 / 4;
   margin: 0;
-  object-fit: cover;
-  object-position: center top;
+  object-fit: contain;
+  object-position: center;
   font-size: 3rem;
 }
 
 .retrato-ficha-integrante > .foto-integrante-vazia {
   display: grid;
+  background: #e8f1f4;
+}
+
+/* abre o ajuste pelo canto da prévia no cadastro */
+.previa-foto-equipe {
+  margin: 0;
+}
+
+.previa-foto-equipe figcaption {
+  margin-bottom: 8px;
+  color: var(--cinza-topo);
+  font-weight: 700;
+}
+
+.quadro-previa-equipe {
+  position: relative;
+  width: min(100%, 245px);
+  border: 1px solid #cddde5;
+}
+
+.botao-ajuste-equipe {
+  position: absolute;
+  right: 8px;
+  bottom: 8px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 8px 10px;
+  border: 1px solid #c6d9e4;
+  background: white;
+  color: var(--azul-escuro);
+  box-shadow: 0 1px 6px #17394b30;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.botao-ajuste-equipe:hover {
+  background: #edf6fb;
+}
+
+/* deixa os controles ao lado da foto e empilha os dois no celular */
+.dialogo-ajuste-equipe {
+  width: min(720px, calc(100% - 24px));
+  max-height: calc(100dvh - 24px);
+  overflow-y: auto;
+}
+
+.corpo-ajuste-equipe {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  align-items: start;
+  gap: 24px;
+  padding: clamp(16px, 3vw, 30px);
+}
+
+.arrastar-foto-equipe {
+  touch-action: none;
+  cursor: grab;
+  box-shadow: 0 0 0 1px #c5d7e1;
+}
+
+.arrastar-foto-equipe:active {
+  cursor: grabbing;
+}
+
+.controles-foto-equipe {
+  display: grid;
+  gap: 14px;
+}
+
+.controles-foto-equipe p {
+  margin: 0;
+  color: #516671;
+  line-height: 1.5;
+}
+
+.controles-foto-equipe label {
+  display: grid;
+  gap: 3px;
+  font-weight: 700;
+}
+
+.controles-foto-equipe label span {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.controles-foto-equipe output {
+  color: var(--azul-escuro);
+  font-variant-numeric: tabular-nums;
+}
+
+.controles-foto-equipe input {
+  width: 100%;
+  height: 24px;
+  accent-color: var(--azul);
+  cursor: pointer;
+}
+
+.controles-foto-equipe input:disabled {
+  cursor: default;
+}
+
+.restaurar-foto-equipe {
+  justify-self: start;
+  background: none;
+  border: 0;
+  padding: 4px 0;
+  color: var(--azul-escuro);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.acoes-ajuste-equipe {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 14px clamp(16px, 3vw, 30px);
+  border-top: 1px solid #dbe3e6;
+}
+
+@media (max-width: 560px) {
+  .corpo-ajuste-equipe {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 16px;
+  }
+
+  .arrastar-foto-equipe {
+    width: min(100%, 240px, 34dvh);
+    justify-self: center;
+  }
 }
 
 .apresentacao-ficha-integrante {
@@ -5399,42 +5577,6 @@ html:has(#topo.texto-maior) {
   .contatos-ficha-integrante {
     padding: 16px;
   }
-}
-
-/* estado vazio equipe */
-.estado-vazio-equipe {
-  min-height: 160px;
-  display: grid;
-  grid-template-columns: 75px 1fr;
-  align-items: center;
-  gap: 25px;
-  padding: 27px;
-  background: #eef4f6;
-  border-left: 5px solid var(--azul-claro);
-}
-
-/* elemento de estado vazio equipe */
-.estado-vazio-equipe > span {
-  width: 70px;
-  height: 70px;
-  display: grid;
-  place-items: center;
-  color: #ffffff;
-  background: var(--azul);
-  border-radius: 50%;
-  font-weight: 700;
-}
-
-/* destaque de estado vazio equipe */
-.estado-vazio-equipe strong {
-  color: #304952;
-  font-size: 1.125rem;
-}
-
-/* texto de estado vazio equipe */
-.estado-vazio-equipe p {
-  margin: 7px 0 0;
-  color: #66767d;
 }
 
 /* link evento */
@@ -6317,11 +6459,6 @@ html:has(#topo.texto-maior) {
 @media (max-width: 450px) {
   /* grade de equipe */
   .grade-equipe {
-    grid-template-columns: 1fr;
-  }
-
-  /* estado vazio equipe */
-  .estado-vazio-equipe {
     grid-template-columns: 1fr;
   }
 

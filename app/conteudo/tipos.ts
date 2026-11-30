@@ -1,5 +1,6 @@
 import type { CompromissoCalendario, ItemCardapio } from "../servicos/tipos";
 import type { ContatoEquipe } from "./contatos-equipe";
+import type { EnquadramentoFoto } from "./foto-equipe";
 
 // lista os tipos de conteúdo do portal
 export type TipoConteudo =
@@ -14,7 +15,7 @@ export type TipoConteudo =
   | "movimentos";
 
 // permite retirar cadastros operacionais que podem ser substituídos
-export const tiposConteudoRemoviveis: readonly TipoConteudo[] = ["cardapios", "membros", "canais"];
+export const tiposConteudoRemoviveis: readonly TipoConteudo[] = ["cardapios", "canais"];
 
 // define os campos comuns dos registros
 export type RegistroBase = {
@@ -30,12 +31,14 @@ export type MembroGecep = RegistroBase & {
   nome: string;
   cargo: string;
   cargoChave?: string;
+  cargoExibicao?: string;
   vaga?: string;
   turno?: string;
   diretoria: string;
   turma: string;
   biografia: string;
   fotoUrl: string;
+  enquadramentoFoto?: EnquadramentoFoto;
   contato?: string;
   contatos?: ContatoEquipe[];
 };

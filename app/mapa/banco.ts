@@ -702,8 +702,9 @@ export async function excluirRegistroMapa(entidade: EntidadeMapa, idRecebido: un
         "Esta turma já foi publicada. Use a opção Arquivar para preservar o histórico.",
         409,
       );
+    if (!turma.ativo) throw new ErroMapa("Turmas arquivadas ficam guardadas no painel.", 409);
     const rascunho =
-      "EXISTS (SELECT 1 FROM turmas_atividades WHERE id = ? AND ja_publicado = 0 AND publicado = 0)";
+      "EXISTS (SELECT 1 FROM turmas_atividades WHERE id = ? AND ativo = 1 AND ja_publicado = 0 AND publicado = 0)";
     const resultado = await d1.batch([
       d1
         .prepare(
@@ -722,7 +723,7 @@ export async function excluirRegistroMapa(entidade: EntidadeMapa, idRecebido: un
         .bind(id, id),
       d1
         .prepare(
-          "DELETE FROM turmas_atividades WHERE id = ? AND ja_publicado = 0 AND publicado = 0 RETURNING id",
+          "DELETE FROM turmas_atividades WHERE id = ? AND ativo = 1 AND ja_publicado = 0 AND publicado = 0 RETURNING id",
         )
         .bind(id),
     ]);

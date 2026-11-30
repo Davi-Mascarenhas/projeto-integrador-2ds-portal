@@ -1,6 +1,7 @@
 "use client";
 
 import { confirmarPublicacao } from "./confirmacao-painel";
+import { useResultadoPublicacao } from "./ResultadoPublicacao";
 import { useEffect, useState } from "react";
 import EscolherArquivo, { ListaBiblioteca } from "./BibliotecaArquivos";
 import type { DocumentoOficial } from "../arquivos/documentos-oficiais";
@@ -26,10 +27,12 @@ export default function PainelDocumentos({
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState("");
   const [sucesso, setSucesso] = useState("");
+  const mostrarResultado = useResultadoPublicacao();
   useAvisoMudancas(enviando || Object.values(alterados).some(Boolean), aoMudarEstadoSujo);
   useEffect(() => {
+    if (aba !== "normas") return;
     const controle = new AbortController();
-    fetch("/api/documentos-oficiais", { cache: "no-store", signal: controle.signal })
+    fetch("/api/documentos-oficiais?todos=1", { cache: "no-store", signal: controle.signal })
       .then(async (resposta) => {
         const dados = await resposta.json();
         if (!resposta.ok) throw new Error("Não foi possível consultar os documentos oficiais.");
@@ -39,7 +42,7 @@ export default function PainelDocumentos({
         if (falha.name !== "AbortError") setErro(falha.message);
       });
     return () => controle.abort();
-  }, []);
+  }, [aba]);
   function alterar(chave: string, campo: "arquivoUrl" | "versao", valor: string) {
     setDocumentos((atuais) =>
       atuais.map((item) => (item.chave === chave ? { ...item, [campo]: valor } : item)),
@@ -76,14 +79,22 @@ export default function PainelDocumentos({
     }
   }
   async function salvar(item: DocumentoOficial) {
-    if (!(await confirmarPublicacao(item.titulo))) return;
+    if (
+      !(await confirmarPublicacao(item.titulo, {
+        detalhe: "O novo PDF passará a ser a versão consultada no site.",
+      }))
+    )
+      return;
     setEnviando(true);
     setErro("");
     setSucesso("");
     try {
       const resultado = await requisitarPainel<{ itens: DocumentoOficial[] }>(
         "/api/documentos-oficiais",
-        { method: "PUT", ...corpoJson(item) },
+        {
+          method: "PUT",
+          ...corpoJson({ chave: item.chave, arquivoUrl: item.arquivoUrl, versao: item.versao }),
+        },
       );
       setDocumentos((atuais) =>
         atuais.map((atual) =>
@@ -93,7 +104,10 @@ export default function PainelDocumentos({
         ),
       );
       setAlterados((atuais) => ({ ...atuais, [item.chave]: false }));
-      setSucesso("Última versão atualizada em todos os locais do site.");
+      mostrarResultado({
+        titulo: "Versão publicada",
+        mensagem: `A nova versão de “${item.titulo}” já está disponível no portal.`,
+      });
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Não foi possível salvar a versão.");
     } finally {
@@ -172,6 +186,21 @@ export default function PainelDocumentos({
                 >
                   Salvar versão
                 </button>
+                {Boolean(item.anteriores?.length) && (
+                  <details className="arquivo-publicacao">
+                    <summary>Versões arquivadas</summary>
+                    <ul>
+                      {item.anteriores?.map((versao) => (
+                        <li key={versao.id}>
+                          <a href={versao.arquivoUrl} target="_blank" rel="noreferrer">
+                            {versao.versao || "Versão anterior"} ·{" "}
+                            {versao.arquivadoEm.slice(0, 10).split("-").reverse().join("/")}
+                          </a>
+                        </li>
+                      ))}
+                    </ul>
+                  </details>
+                )}
               </article>
             ))}
           </div>

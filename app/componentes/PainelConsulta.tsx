@@ -6,6 +6,7 @@ import { ListaBiblioteca } from "./BibliotecaArquivos";
 import { configuracaoPainel } from "../conteudo/campos-painel";
 import type { TipoConteudo } from "../conteudo/tipos";
 import type { RecursoPainel } from "../lib/cargos";
+import { apresentacaoMembro } from "../lib/equipe";
 import { anoDoRegistro } from "../conteudo/ciclos";
 import { anoDoPortal } from "../conteudo/periodos";
 import ArquivoMovimentos from "./ArquivoMovimentos";
@@ -432,9 +433,12 @@ export default function PainelConsulta({
 function objeto(valor: unknown): Registro {
   return valor && typeof valor === "object" && !Array.isArray(valor) ? (valor as Registro) : {};
 }
-function dadosRegistro(item: Registro) {
+function dadosRegistro(item: Registro): Registro {
+  const dados = objeto(item.dados);
+  const equipe = item.tipo === "membros" ? apresentacaoMembro(dados) : null;
   return {
-    ...objeto(item.dados),
+    ...dados,
+    ...(equipe && { diretoria: equipe.area, cargo: equipe.titulo }),
     ...Object.fromEntries(Object.entries(item).filter(([chave]) => chave !== "dados")),
   };
 }
@@ -453,7 +457,7 @@ function estadoRegistro(item: Registro) {
     registro.arquivadoEm ||
     registro.ativo === false ||
     registro.status === "arquivada" ||
-    (registro.publicado === false && registro.jaPublicada)
+    (registro.publicado === false && (registro.jaPublicado || registro.jaPublicada))
   )
     return "arquivadas";
   return registro.publicado === false ? "rascunhos" : "publicadas";
@@ -552,7 +556,7 @@ function nomeCampo(chave: string) {
 }
 function campoVisivel(chave: string, valor: unknown) {
   return (
-    !["cargoChave", "confirmado"].includes(chave) &&
+    !["cargoChave", "cargoExibicao", "enquadramentoFoto", "confirmado"].includes(chave) &&
     valor !== "" &&
     valor !== null &&
     valor !== undefined &&

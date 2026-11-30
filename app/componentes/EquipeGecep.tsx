@@ -3,12 +3,21 @@
 // controla a ficha aberta e usa os membros cadastrados no portal
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import SeletorAno from "./SeletorAno";
+import FotoEquipe from "./FotoEquipe";
 import { anoDoPortal } from "../conteudo/periodos";
 import { anoDoRegistro } from "../conteudo/ciclos";
 import { membros } from "../dados";
 import { useConteudoPublico } from "../conteudo/useConteudoPublico";
 // mostra a vaga e o turno que acompanham cada integrante publicado
-import { turnosEquipe, vagasDoCargo } from "../lib/equipe";
+import {
+  apresentacaoMembro,
+  gruposEquipe,
+  cargoDaFicha,
+  turnoDoCargo,
+  turnosEquipe,
+  vagasDoCargo,
+} from "../lib/equipe";
+import { cargosPainel } from "../lib/cargos";
 import type { MembroGecep } from "../conteudo/tipos";
 import {
   contatosDoMembro,
@@ -24,112 +33,126 @@ type FichaAberta = {
   acionador: HTMLButtonElement;
 };
 
-// mostra os integrantes do grêmio
+// reúne as pessoas publicadas no ano e segue a ordem dos cargos do estatuto
 export default function EquipeGecep() {
-  // busca os integrantes publicados
-  const { dados: dadosEquipe, carregando } = useConteudoPublico("membros", membros);
+  const { dados, carregando, erro } = useConteudoPublico("membros", membros);
   const [ficha, setFicha] = useState<FichaAberta | null>(null);
-
   const [ano, setAno] = useState(String(anoDoPortal()));
-  const integrantes = dadosEquipe.filter(
-    (item) =>
-      ano === "todos" ||
-      anoDoRegistro(item as unknown as Record<string, unknown>, item.criadoEm) === Number(ano),
-  );
-  const seletorAno = (
-    <SeletorAno
-      id="ano-equipe-publica"
-      ano={ano}
-      datas={dadosEquipe.map(
-        (item) =>
-          `${anoDoRegistro(item as unknown as Record<string, unknown>, item.criadoEm)}-01-01`,
-      )}
-      alterar={setAno}
-    />
-  );
-  // mostra o aviso quando não há integrantes
-  if (!integrantes.length) {
-    return (
-      <>
-        {seletorAno}
-        <div className="estado-vazio-equipe">
-          <span aria-hidden="true">GE</span>
-          <div>
-            <strong>Composição oficial ainda não publicada</strong>
-            <p>Os nomes, cargos, turmas e fotos poderão ser adicionados pelo painel da gestão.</p>
-          </div>
-        </div>
-      </>
+  const publicados = dados.filter((item) => item.publicado !== false);
+  const integrantes = publicados
+    .map((item) => {
+      const { grupo, titulo, area } = apresentacaoMembro(item);
+      const cargo = cargoDaFicha(item);
+      return {
+        grupo,
+        integrante: { ...item, cargoChave: cargo?.chave, cargo: titulo, diretoria: area },
+        anoRegistro: anoDoRegistro(item, item.criadoEm),
+        ordem: cargo ? cargosPainel.indexOf(cargo) : cargosPainel.length,
+      };
+    })
+    .filter((item) => ano === "todos" || item.anoRegistro === Number(ano))
+    .sort(
+      (a, b) =>
+        b.anoRegistro - a.anoRegistro ||
+        a.ordem - b.ordem ||
+        (a.integrante.vaga || "").localeCompare(b.integrante.vaga || "") ||
+        a.integrante.nome.localeCompare(b.integrante.nome, "pt-BR"),
     );
-  }
 
   return (
     <>
-      {seletorAno}
-      <div className="grade-equipe">
-        {/* cartões dos integrantes */}
-        {integrantes.map((integrante) => {
-          const temFicha = integrante.publicado !== false;
-          const contatos = temFicha ? contatosDoMembro(integrante) : [];
-          const detalhe = detalheEquipe(integrante);
+      <SeletorAno
+        id="ano-equipe-publica"
+        ano={ano}
+        datas={publicados.map((item) => `${anoDoRegistro(item, item.criadoEm)}-01-01`)}
+        alterar={setAno}
+      />
+      {carregando || erro ? (
+        <p role="status">{erro || "Carregando integrantes…"}</p>
+      ) : (
+        gruposEquipe.map((grupo) => {
+          const pessoas = integrantes.filter((item) => item.grupo === grupo.chave);
+          if (grupo.chave === "outros" && !pessoas.length) return null;
           return (
-            <article
-              className="cartao-integrante"
-              key={`${integrante.nome}-${integrante.cargo}-${integrante.id ?? "pessoa"}`}
+            <section
+              className="grupo-diretoria-equipe"
+              key={grupo.chave}
+              aria-labelledby={`equipe-${grupo.chave}`}
             >
-              <FotoIntegrante integrante={integrante} />
-              <small>{integrante.diretoria}</small>
-              <h3>
-                {temFicha ? (
-                  <button
-                    type="button"
-                    className="nome-integrante"
-                    aria-haspopup="dialog"
-                    onClick={(evento) =>
-                      setFicha({
-                        integrante,
-                        contatos,
-                        iniciarNosContatos: false,
-                        acionador: evento.currentTarget,
-                      })
-                    }
-                  >
-                    {integrante.nome}
-                  </button>
-                ) : (
-                  integrante.nome
-                )}
-              </h3>
-              <strong>{integrante.cargo}</strong>
-              {detalhe && <small>{detalhe}</small>}
-              {integrante.turma && <b>{integrante.turma}</b>}
-              <p>{integrante.biografia}</p>
-              {contatos.length > 0 && (
-                <button
-                  type="button"
-                  className="contato-integrante"
-                  aria-haspopup="dialog"
-                  aria-label={`Contato de ${integrante.nome}`}
-                  onClick={(evento) =>
-                    setFicha({
-                      integrante,
-                      contatos,
-                      iniciarNosContatos: true,
-                      acionador: evento.currentTarget,
-                    })
-                  }
-                >
-                  Contato ›
-                </button>
+              <header className="cabecalho-diretoria-equipe">
+                <h3 id={`equipe-${grupo.chave}`}>{grupo.nome}</h3>
+                <p>{grupo.descricao}</p>
+              </header>
+              {pessoas.length ? (
+                <div className="grade-equipe">
+                  {pessoas.map(({ integrante, anoRegistro }) => (
+                    <CartaoIntegrante
+                      key={integrante.id ?? `${anoRegistro}-${integrante.nome}-${integrante.cargo}`}
+                      integrante={integrante}
+                      ano={ano === "todos" ? anoRegistro : undefined}
+                      abrir={setFicha}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <p className="diretoria-sem-integrantes">
+                  Nenhum integrante publicado {ano === "todos" ? "nesta diretoria" : `em ${ano}`}.
+                </p>
               )}
-            </article>
+            </section>
           );
-        })}
-        {/* aviso escondido durante a atualização */}
-        {carregando && <p className="somente-leitor">Atualizando integrantes...</p>}
-      </div>
+        })
+      )}
       {ficha && <FichaIntegrante ficha={ficha} fechar={() => setFicha(null)} />}
     </>
+  );
+}
+
+// o nome abre a ficha e o atalho leva direto aos contatos
+function CartaoIntegrante({
+  integrante,
+  ano,
+  abrir,
+}: {
+  integrante: MembroGecep;
+  ano?: number;
+  abrir: (ficha: FichaAberta) => void;
+}) {
+  const contatos = contatosDoMembro(integrante);
+  const detalhe = detalheEquipe(integrante);
+  function abrirFicha(acionador: HTMLButtonElement, iniciarNosContatos = false) {
+    abrir({ integrante, contatos, iniciarNosContatos, acionador });
+  }
+  return (
+    <article className="cartao-integrante">
+      <FotoIntegrante integrante={integrante} />
+      <small>{[integrante.diretoria, ano].filter(Boolean).join(" · ")}</small>
+      <h4>
+        <button
+          type="button"
+          className="nome-integrante"
+          aria-haspopup="dialog"
+          onClick={(evento) => abrirFicha(evento.currentTarget)}
+        >
+          {integrante.nome}
+        </button>
+      </h4>
+      <strong>{integrante.cargo}</strong>
+      {detalhe && <small>{detalhe}</small>}
+      {integrante.turma && <b>{integrante.turma}</b>}
+      {integrante.biografia && <p>{integrante.biografia}</p>}
+      {contatos.length > 0 && (
+        <button
+          type="button"
+          className="contato-integrante"
+          aria-haspopup="dialog"
+          aria-label={`Contato de ${integrante.nome}`}
+          onClick={(evento) => abrirFicha(evento.currentTarget, true)}
+        >
+          Contato ›
+        </button>
+      )}
+    </article>
   );
 }
 
@@ -197,7 +220,7 @@ function FichaIntegrante({ ficha, fechar }: { ficha: FichaAberta; fechar: () => 
       <div className="corpo-ficha-integrante">
         {/* a foto fica em retrato e os dados acompanham ao lado */}
         <div className="retrato-ficha-integrante">
-          <FotoIntegrante integrante={integrante} />
+          <FotoIntegrante integrante={integrante} inteira />
         </div>
         <div className="dados-ficha-integrante">
           <small>Cargo</small>
@@ -236,9 +259,22 @@ function FichaIntegrante({ ficha, fechar }: { ficha: FichaAberta; fechar: () => 
 }
 
 // usa a foto publicada ou mostra as iniciais no lugar dela
-function FotoIntegrante({ integrante }: { integrante: MembroGecep }) {
-  return integrante.fotoUrl ? (
-    <img src={integrante.fotoUrl} alt={`Foto de ${integrante.nome}`} />
+function FotoIntegrante({
+  integrante,
+  inteira = false,
+}: {
+  integrante: MembroGecep;
+  inteira?: boolean;
+}) {
+  const [fotoIndisponivel, setFotoIndisponivel] = useState("");
+  return integrante.fotoUrl && fotoIndisponivel !== integrante.fotoUrl ? (
+    <FotoEquipe
+      foto={integrante.fotoUrl}
+      descricao={`Foto de ${integrante.nome}`}
+      ajuste={integrante.enquadramentoFoto}
+      inteira={inteira}
+      aoFalhar={() => setFotoIndisponivel(integrante.fotoUrl)}
+    />
   ) : (
     <span className="foto-integrante-vazia" aria-hidden="true">
       {iniciais(integrante.nome)}
@@ -250,10 +286,8 @@ function FotoIntegrante({ integrante }: { integrante: MembroGecep }) {
 function detalheEquipe(integrante: MembroGecep) {
   const vagas = vagasDoCargo(integrante.cargoChave || "");
   const vaga = vagas.length > 1 ? vagas.find((item) => item.chave === integrante.vaga)?.nome : "";
-  const turno =
-    integrante.turno && !integrante.cargoChave?.startsWith("conselho-fiscal-")
-      ? turnosEquipe.find((item) => item.chave === integrante.turno)?.nome
-      : "";
+  const chaveTurno = turnoDoCargo(integrante.cargoChave || "") || integrante.turno;
+  const turno = chaveTurno && turnosEquipe.find((item) => item.chave === chaveTurno)?.nome;
   return [vaga, turno].filter(Boolean).join(" · ");
 }
 

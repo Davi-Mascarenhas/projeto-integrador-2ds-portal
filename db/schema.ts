@@ -83,6 +83,19 @@ export const documentosOficiais = sqliteTable("documentos_oficiais", {
   atualizadoEm: text("atualizado_em").notNull().default(""),
 });
 
+// guarda o pdf e a identificação de cada versão substituída
+export const versoesDocumentosOficiais = sqliteTable("versoes_documentos_oficiais", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  chave: text("chave")
+    .notNull()
+    .references(() => documentosOficiais.chave),
+  versao: text("versao").notNull(),
+  arquivoUrl: text("arquivo_url").notNull(),
+  arquivadoEm: text("arquivado_em")
+    .notNull()
+    .default(sql`CURRENT_TIMESTAMP`),
+});
+
 // mensagens recebidas pelos formulários
 export const mensagens = sqliteTable(
   "mensagens",

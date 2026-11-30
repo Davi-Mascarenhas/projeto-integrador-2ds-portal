@@ -7,6 +7,7 @@ import {
   atualizarPresencaReuniao,
   atualizarReuniao,
   atualizarStatusPresencasEmMassa,
+  publicarPresencasEmMassa,
   atualizarVotacaoReuniao,
   criarDocumentoReuniao,
   criarItemReuniao,
@@ -95,6 +96,8 @@ export async function PUT(request: Request) {
     if (corpo.acao === "gerar_presencas") {
       return Response.json(await gerarPresencasDeRepresentantes(corpo.id, corpo.filtros));
     }
+    if (corpo.acao === "publicacao_presencas")
+      return Response.json(await publicarPresencasEmMassa(corpo.id, corpo.ids, corpo.publicado));
     if (corpo.acao === "status_presencas") {
       return Response.json(
         await atualizarStatusPresencasEmMassa(corpo.id, corpo.situacao, corpo.ids, corpo.filtros),

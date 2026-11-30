@@ -6,9 +6,14 @@ import { garantirBanco } from "../../../db/inicializar";
 import { lerObjetoJson, ErroJsonInvalido } from "../../lib/corpo-json";
 
 // mostra apenas os documentos oficiais já em uso no site
-export async function GET() {
+export async function GET(request: Request) {
+  const comHistorico = new URL(request.url).searchParams.get("todos") === "1";
+  if (comHistorico) {
+    const { resposta } = await exigirAdministradorApi("oficiais", false);
+    if (resposta) return resposta;
+  }
   return Response.json(
-    { itens: await listarDocumentosOficiais() },
+    { itens: await listarDocumentosOficiais(comHistorico) },
     { headers: { "cache-control": "no-store" } },
   );
 }
@@ -38,6 +43,14 @@ export async function PUT(request: Request) {
       .slice(0, 60);
     const titulo = corpo.chave === "estatuto" ? "Estatuto do GECEP" : "Regimento Escolar do CEP";
     await getD1().batch([
+      // guarda o pdf anterior no mesmo passo em que o leitor público troca de versão
+      getD1()
+        .prepare(
+          `INSERT INTO versoes_documentos_oficiais (chave, versao, arquivo_url)
+        SELECT chave, versao, arquivo_url FROM documentos_oficiais
+        WHERE chave = ? AND (arquivo_url <> ? OR versao <> ?)`,
+        )
+        .bind(corpo.chave, endereco, versao),
       getD1()
         .prepare(
           "UPDATE documentos_oficiais SET arquivo_url = ?, versao = ?, atualizado_em = CURRENT_TIMESTAMP WHERE chave = ?",
@@ -50,7 +63,7 @@ export async function PUT(request: Request) {
         )
         .bind(titulo, titulo, `/api/documentos-oficiais/${corpo.chave}`, corpo.chave),
     ]);
-    return Response.json({ itens: await listarDocumentosOficiais() });
+    return Response.json({ itens: await listarDocumentosOficiais(true) });
   } catch (erro) {
     if (erro instanceof ErroJsonInvalido)
       return Response.json({ erro: erro.message }, { status: 400 });

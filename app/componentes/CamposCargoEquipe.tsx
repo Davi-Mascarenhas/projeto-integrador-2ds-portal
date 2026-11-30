@@ -2,7 +2,14 @@
 
 // apresenta os cargos e as vagas previstos para compor a equipe
 import { cargosPainel } from "../lib/cargos";
-import { obterCargoEquipe, turnoDoCargo, turnosEquipe, vagasDoCargo } from "../lib/equipe";
+import {
+  apresentacaoCargo,
+  gruposEquipe,
+  obterCargoEquipe,
+  turnoDoCargo,
+  turnosEquipe,
+  vagasDoCargo,
+} from "../lib/equipe";
 
 type Valor = string | number | boolean;
 export default function CamposCargoEquipe({
@@ -19,8 +26,11 @@ export default function CamposCargoEquipe({
   // troca o cargo junto da vaga para não manter uma combinação antiga
   function escolherCargo(chave: string) {
     const novo = cargosPainel.find((item) => item.chave === chave);
+    const apresentacao = novo && apresentacaoCargo(novo);
     mudar("cargoChave", chave);
     mudar("cargo", novo?.nome || "");
+    mudar("diretoria", apresentacao?.area || "");
+    mudar("cargoExibicao", apresentacao?.titulo || "");
     mudar("vaga", vagasDoCargo(chave)[0]?.chave || "");
     mudar("turno", turnoDoCargo(chave) || String(dados.turno || ""));
   }
@@ -28,23 +38,41 @@ export default function CamposCargoEquipe({
   return (
     <>
       <label>
-        <span>Cargo</span>
+        <span>Diretoria ou área</span>
         <select
+          aria-label="Diretoria ou área"
           value={cargo?.chave || ""}
           required
           onChange={(evento) => escolherCargo(evento.target.value)}
         >
-          <option value="">Selecione um cargo</option>
-          {cargosPainel.map((item) => (
-            <option value={item.chave} key={item.chave}>
-              {item.nome}
-            </option>
+          <option value="">Selecione a diretoria ou área</option>
+          {gruposEquipe.map((grupo) => (
+            <optgroup label={grupo.nome} key={grupo.chave}>
+              {cargosPainel
+                .filter((item) => apresentacaoCargo(item).grupo === grupo.chave)
+                .map((item) => (
+                  <option value={item.chave} key={item.chave}>
+                    {apresentacaoCargo(item).opcao}
+                  </option>
+                ))}
+            </optgroup>
           ))}
         </select>
-        <small>
-          Os cargos são os mesmos do registro de senhas. O nome é cadastrado somente aqui, na
-          Equipe.
-        </small>
+        <small>Escolha onde a pessoa atua na gestão.</small>
+      </label>
+      <label>
+        <span>Cargo</span>
+        <input
+          aria-label="Cargo"
+          type="text"
+          value={String(dados.cargoExibicao || "")}
+          onChange={(evento) => mudar("cargoExibicao", evento.target.value)}
+          placeholder="Ex.: Diretora de Esporte e Lazer"
+          maxLength={120}
+          disabled={!cargo}
+          required
+        />
+        <small>Este título aparece junto ao nome da pessoa no portal.</small>
       </label>
       <label>
         <span>Vaga no cargo</span>

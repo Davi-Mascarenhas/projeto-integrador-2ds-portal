@@ -12,6 +12,8 @@ import CheckboxComAjuda, { descricaoCheckbox } from "./CheckboxComAjuda";
 // permite reutilizar arquivos já enviados ao painel
 import EscolherArquivo from "./BibliotecaArquivos";
 import { confirmarNoPainel, confirmarPublicacao } from "./confirmacao-painel";
+import ArquivoPublicacao from "./ArquivoPublicacao";
+import { useResultadoPublicacao } from "./ResultadoPublicacao";
 import "./eventos-painel.css";
 
 import { FormEvent, useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -123,6 +125,7 @@ export default function PainelEventosInternos({
   const [enviando, setEnviando] = useState("");
   const [erro, setErro] = useState("");
   const [sucesso, setSucesso] = useState("");
+  const mostrarResultado = useResultadoPublicacao();
   const [mudou, setMudou] = useState(false);
   const [busca, setBusca] = useState("");
   const [filtroSituacao, setFiltroSituacao] = useState("");
@@ -236,12 +239,8 @@ export default function PainelEventosInternos({
   async function salvar(evento: FormEvent<HTMLFormElement>, publicarAgora = false) {
     evento.preventDefault();
     if (!formulario || salvando) return;
-    if (
-      (publicarAgora || formulario.publicado) &&
-      !itens.find((item) => item.id === idEditando)?.publicado &&
-      !(await confirmarPublicacao(formulario.titulo))
-    )
-      return;
+    const vaiPublicar = publicarAgora || formulario.publicado;
+    if (vaiPublicar && !(await confirmarPublicacao(formulario.titulo))) return;
     setSalvando(true);
     setErro("");
     setSucesso("");
@@ -249,22 +248,18 @@ export default function PainelEventosInternos({
       const dados = {
         ...formulario,
         slug: formulario.slug || criarSlug(formulario.titulo),
-        publicado: publicarAgora ? true : formulario.publicado,
+        publicado: vaiPublicar,
+        ...(vaiPublicar ? { ativo: true, arquivado: false } : {}),
       };
-      await requisitarPainel("/api/eventos", {
+      const { item } = await requisitarPainel<{ item: EventoInterno }>("/api/eventos", {
         method: idEditando === null ? "POST" : "PUT",
         ...corpoJson(idEditando === null ? { dados } : { id: idEditando, dados }),
       });
       setFormulario(null);
       setIdEditando(null);
       setMudou(false);
-      setSucesso(
-        publicarAgora
-          ? "Evento salvo e publicado com sucesso."
-          : dados.publicado
-            ? "Evento atualizado com sucesso."
-            : "Rascunho salvo com sucesso.",
-      );
+      if (item.publicado) mostrarResultado(item.titulo);
+      else setSucesso(item.jaPublicado ? "Evento arquivado." : "Rascunho salvo.");
       await carregar();
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Erro inesperado ao salvar o evento.");
@@ -278,8 +273,9 @@ export default function PainelEventosInternos({
     alteracoes: Partial<EventoInterno>,
     mensagem: string,
   ) {
-    if (alteracoes.publicado && !item.publicado && !(await confirmarPublicacao(item.titulo)))
-      return false;
+    const vaiPublicar =
+      alteracoes.publicado || (item.publicado && alteracoes.situacao !== undefined);
+    if (vaiPublicar && !(await confirmarPublicacao(item.titulo))) return false;
     setSalvando(true);
     setErro("");
     setSucesso("");
@@ -288,7 +284,8 @@ export default function PainelEventosInternos({
         method: "PUT",
         ...corpoJson({ id: item.id, dados: alteracoes }),
       });
-      setSucesso(mensagem);
+      if (vaiPublicar) mostrarResultado(item.titulo);
+      else setSucesso(mensagem);
       await carregar();
       return true;
     } catch (falha) {
@@ -406,6 +403,7 @@ export default function PainelEventosInternos({
         nomeAcao="+ Novo evento"
       />
       <MensagensPainel erro={erro} sucesso={sucesso} />
+      {formulario && idEditando !== null && <ArquivoPublicacao area="eventos" id={idEditando} />}
 
       {formulario ? (
         <form className="pev-formulario" onSubmit={salvar}>
@@ -696,7 +694,7 @@ export default function PainelEventosInternos({
             <p>
               {formulario.publicado
                 ? "As informações ficam visíveis ao público depois de salvar."
-                : "Somente administradores podem ver este rascunho."}
+                : "O cadastro ficará disponível apenas no painel."}
             </p>
           </div>
           {mudou && (
@@ -712,8 +710,10 @@ export default function PainelEventosInternos({
               {salvando
                 ? "Salvando…"
                 : formulario.publicado
-                  ? "Salvar alterações"
-                  : "Salvar rascunho"}
+                  ? "Salvar e publicar alterações"
+                  : formulario.jaPublicado
+                    ? "Salvar fora do público"
+                    : "Salvar rascunho"}
             </button>
             {!formulario.publicado && (
               <button
@@ -840,7 +840,7 @@ export default function PainelEventosInternos({
                   >
                     Alterar situação
                   </button>
-                  {!item.arquivado && (
+                  {!item.publicado && (
                     <button
                       type="button"
                       className="pev-botao"
@@ -848,37 +848,35 @@ export default function PainelEventosInternos({
                       onClick={() =>
                         void alterarEstado(
                           item,
-                          { publicado: !item.publicado },
-                          item.publicado
-                            ? "Evento movido para rascunho."
-                            : "Evento publicado com sucesso.",
+                          { publicado: true, arquivado: false },
+                          "Evento publicado.",
                         )
                       }
                     >
-                      {item.publicado ? "Tornar rascunho" : "Publicar"}
+                      {item.jaPublicado ? "Republicar" : "Publicar"}
                     </button>
                   )}
-                  {item.jaPublicado || item.publicado ? (
-                    !item.arquivado && (
-                      <button
-                        type="button"
-                        className="pev-botao pev-botao--perigoso"
-                        disabled={salvando}
-                        onClick={() => void arquivar(item)}
-                      >
-                        Arquivar
-                      </button>
-                    )
-                  ) : (
-                    <button
-                      type="button"
-                      className="pev-botao pev-botao--perigoso"
-                      disabled={salvando}
-                      onClick={() => void excluirRascunho(item)}
-                    >
-                      Excluir rascunho
-                    </button>
-                  )}
+                  {item.jaPublicado || item.publicado
+                    ? !item.arquivado && (
+                        <button
+                          type="button"
+                          className="pev-botao pev-botao--perigoso"
+                          disabled={salvando}
+                          onClick={() => void arquivar(item)}
+                        >
+                          Arquivar
+                        </button>
+                      )
+                    : !item.arquivado && (
+                        <button
+                          type="button"
+                          className="pev-botao pev-botao--perigoso"
+                          disabled={salvando}
+                          onClick={() => void excluirRascunho(item)}
+                        >
+                          Excluir rascunho
+                        </button>
+                      )}
                 </div>
               </article>
             ))}

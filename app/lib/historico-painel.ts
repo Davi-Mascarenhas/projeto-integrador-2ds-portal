@@ -183,6 +183,7 @@ function resumirAcao(contexto: ContextoAcao, nome: string, registro: Objeto) {
     atualizar_jogo: "Jogo do campeonato atualizado",
     definir_campeao: "Campeão do campeonato definido",
     gerar_presencas: "Lista de presença gerada para a reunião",
+    publicacao_presencas: "Visibilidade da lista de presença atualizada",
     status_presencas: "Situações de presença atualizadas em lote",
   };
   if (especiais[acao]) return especiais[acao];

@@ -60,6 +60,12 @@ async function prepararBanco() {
       chave TEXT PRIMARY KEY NOT NULL, titulo TEXT NOT NULL, arquivo_url TEXT NOT NULL,
       versao TEXT NOT NULL DEFAULT '', atualizado_em TEXT NOT NULL DEFAULT ''
     )`),
+    d1.prepare(`CREATE TABLE IF NOT EXISTS versoes_documentos_oficiais (
+      id INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+      chave TEXT NOT NULL REFERENCES documentos_oficiais(chave),
+      versao TEXT NOT NULL, arquivo_url TEXT NOT NULL,
+      arquivado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+    )`),
     d1.prepare(`CREATE TABLE IF NOT EXISTS limites_navegador (
       navegador TEXT NOT NULL,
       acao TEXT NOT NULL,

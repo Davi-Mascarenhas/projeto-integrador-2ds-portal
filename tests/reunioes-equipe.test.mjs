@@ -266,7 +266,12 @@ test("as atas preservam os membros da equipe e salvam seus anexos sem publica√ß√
         dados: { ...diretorUm.dados, nome: "Nome da nova gest√£o" },
       },
     });
-    await chamar(`/api/conteudo?id=${diretorDois.id}`, { method: "DELETE" });
+    await chamar(`/api/conteudo?id=${diretorDois.id}`, { method: "DELETE", esperado: 409 });
+    await chamar("/api/conteudo", {
+      method: "PUT",
+      corpo: { id: diretorDois.id, acao: "arquivar" },
+    });
+    await chamar(`/api/conteudo?id=${diretorDois.id}`, { method: "DELETE", esperado: 409 });
     await chamar("/api/reunioes", {
       method: "PUT",
       corpo: { id: criada.id, dados: { resumo: "Somente o resumo foi revisado" } },
@@ -300,7 +305,9 @@ test("as atas preservam os membros da equipe e salvam seus anexos sem publica√ß√
         })
       ).json()
     ).item;
-    await chamar(`/api/conteudo?id=${apoio.id}`, { method: "DELETE" });
+    await chamar(`/api/conteudo?id=${apoio.id}`, { method: "DELETE", esperado: 409 });
+    await chamar("/api/conteudo", { method: "PUT", corpo: { id: apoio.id, acao: "arquivar" } });
+    await chamar(`/api/conteudo?id=${apoio.id}`, { method: "DELETE", esperado: 409 });
     await chamar("/api/reunioes", {
       method: "PUT",
       esperado: 400,

@@ -21,6 +21,7 @@ import { obterUsuarioPainel } from "../../lib/sessao";
 // mantém as vagas publicadas da equipe ligadas aos cargos do estatuto
 import { condicaoVagaLivre, prepararMembroEquipe } from "../../conteudo/equipe";
 import { validarContatosEquipe } from "../../conteudo/contatos-equipe";
+import { enquadramentoValido } from "../../conteudo/foto-equipe";
 // valida e protege as publicações das páginas modulares
 import { validarServico } from "../../servicos/validacao";
 import { moduloAtivo, obterModulos } from "../../servicos/banco";
@@ -43,7 +44,7 @@ const tiposPermitidos: TipoConteudo[] = [
 const camposObrigatorios: Record<TipoConteudo, string[]> = {
   agenda: ["titulo", "data", "modalidade", "descricao"],
   cardapios: ["titulo", "data", "categoria", "turno", "descricao"],
-  membros: ["nome", "diretoria"],
+  membros: ["nome"],
   eventos: ["titulo", "data", "horario", "local", "categoria", "descricao"],
   noticias: ["titulo", "data", "categoria", "resumo"],
   projetos: ["titulo", "categoria", "estado", "texto"],
@@ -250,6 +251,8 @@ export async function PUT(request: Request) {
         !areaPermitida(usuario, JSON.parse(registro.dados_json).areaResponsavel || "geral")
       )
         return erroArea();
+      if (!registro.publicado && !registro.ja_publicado)
+        return Response.json({ erro: "Este registro ainda é um rascunho." }, { status: 409 });
       await protegerDocumentoOficial(id);
       const item = await getD1()
         .prepare(
@@ -288,7 +291,13 @@ export async function PUT(request: Request) {
       throw new ErroJsonInvalido("Não é possível mudar o tipo deste registro.");
     if (corpo.tipo === "noticias")
       prepararNoticia(corpo.dados, corpo.publicado, anterior || undefined);
-    if (corpo.tipo === "membros") await prepararMembroEquipe(corpo.dados, corpo.publicado, id);
+    if (corpo.tipo === "membros")
+      await prepararMembroEquipe(
+        corpo.dados,
+        corpo.publicado,
+        id,
+        anterior && JSON.parse(anterior.dados_json),
+      );
     await protegerDocumentoOficial(id);
     if (corpo.publicado) await validarBotoes(corpo.tipo, corpo.dados);
     if (corpo.tipo === "documentos" && corpo.dados.documentoOficial)
@@ -459,6 +468,11 @@ function validarCorpo(corpo: Record<string, unknown>) {
   if (tipo === "membros" && entrada.contatos !== undefined) {
     dados.contatos = validarContatosEquipe(entrada.contatos);
     delete dados.contato;
+  }
+  if (tipo === "membros" && entrada.enquadramentoFoto !== undefined) {
+    if (!enquadramentoValido(entrada.enquadramentoFoto))
+      throw new ErroJsonInvalido("Ajuste novamente o enquadramento da foto.");
+    dados.enquadramentoFoto = entrada.enquadramentoFoto;
   }
   validarServico(tipo, dados);
   if (tiposComAno.includes(tipo)) {

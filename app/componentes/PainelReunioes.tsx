@@ -12,6 +12,8 @@ import CheckboxComAjuda, { descricaoCheckbox } from "./CheckboxComAjuda";
 // permite reutilizar arquivos já enviados ao painel
 import EscolherArquivo from "./BibliotecaArquivos";
 import MembrosPresentesReuniao, { type MembroPresenteGecep } from "./MembrosPresentesReuniao";
+import ArquivoPublicacao from "./ArquivoPublicacao";
+import { useResultadoPublicacao } from "./ResultadoPublicacao";
 import { confirmarNoPainel, confirmarPublicacao } from "./confirmacao-painel";
 
 import { FormEvent, useCallback, useEffect, useMemo, useState } from "react";
@@ -263,6 +265,7 @@ export default function PainelReunioes({
   const [enviando, setEnviando] = useState(false);
   const [erro, setErro] = useState("");
   const [sucesso, setSucesso] = useState("");
+  const mostrarResultado = useResultadoPublicacao();
   const [mudou, setMudou] = useState(false);
   const [busca, setBusca] = useState("");
   const [filtroTipo, setFiltroTipo] = useState("");
@@ -424,10 +427,7 @@ export default function PainelReunioes({
   async function salvar(evento: FormEvent<HTMLFormElement>) {
     evento.preventDefault();
     if (!formulario || salvando) return;
-    const vaiPublicar =
-      formulario.publicado &&
-      (!detalhes?.publicado || documentosNovos.some((item) => item.publicado));
-    if (vaiPublicar && !(await confirmarPublicacao(formulario.titulo))) return;
+    if (formulario.publicado && !(await confirmarPublicacao(formulario.titulo))) return;
     setSalvando(true);
     setErro("");
     setSucesso("");
@@ -435,49 +435,31 @@ export default function PainelReunioes({
       const dados = {
         ...formulario,
         slug: formulario.slug || criarSlug(formulario.titulo),
+        ...(formulario.publicado ? { ativo: true, arquivado: false } : {}),
         membrosGecepPresentes: formulario.membrosGecepPresentes.map(
           ({ membroId, cargoChave, vaga }) => ({ membroId, cargoChave, vaga }),
         ),
         documentosNovos,
       };
-      const resposta = await requisitarPainel<Record<string, unknown>>("/api/reunioes", {
+      const { item } = await requisitarPainel<{ item: Reuniao }>("/api/reunioes", {
         method: idEditando === null ? "POST" : "PUT",
         ...corpoJson(idEditando === null ? { dados } : { id: idEditando, dados }),
       });
       setMudou(false);
       setDocumentosNovos([]);
-      setSucesso(
-        idEditando === null
-          ? dados.publicado
-            ? "Reunião publicada."
-            : "Rascunho da reunião salvo."
-          : "Reunião atualizada com sucesso.",
-      );
-      await carregar();
-      if (idEditando === null) {
-        const criado =
-          resposta.item && typeof resposta.item === "object"
-            ? normalizarReuniao(resposta.item as Record<string, unknown>)
-            : null;
+      if (item.publicado || idEditando === null || item.arquivado) {
         setFormulario(null);
         setDetalhes(null);
         setIdEditando(null);
-        if (criado)
-          setSucesso(
-            criado.publicado
-              ? "Reunião publicada."
-              : "Rascunho salvo. Abra “Editar” para adicionar presenças, votações e documentos.",
-          );
-      } else if (detalhes) {
-        const resultado = await requisitarPainel<unknown>(
-          `/api/reunioes/${encodeURIComponent(String(detalhes.id))}?todos=1`,
-        );
-        const atualizado = normalizarReuniao(
-          montarDetalheReuniao(resultado, detalhes as unknown as Record<string, unknown>),
-        );
-        setDetalhes(atualizado);
-        setFormulario({ ...formulario, membrosGecepPresentes: atualizado.membrosGecepPresentes });
+      } else {
+        await recarregarDetalhes();
       }
+      if (item.publicado) mostrarResultado(item.titulo);
+      else
+        setSucesso(
+          item.jaPublicado ? "Reunião guardada no arquivo." : "Rascunho da reunião salvo.",
+        );
+      await carregar();
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Não foi possível salvar a reunião.");
     } finally {
@@ -496,8 +478,13 @@ export default function PainelReunioes({
       arquivar: `Arquivar “${item.titulo}”? A ata e o histórico de presenças serão preservados.`,
       cancelar: `Cancelar “${item.titulo}”? A situação ficará visível se a reunião estiver publicada.`,
     };
-    if (!(await confirmarNoPainel(`${nomes[acao]}?`, perguntas[acao], nomes[acao], "Voltar")))
-      return;
+    const vaiPublicar = acao === "cancelar" && item.publicado && !item.arquivado;
+    const confirmou = vaiPublicar
+      ? await confirmarPublicacao(item.titulo, {
+          detalhe: "A reunião aparecerá como cancelada no portal.",
+        })
+      : await confirmarNoPainel(`${nomes[acao]}?`, perguntas[acao], nomes[acao], "Voltar");
+    if (!confirmou) return;
     setSalvando(true);
     setErro("");
     setSucesso("");
@@ -519,6 +506,7 @@ export default function PainelReunioes({
             ? "Rascunho excluído."
             : "Reunião cancelada.",
       );
+      if (vaiPublicar) mostrarResultado(item.titulo);
       await carregar();
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Não foi possível concluir a ação.");
@@ -576,12 +564,8 @@ export default function PainelReunioes({
       setErro("Envie um arquivo ou informe um link autorizado.");
       return;
     }
-    if (
-      documento.publicado &&
-      !detalhes?.documentos.find((item) => item.id === documento.id)?.publicado &&
-      !(await confirmarPublicacao(documento.titulo))
-    )
-      return;
+    const vaiPublicar = documento.publicado && detalhes?.publicado;
+    if (vaiPublicar && !(await confirmarPublicacao(documento.titulo))) return;
     setSalvando(true);
     setErro("");
     try {
@@ -596,7 +580,8 @@ export default function PainelReunioes({
       });
       setDocumento(null);
       setMudou(false);
-      setSucesso("Documento salvo com sucesso.");
+      if (vaiPublicar) mostrarResultado(documento.titulo);
+      else setSucesso("Documento salvo com sucesso.");
       await recarregarDetalhes();
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Não foi possível salvar o documento.");
@@ -671,12 +656,8 @@ export default function PainelReunioes({
       setErro("Informe pelo menos duas opções para a votação.");
       return;
     }
-    if (
-      votacao.publicado &&
-      !detalhes?.votacoes.find((item) => item.id === votacao.id)?.publicado &&
-      !(await confirmarPublicacao(votacao.titulo))
-    )
-      return;
+    const vaiPublicar = votacao.publicado && detalhes?.publicado;
+    if (vaiPublicar && !(await confirmarPublicacao(votacao.titulo))) return;
     setSalvando(true);
     setErro("");
     try {
@@ -701,7 +682,8 @@ export default function PainelReunioes({
       });
       setVotacao(null);
       setMudou(false);
-      setSucesso("Votação salva com sucesso.");
+      if (vaiPublicar) mostrarResultado(votacao.titulo);
+      else setSucesso("Votação salva com sucesso.");
       await recarregarDetalhes();
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Não foi possível salvar a votação.");
@@ -717,11 +699,8 @@ export default function PainelReunioes({
       setErro("Informe o título ou o conteúdo do item.");
       return;
     }
-    if (
-      itemReuniao.publicado &&
-      !detalhes?.itens.find((item) => item.id === itemReuniao.id)?.publicado &&
-      !(await confirmarPublicacao(itemReuniao.titulo))
-    )
+    const vaiPublicar = itemReuniao.ativo && itemReuniao.publicado && detalhes?.publicado;
+    if (vaiPublicar && !(await confirmarPublicacao(itemReuniao.titulo || "Item da reunião")))
       return;
     setSalvando(true);
     setErro("");
@@ -737,7 +716,8 @@ export default function PainelReunioes({
       });
       setItemReuniao(null);
       setMudou(false);
-      setSucesso("Item da reunião salvo com sucesso.");
+      if (vaiPublicar) mostrarResultado(itemReuniao.titulo || "Item da reunião");
+      else setSucesso("Item da reunião salvo com sucesso.");
       await recarregarDetalhes();
     } catch (falha) {
       setErro(
@@ -785,14 +765,12 @@ export default function PainelReunioes({
       setErro("Informe o nome do membro presente na reunião.");
       return;
     }
+    const vaiPublicar = presencaManual.publicado && detalhes?.publicado;
     if (
-      presencaManual.publicado &&
-      !(await confirmarNoPainel(
-        "Publicar presença?",
-        `Publicar o registro de presença de “${presencaManual.nome.trim()}” no portal? Nome, função, turma e situação poderão ser vistos por qualquer visitante.`,
-        "Publicar presença",
-        "Voltar",
-      ))
+      vaiPublicar &&
+      !(await confirmarPublicacao(`Presença de ${presencaManual.nome.trim()}`, {
+        detalhe: "Nome, função, turma e situação poderão aparecer na lista pública.",
+      }))
     )
       return;
     setSalvando(true);
@@ -805,7 +783,8 @@ export default function PainelReunioes({
       });
       setPresencaManual(null);
       setMudou(false);
-      setSucesso("Membro adicionado à lista histórica de presença.");
+      if (vaiPublicar) mostrarResultado(`Presença de ${presencaManual.nome}`);
+      else setSucesso("Membro adicionado à lista histórica de presença.");
       await recarregarDetalhes();
     } catch (falha) {
       setErro(
@@ -826,15 +805,16 @@ export default function PainelReunioes({
       return;
     }
     const nome = situacoesPresenca.find(([valor]) => valor === situacao)?.[1] ?? situacao;
-    if (
-      !(await confirmarNoPainel(
-        "Alterar presenças?",
-        `Marcar ${ids.length} registro(s) como “${nome}”?`,
-        "Confirmar alteração",
-        "Voltar",
-      ))
-    )
-      return;
+    const detalhe = `${ids.length} registro(s) serão marcados como “${nome}”.`;
+    const titulo = `Presenças de ${detalhes?.titulo}`;
+    const vaiPublicar =
+      detalhes?.publicado &&
+      (detalhes.quantidadeParticipantesPublicada ||
+        detalhes.presencas.some((item) => item.publicado && ids.includes(item.id)));
+    const confirmou = vaiPublicar
+      ? await confirmarPublicacao(titulo, { detalhe })
+      : await confirmarNoPainel("Alterar presenças?", detalhe, "Confirmar alteração", "Voltar");
+    if (!confirmou) return;
     setSalvando(true);
     setErro("");
     try {
@@ -844,6 +824,7 @@ export default function PainelReunioes({
       });
       setSelecionadas(new Set());
       setSucesso("Situações de presença atualizadas com sucesso.");
+      if (vaiPublicar) mostrarResultado(titulo);
       await recarregarDetalhes();
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Não foi possível atualizar as presenças.");
@@ -859,35 +840,31 @@ export default function PainelReunioes({
       setErro("Selecione as presenças que deseja publicar ou ocultar.");
       return;
     }
-    if (
-      !(await confirmarNoPainel(
-        publicado ? "Publicar presenças?" : "Ocultar presenças?",
-        `${publicado ? "Publicar" : "Ocultar"} ${ids.length} registro(s) de presença? Somente nome, turma, turno, nível, função e situação poderão aparecer no portal.`,
-        publicado ? "Publicar" : "Ocultar",
-        "Voltar",
-      ))
-    )
-      return;
+    const vaiPublicar = publicado && detalhes?.publicado;
+    const nome = `Lista de presença de ${detalhes?.titulo || "reunião"}`;
+    const confirmado = vaiPublicar
+      ? await confirmarPublicacao(nome, {
+          detalhe: `A seleção inclui ${ids.length} registro(s). Nome, turma, turno, nível, função e situação poderão aparecer no portal.`,
+        })
+      : await confirmarNoPainel(
+          "Alterar visibilidade das presenças?",
+          publicado
+            ? "As presenças selecionadas poderão aparecer quando a reunião for publicada."
+            : "As presenças selecionadas ficarão apenas no painel.",
+          "Salvar",
+          "Voltar",
+        );
+    if (!confirmado) return;
     setSalvando(true);
     setErro("");
     try {
-      await Promise.all(
-        ids.map((id) =>
-          requisitarPainel("/api/reunioes", {
-            method: "PUT",
-            ...corpoJson({
-              entidade: "presencas",
-              reuniaoId: idEditando,
-              id,
-              dados: { publicado },
-            }),
-          }),
-        ),
-      );
+      await requisitarPainel("/api/reunioes", {
+        method: "PUT",
+        ...corpoJson({ acao: "publicacao_presencas", id: idEditando, ids, publicado }),
+      });
       setSelecionadas(new Set());
-      setSucesso(
-        publicado ? "Presenças selecionadas publicadas." : "Presenças selecionadas ocultadas.",
-      );
+      if (vaiPublicar) mostrarResultado(nome);
+      else setSucesso("Visibilidade das presenças atualizada.");
       await recarregarDetalhes();
     } catch (falha) {
       setErro(
@@ -989,6 +966,9 @@ export default function PainelReunioes({
         nomeAcao="+ Nova reunião"
       />
       <MensagensPainel erro={erro} sucesso={sucesso} />
+      {formulario && idEditando !== null && (
+        <ArquivoPublicacao area="reunioes" id={idEditando} cadastro={detalhes} />
+      )}
 
       {formulario ? (
         <div className="pev-editor-completo">
@@ -1219,26 +1199,26 @@ export default function PainelReunioes({
                       Cancelar reunião
                     </button>
                   )}
-                  {item.jaPublicado || item.publicado ? (
-                    !item.arquivado && (
-                      <button
-                        type="button"
-                        className="pev-botao pev-botao--perigoso"
-                        onClick={() => void executarAcao(item, "arquivar")}
-                      >
-                        Arquivar
-                      </button>
-                    )
-                  ) : (
-                    <button
-                      type="button"
-                      className="pev-botao pev-botao--perigoso"
-                      disabled={salvando}
-                      onClick={() => void executarAcao(item, "excluir")}
-                    >
-                      Excluir rascunho
-                    </button>
-                  )}
+                  {item.jaPublicado || item.publicado
+                    ? !item.arquivado && (
+                        <button
+                          type="button"
+                          className="pev-botao pev-botao--perigoso"
+                          onClick={() => void executarAcao(item, "arquivar")}
+                        >
+                          Arquivar
+                        </button>
+                      )
+                    : !item.arquivado && (
+                        <button
+                          type="button"
+                          className="pev-botao pev-botao--perigoso"
+                          disabled={salvando}
+                          onClick={() => void executarAcao(item, "excluir")}
+                        >
+                          Excluir rascunho
+                        </button>
+                      )}
                 </div>
               </article>
             ))}
@@ -1537,9 +1517,11 @@ function FormularioInformacoes({
             ? "Enviando anexos…"
             : salvando
               ? "Salvando…"
-              : idEditando === null
-                ? "Criar rascunho"
-                : "Salvar reunião"}
+              : formulario.publicado
+                ? "Salvar e publicar reunião"
+                : idEditando === null
+                  ? "Criar rascunho"
+                  : "Salvar reunião"}
         </button>
       </div>
     </form>

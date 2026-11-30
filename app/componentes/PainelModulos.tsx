@@ -8,6 +8,7 @@ import {
   type ModuloPortal,
   type ModulosPortal,
 } from "../servicos/tipos";
+import { useResultadoPublicacao } from "./ResultadoPublicacao";
 import { confirmarNoPainel } from "./confirmacao-painel";
 import { confirmarSaida, type AoMudarEstadoSujo } from "./painel-eventos-comum";
 
@@ -22,7 +23,7 @@ export default function PainelModulos({
   const [sujo, setSujo] = useState(false);
   const [salvando, setSalvando] = useState(false);
   const [erro, setErro] = useState("");
-  const [aviso, setAviso] = useState("");
+  const mostrarResultado = useResultadoPublicacao();
   useEffect(() => {
     const controle = new AbortController();
     fetch("/api/modulos", { signal: controle.signal, cache: "no-store" })
@@ -50,7 +51,6 @@ export default function PainelModulos({
       return;
     setSalvando(true);
     setErro("");
-    setAviso("");
     try {
       const resposta = await fetch("/api/modulos", {
         method: "PUT",
@@ -61,7 +61,10 @@ export default function PainelModulos({
       if (!resposta.ok) throw new Error(dados.erro);
       setModulos(dados.modulos);
       setSujo(false);
-      setAviso("Páginas atualizadas.");
+      mostrarResultado({
+        titulo: "Páginas atualizadas",
+        mensagem: "O portal já usa a visibilidade escolhida para as páginas e os setores.",
+      });
       window.dispatchEvent(new Event("gecep-modulos-atualizados"));
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Não foi possível salvar.");
@@ -82,11 +85,6 @@ export default function PainelModulos({
       {erro && (
         <p role="alert" className="erro-painel">
           {erro}
-        </p>
-      )}
-      {aviso && (
-        <p role="status" className="resultado-faltas">
-          {aviso}
         </p>
       )}
       {modulos && (
@@ -119,7 +117,6 @@ export default function PainelModulos({
                     onClick={() => {
                       setModulos({ ...modulos, [chave]: !modulos[chave] });
                       setSujo(true);
-                      setAviso("");
                     }}
                   >
                     <span />

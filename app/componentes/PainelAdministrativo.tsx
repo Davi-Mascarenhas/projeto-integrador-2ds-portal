@@ -24,6 +24,7 @@ import PainelCalendarioEscolar from "./PainelCalendarioEscolar";
 import PainelModulos from "./PainelModulos";
 import { tiposConteudoRemoviveis } from "../conteudo/tipos";
 import { confirmarNoPainel, confirmarPublicacao } from "./confirmacao-painel";
+import { useResultadoPublicacao } from "./ResultadoPublicacao";
 import PainelSenhas from "./PainelSenhas";
 import PainelCargos from "./PainelCargos";
 import PainelHistoricoAcessos from "./PainelHistoricoAcessos";
@@ -48,23 +49,22 @@ import { anoDoPortal, dataDoPortal } from "../conteudo/periodos";
 import { tiposComAno, anoDoRegistro } from "../conteudo/ciclos";
 // liga a composição da equipe às vagas do estatuto
 import CamposCargoEquipe from "./CamposCargoEquipe";
+import AjusteFotoEquipe from "./AjusteFotoEquipe";
 import CamposContatoEquipe from "./CamposContatoEquipe";
 import { contatosDoMembro, type ContatoEquipe } from "../conteudo/contatos-equipe";
-import { obterCargoEquipe } from "../lib/equipe";
+import { apresentacaoMembro, cargoDaFicha } from "../lib/equipe";
+import { enquadramentoDaFoto, enquadramentoInicial } from "../conteudo/foto-equipe";
 import { confirmarSaida, useAvisoMudancas } from "./painel-eventos-comum";
 
 // define os valores aceitos nos campos
 type ValorCampo = string | number | boolean;
 // identifica as novas áreas administrativas especializadas
 type SecaoEventosPainel =
-  | "eventos-internos"
-  | "interclasses"
-  | "reunioes"
-  | "representantes"
-  | "turmas";
+  "eventos-internos" | "interclasses" | "reunioes" | "representantes" | "turmas";
 
 // mostra a área administrativa
 export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPainel }) {
+  const mostrarResultado = useResultadoPublicacao();
   const cargo = cargoComPermissoes(usuario.cargo, usuario.permissoes)!;
   const nomeUsuario = `${usuario.nome} · ${cargo.nome}`;
   const pode = (recurso: RecursoPainel, escrita = false) =>
@@ -121,6 +121,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   );
   // guarda os registros carregados
   const [anoConteudo, setAnoConteudo] = useState(String(anoDoPortal()));
+  const [arquivoConteudo, setArquivoConteudo] = useState(false);
   const [arquivoMovimentos, setArquivoMovimentos] = useState(false);
   const [itens, setItens] = useState<RegistroConteudo[]>([]);
   // controla o carregamento
@@ -130,6 +131,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   // guarda os campos do formulário
   const [formulario, setFormulario] = useState<Record<string, ValorCampo> | null>(null);
   const [contatosEquipe, setContatosEquipe] = useState<ContatoEquipe[]>([]);
+  const [enquadramentoFoto, setEnquadramentoFoto] = useState(enquadramentoInicial);
   // guarda o registro em edição
   const [idEditando, setIdEditando] = useState<number | null>(null);
   // controla a publicação do registro
@@ -213,6 +215,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     setSecaoEventos(null);
     setTipo(novoTipo);
     setAnoConteudo(String(anoDoPortal()));
+    setArquivoConteudo(false);
     setFormulario(null);
     setIdEditando(null);
   }
@@ -255,6 +258,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
 
   // centraliza a confirmação antes de desmontar qualquer editor do painel
   async function prepararTroca() {
+    if (salvando) return false;
     if (!(await confirmarSaida(estadoSujo))) return false;
     setConteudoSujo(false);
     setPainelFilhoSujo(false);
@@ -303,6 +307,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
       areaResponsavel: areaRestrita(usuario.cargo) || "geral",
     });
     setContatosEquipe([]);
+    setEnquadramentoFoto(enquadramentoInicial);
     setPublicado(true);
     setNoticiaJaPublicada(false);
     setNoticiaOriginal(null);
@@ -330,7 +335,8 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
             ...atual,
             ...(tipo === "membros"
               ? {
-                  cargoChave: obterCargoEquipe(dados)?.chave || "",
+                  cargoChave: cargoDaFicha(dados)?.chave || "",
+                  cargoExibicao: apresentacaoMembro(dados).titulo,
                   vaga: String(dados.vaga || ""),
                   turno: String(dados.turno || ""),
                 }
@@ -340,6 +346,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
         : atual,
     );
     setContatosEquipe(item.tipo === "membros" ? contatosDoMembro(item.dados as MembroGecep) : []);
+    setEnquadramentoFoto(enquadramentoDaFoto((item.dados as MembroGecep).enquadramentoFoto));
     setPublicado(item.publicado);
     setNoticiaOriginal(item.tipo === "noticias" ? (item.dados as NoticiaGecep) : null);
     setNoticiaJaPublicada(
@@ -360,20 +367,27 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
       tipo === "noticias" &&
       (evento.nativeEvent as SubmitEvent).submitter?.getAttribute("value") === "rascunho";
     const vaiPublicar = tipo === "noticias" ? !rascunho : publicado;
-    const estavaPublicado =
-      tipo === "noticias"
-        ? idEditando !== null && publicado
-        : itens.find((item) => item.id === idEditando)?.publicado;
     const titulo = String(
       formulario.titulo || formulario.nome || formulario.descricao || configuracao.nome,
     );
-    if (vaiPublicar && !estavaPublicado && !(await confirmarPublicacao(titulo))) return;
+    if (
+      vaiPublicar &&
+      !(await confirmarPublicacao(titulo, { removivel: tiposConteudoRemoviveis.includes(tipo) }))
+    )
+      return;
     setSalvando(true);
     setErro("");
 
     try {
       // envia o formulário para a api
-      const dados = tipo === "membros" ? { ...formulario, contatos: contatosEquipe } : formulario;
+      const dados =
+        tipo === "membros"
+          ? {
+              ...formulario,
+              contatos: contatosEquipe,
+              enquadramentoFoto: formulario.fotoUrl ? enquadramentoFoto : undefined,
+            }
+          : formulario;
       const resposta = await fetch("/api/conteudo", {
         method: idEditando ? "PUT" : "POST",
         headers: { "content-type": "application/json" },
@@ -397,6 +411,22 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
       setFormulario(null);
       setIdEditando(null);
       setConteudoSujo(false);
+      if (resultado.item.publicado) {
+        if (tiposComAno.includes(tipo)) {
+          const ano = anoDoRegistro(
+            resultado.item.dados as unknown as Record<string, unknown>,
+            resultado.item.criadoEm,
+          );
+          setAnoConteudo(String(ano));
+          setArquivoConteudo(ano !== anoDoPortal());
+        }
+        if (tipo === "cardapios" || tipo === "agenda") {
+          mostrarResultado({
+            titulo: "Publicação confirmada",
+            mensagem: `“${titulo}” foi salvo para a data escolhida e aparece enquanto a seção estiver habilitada.`,
+          });
+        } else mostrarResultado(resultado.item.titulo);
+      }
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Erro inesperado.");
     } finally {
@@ -424,9 +454,9 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   async function arquivar(item: RegistroConteudo) {
     if (
       !(await confirmarNoPainel(
-        "Tirar do público?",
-        `“${item.titulo}” continuará guardado no painel.`,
-        "Tirar do público",
+        "Arquivar registro?",
+        `“${item.titulo}” sairá do portal e continuará guardado no painel.`,
+        "Arquivar",
         "Cancelar",
       ))
     )
@@ -465,8 +495,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
       const resultado = (await resposta.json()) as { url?: string; erro?: string };
       if (!resposta.ok || !resultado.url)
         throw new Error(resultado.erro || "Não foi possível enviar o arquivo.");
-      setFormulario((atual) => (atual ? { ...atual, [campo]: resultado.url as string } : atual));
-      setConteudoSujo(true);
+      await mudarFormulario(campo, resultado.url);
     } catch (falha) {
       setErro(falha instanceof Error ? falha.message : "Erro ao enviar arquivo.");
     } finally {
@@ -475,6 +504,8 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   }
 
   async function mudarFormulario(campo: string, valor: ValorCampo) {
+    if (tipo === "membros" && campo === "fotoUrl" && valor !== formulario?.fotoUrl)
+      setEnquadramentoFoto(enquadramentoInicial);
     if (
       tipo === "noticias" &&
       campo === "destaque" &&
@@ -526,7 +557,10 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     if (!tiposComAno.includes(tipo) && tipo !== "movimentos") return true;
     const anoItem = anoDoRegistro(item.dados as unknown as Record<string, unknown>, item.criadoEm);
     if (tipo === "movimentos") return anoItem === anoAtual;
-    return anoConteudo === "todos" ? anoItem !== anoAtual : anoItem === Number(anoConteudo);
+    const arquivado = anoItem !== anoAtual || (item.jaPublicado && !item.publicado);
+    return arquivoConteudo
+      ? arquivado && (anoConteudo === "todos" || anoItem === Number(anoConteudo))
+      : !arquivado;
   });
   return (
     <div className="painel-administrativo">
@@ -806,6 +840,11 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
           <PainelCalendarioEscolar
             aoMudarEstadoSujo={setPainelFilhoSujo}
             somenteConsulta={somenteConsulta}
+            aoPublicar={() => {
+              setSecaoServico(null);
+              setPainelFilhoSujo(false);
+              setCarregando(true);
+            }}
           />
         ) : mensagensAbertas ? (
           <PainelMensagens somenteConsulta={somenteConsulta} />
@@ -880,16 +919,22 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                   <button
                     className="pev-botao"
                     type="button"
-                    aria-pressed={anoConteudo === String(anoAtual)}
-                    onClick={() => setAnoConteudo(String(anoAtual))}
+                    aria-pressed={!arquivoConteudo}
+                    onClick={() => {
+                      setArquivoConteudo(false);
+                      setAnoConteudo(String(anoAtual));
+                    }}
                   >
                     Ano atual
                   </button>
                   <button
                     className="pev-botao"
                     type="button"
-                    aria-pressed={anoConteudo !== String(anoAtual)}
-                    onClick={() => setAnoConteudo("todos")}
+                    aria-pressed={arquivoConteudo}
+                    onClick={() => {
+                      setArquivoConteudo(true);
+                      setAnoConteudo("todos");
+                    }}
                   >
                     Arquivados
                   </button>
@@ -902,7 +947,10 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                     (item) =>
                       `${anoDoRegistro(item.dados as unknown as Record<string, unknown>, item.criadoEm)}-01-01`,
                   )}
-                  alterar={setAnoConteudo}
+                  alterar={(ano) => {
+                    setAnoConteudo(ano);
+                    if (ano !== String(anoAtual)) setArquivoConteudo(true);
+                  }}
                   rotuloTodos="Todos os anos arquivados"
                 />
               </div>
@@ -927,7 +975,10 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                 className={
                   tipo === "noticias" ? "formulario-painel formulario-noticia" : "formulario-painel"
                 }
-                onChangeCapture={() => setConteudoSujo(true)}
+                onChangeCapture={(evento) => {
+                  if (tipo !== "membros" || evento.currentTarget.contains(evento.target))
+                    setConteudoSujo(true);
+                }}
                 onSubmit={salvar}
               >
                 {/* título do formulário */}
@@ -977,27 +1028,43 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                     </label>
                   )}
 
-                  {tipo === "membros" && (
-                    <CamposCargoEquipe dados={formulario} mudar={mudarFormulario} />
-                  )}
                   {configuracao.campos
                     .filter(
                       (campo) =>
-                        (tipo !== "membros" || campo.chave !== "cargo") &&
+                        (tipo !== "membros" || campo.chave !== "diretoria") &&
                         (!campo.dependeDe || Boolean(formulario[campo.dependeDe])),
                     )
-                    .map((campo) => (
-                      <CampoFormulario
-                        campo={campo}
-                        valor={formulario[campo.chave]}
-                        mudar={(valor) => mudarFormulario(campo.chave, valor)}
-                        enviarArquivo={(arquivo) => enviarArquivo(campo.chave, arquivo)}
-                        anoLimite={
-                          tipo === "movimentos" && campo.chave === "data" ? anoAtual : undefined
-                        }
-                        key={campo.chave}
-                      />
-                    ))}
+                    .map((campo) =>
+                      tipo === "membros" && campo.chave === "cargo" ? (
+                        <CamposCargoEquipe
+                          key={campo.chave}
+                          dados={formulario}
+                          mudar={mudarFormulario}
+                        />
+                      ) : (
+                        <CampoFormulario
+                          campo={campo}
+                          valor={formulario[campo.chave]}
+                          mudar={(valor) => mudarFormulario(campo.chave, valor)}
+                          enviarArquivo={(arquivo) => enviarArquivo(campo.chave, arquivo)}
+                          anoLimite={
+                            tipo === "movimentos" && campo.chave === "data" ? anoAtual : undefined
+                          }
+                          key={campo.chave}
+                        />
+                      ),
+                    )}
+                  {tipo === "membros" && Boolean(formulario.fotoUrl) && (
+                    <AjusteFotoEquipe
+                      key={String(formulario.fotoUrl)}
+                      foto={String(formulario.fotoUrl)}
+                      ajuste={enquadramentoFoto}
+                      aplicar={(valor) => {
+                        setEnquadramentoFoto(valor);
+                        setConteudoSujo(true);
+                      }}
+                    />
+                  )}
                   {tipo === "membros" && (
                     <CamposContatoEquipe
                       contatos={contatosEquipe}
@@ -1025,8 +1092,8 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                 </div>
                 {tipo === "noticias" && (
                   <p className="ajuda-busca">
-                    Salvar registro publica a notícia no portal. Salvar em rascunho mantém uma
-                    notícia nova apenas no painel.
+                    Ao publicar, a notícia entra no portal e passa a fazer parte do histórico da
+                    gestão.
                   </p>
                 )}
                 {/* botões do formulário */}
@@ -1046,7 +1113,13 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                     </button>
                   )}
                   <button type="submit" name="acao" value="publicar" disabled={salvando}>
-                    {salvando ? "Salvando..." : "Salvar registro"}
+                    {salvando
+                      ? "Salvando…"
+                      : tipo === "noticias" || publicado
+                        ? "Salvar e publicar"
+                        : noticiaJaPublicada
+                          ? "Salvar fora do público"
+                          : "Salvar rascunho"}
                   </button>
                 </div>
               </form>
@@ -1060,7 +1133,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                   <div className="vazio-painel">
                     <strong>Nenhum registro</strong>
                     <p>
-                      {tiposComAno.includes(tipo) && anoConteudo !== String(anoAtual)
+                      {tiposComAno.includes(tipo) && arquivoConteudo
                         ? "Não há registros neste período."
                         : "Use o botão acima para adicionar o primeiro item."}
                     </p>
@@ -1090,7 +1163,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                         </button>
                         {item.publicado && (
                           <button type="button" onClick={() => void arquivar(item)}>
-                            Tirar do público
+                            Arquivar
                           </button>
                         )}
                         {((!item.jaPublicado && !item.publicado) ||
