@@ -31,6 +31,51 @@ export const configuracaoPainel: Record<
     campos: CampoPainel[];
   }
 > = {
+  // cadastra a chapa eleita dentro da área de equipe
+  chapas: {
+    nome: "Chapa eleita",
+    singular: "chapa",
+    descricao: "Banner da gestão, eleição, plano de ação, fotos e links.",
+    campos: [
+      { chave: "ano", rotulo: "Ano da gestão", tipo: "number", obrigatorio: true },
+      { chave: "nome", rotulo: "Nome da chapa", tipo: "text", obrigatorio: true },
+      {
+        chave: "tituloBanner",
+        rotulo: "Título do banner",
+        tipo: "text",
+        dica: "Opcional. Ex.: Gestão Chapa União.",
+      },
+      { chave: "numeroChapa", rotulo: "Número da chapa", tipo: "text" },
+      {
+        chave: "resumo",
+        rotulo: "Apresentação curta",
+        tipo: "textarea",
+        obrigatorio: true,
+        dica: "Um texto curto para apresentar a chapa no banner.",
+      },
+      { chave: "descricao", rotulo: "Sobre a chapa e a eleição", tipo: "textarea" },
+      {
+        chave: "logoUrl",
+        rotulo: "Logo da chapa",
+        tipo: "arquivo",
+        dica: "PNG, JPG ou WebP. A logo aparece inteira no banner.",
+      },
+      { chave: "dataEleicao", rotulo: "Data da eleição", tipo: "date" },
+      { chave: "votos", rotulo: "Votos recebidos", tipo: "number" },
+      {
+        chave: "votosValidos",
+        rotulo: "Total de votos válidos",
+        tipo: "number",
+        dica: "Opcional. Permite mostrar a porcentagem obtida pela chapa.",
+      },
+      {
+        chave: "planoAcaoUrl",
+        rotulo: "Plano de ação proposto na eleição",
+        tipo: "arquivo",
+        dica: "Envie um PDF ou escolha um documento da biblioteca.",
+      },
+    ],
+  },
   // publica datas com links que já existem no portal
   agenda: {
     nome: "Calendário",

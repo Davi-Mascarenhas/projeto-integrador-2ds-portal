@@ -341,6 +341,7 @@ export function recursoConteudo(tipo: string): RecursoPainel {
         noticias: "noticias",
         projetos: "projetos",
         membros: "membros",
+        chapas: "membros",
         movimentos: "movimentos",
         documentos: "documentos",
         canais: "canais",

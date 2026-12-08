@@ -3,7 +3,8 @@ import { tiposComAno, anoDoRegistro } from "../../conteudo/ciclos";
 import { anoDoPortal } from "../../conteudo/periodos";
 import { getD1 } from "../../../db";
 import { garantirBanco } from "../../../db/inicializar";
-import { membroAntecipado2027 } from "../../../db/equipe-2027";
+import { gestaoAgendada, prepararAnoGestao, tiposDaGestao } from "../../conteudo/gestao-anual";
+import { condicaoChapaLivre, validarChapa, validarMidiaChapa } from "../../conteudo/chapas";
 import type { TipoConteudo } from "../../conteudo/tipos";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
 import { ErroJsonInvalido, lerObjetoJson } from "../../lib/corpo-json";
@@ -33,6 +34,7 @@ const tiposPermitidos: TipoConteudo[] = [
   "agenda",
   "cardapios",
   "membros",
+  "chapas",
   "eventos",
   "noticias",
   "projetos",
@@ -46,6 +48,7 @@ const camposObrigatorios: Record<TipoConteudo, string[]> = {
   agenda: ["titulo", "data", "modalidade", "descricao"],
   cardapios: ["titulo", "data", "categoria", "turno", "descricao"],
   membros: ["nome"],
+  chapas: ["nome", "resumo"],
   eventos: ["titulo", "data", "horario", "local", "categoria", "descricao"],
   noticias: ["titulo", "data", "categoria", "resumo"],
   projetos: ["titulo", "categoria", "estado", "texto"],
@@ -131,10 +134,9 @@ export async function GET(request: Request) {
       tipo === "movimentos"
         ? anoFinanceiro
         : anoPedido || (!mostrarTodos && tiposComAno.includes(tipo) ? anoAtual : null);
-    const equipeAtual = tipo === "membros" && !mostrarTodos && !anoPedido;
-    const ano = anoRecebido === "todos" || equipeAtual ? null : anoRecebido;
+    const ano = anoRecebido === "todos" ? null : anoRecebido;
     // usa a data da publicação para consultar um ano sem apagar o histórico
-    const colunaAno = ["projetos", "membros"].includes(tipo)
+    const colunaAno = ["projetos", "membros", "chapas"].includes(tipo)
       ? "CAST(COALESCE(json_extract(dados_json, '$.ano'), substr(criado_em, 1, 4)) AS TEXT)"
       : "substr(COALESCE(NULLIF(json_extract(dados_json, '$.data'), ''), json_extract(dados_json, '$.dataDocumento')), 1, 4)";
     const consulta = `${filtro}${area ? " AND json_extract(dados_json, '$.areaResponsavel') = ?" : ""}${ano ? ` AND ${colunaAno} = ?` : ""} ${ordemMaisRecente}`;
@@ -144,9 +146,8 @@ export async function GET(request: Request) {
       .all<LinhaConteudo>();
 
     let itens = resultado.results.map(formatarLinha);
-    if (!mostrarTodos && tipo === "membros")
-      itens = itens.filter((item) => item.ano <= Number(anoAtual) || item.antecipado);
-    if (equipeAtual) itens = itens.filter((item) => !item.arquivadoAno);
+    if (!mostrarTodos && tiposDaGestao.includes(tipo))
+      itens = itens.filter((item) => item.ano <= Number(anoAtual) || item.agendado);
     if (!mostrarTodos && (tipo === "agenda" || tipo === "cardapios")) {
       const modulos = await obterModulos();
       const modulo = tipo === "agenda" ? "calendario" : "cantina";
@@ -184,9 +185,14 @@ export async function POST(request: Request) {
   try {
     // prepara e valida os dados recebidos
     await garantirBanco();
-    const corpo = await lerCorpo(request);
+    const entrada = await lerObjetoJson(request);
+    const corpo = validarCorpo(entrada);
     const { resposta: bloqueio } = await exigirAdministradorApi(recursoConteudo(corpo.tipo));
     if (bloqueio) return bloqueio;
+    if (tiposDaGestao.includes(corpo.tipo)) {
+      const revisao = await prepararAnoGestao(request, corpo.dados, entrada.senhaProximaGestao);
+      if (revisao) return revisao;
+    }
     corpo.dados.areaResponsavel = escolherArea(usuario, corpo.dados.areaResponsavel);
     await validarArquivosDoCargo(corpo.dados, usuario);
     if (corpo.tipo === "noticias") prepararNoticia(corpo.dados, corpo.publicado);
@@ -198,7 +204,7 @@ export async function POST(request: Request) {
     // salva o conteúdo e devolve a linha criada
     const resultado = await getD1()
       .prepare(
-        `INSERT INTO conteudos (tipo, titulo, dados_json, publicado) SELECT ?, ?, ?, ? WHERE ${condicaoVagaLivre} RETURNING *`,
+        `INSERT INTO conteudos (tipo, titulo, dados_json, publicado) SELECT ?, ?, ?, ? WHERE ${condicaoVagaLivre} AND ${condicaoChapaLivre} RETURNING *`,
       )
       .bind(
         corpo.tipo,
@@ -212,12 +218,18 @@ export async function POST(request: Request) {
         JSON.stringify(corpo.dados),
         JSON.stringify(corpo.dados),
         JSON.stringify(corpo.dados),
+        corpo.tipo,
+        corpo.publicado ? 1 : 0,
+        -1,
+        Number(corpo.dados.ano) || 0,
       )
       .first<LinhaConteudo>();
 
     if (!resultado)
       throw new ErroJsonInvalido(
-        "A vaga mudou durante o salvamento. Recarregue a Equipe e confira quem está publicado.",
+        corpo.tipo === "chapas"
+          ? "Já há uma chapa publicada para esta gestão. Arquive a anterior antes de publicar outra."
+          : "A vaga mudou durante o salvamento. Recarregue a Equipe e confira quem está publicado.",
       );
     return Response.json({ item: resultado ? formatarLinha(resultado) : null }, { status: 201 });
   } catch (erro) {
@@ -283,6 +295,16 @@ export async function PUT(request: Request) {
       .first<LinhaConteudo>();
     const { resposta: bloqueio } = await exigirAdministradorApi(recursoConteudo(corpo.tipo));
     if (bloqueio) return bloqueio;
+    if (tiposDaGestao.includes(corpo.tipo)) {
+      const revisao = await prepararAnoGestao(
+        request,
+        corpo.dados,
+        dadosRecebidos.senhaProximaGestao,
+        anterior || undefined,
+        corpo.publicado,
+      );
+      if (revisao) return revisao;
+    }
     if (anterior?.tipo === "movimentos" && !movimentoDoAnoAtual(anterior))
       return erroMovimentoArquivado();
     const areaAnterior = anterior
@@ -316,7 +338,7 @@ export async function PUT(request: Request) {
           json_set(?, '$.jaPublicada', json(CASE WHEN publicado = 1 OR ja_publicado = 1 OR json_extract(dados_json, '$.jaPublicada') = 1 OR ? = 1 THEN 'true' ELSE 'false' END)) ELSE ? END,
           publicado = ?, atualizado_em = CURRENT_TIMESTAMP
         WHERE id = ? AND (tipo <> 'movimentos' OR substr(json_extract(dados_json, '$.data'), 1, 4) = ?)
-          AND ${condicaoVagaLivre} RETURNING *`,
+          AND ${condicaoVagaLivre} AND ${condicaoChapaLivre} RETURNING *`,
       )
       .bind(
         corpo.tipo,
@@ -334,6 +356,10 @@ export async function PUT(request: Request) {
         JSON.stringify(corpo.dados),
         JSON.stringify(corpo.dados),
         JSON.stringify(corpo.dados),
+        corpo.tipo,
+        corpo.publicado ? 1 : 0,
+        id,
+        Number(corpo.dados.ano) || 0,
       )
       .first<LinhaConteudo>();
 
@@ -343,7 +369,9 @@ export async function PUT(request: Request) {
       return Response.json(
         {
           erro: anterior
-            ? "A vaga mudou durante o salvamento. Recarregue a Equipe e confira quem está publicado."
+            ? corpo.tipo === "chapas"
+              ? "Já há uma chapa publicada para esta gestão. Arquive a anterior antes de publicar outra."
+              : "A vaga mudou durante o salvamento. Recarregue a Equipe e confira quem está publicado."
             : "Registro não encontrado.",
         },
         { status: anterior ? 409 : 404 },
@@ -450,11 +478,6 @@ async function validarBotoes(tipo: TipoConteudo, dados: Record<string, unknown>)
 }
 
 // lê e valida o corpo da chamada
-async function lerCorpo(request: Request) {
-  // converte o json em objeto antes da validação
-  return validarCorpo(await lerObjetoJson(request));
-}
-
 // valida os dados de um conteúdo
 function validarCorpo(corpo: Record<string, unknown>) {
   // confirma o tipo e o formato dos dados
@@ -469,7 +492,11 @@ function validarCorpo(corpo: Record<string, unknown>) {
   const dados: Record<string, unknown> = limparObjeto(entrada);
   // o período e a antecipação são calculados pelo servidor
   delete dados.antecipado;
+  delete dados.agendado;
+  delete dados.anoGestaoAutorizado;
+  delete dados.senhaProximaGestao;
   delete dados.arquivadoAno;
+  if (tipo === "chapas") Object.assign(dados, validarMidiaChapa(entrada));
   if (tipo === "agenda" && String(entrada.paginaUrl || "").trim() && !dados.paginaUrl)
     throw new ErroJsonInvalido("Escolha um endereço interno válido para o compromisso.");
   // salva a lista de contatos e substitui o campo antigo quando ela é enviada
@@ -505,6 +532,7 @@ function validarCorpo(corpo: Record<string, unknown>) {
     (campo) => dados[campo] === "" || dados[campo] === undefined || dados[campo] === null,
   );
   if (ausentes.length) throw new Error(`Preencha os campos obrigatórios: ${ausentes.join(", ")}.`);
+  if (tipo === "chapas") validarChapa(dados);
   if (
     ["noticias", "movimentos", "eventos"].includes(tipo) ||
     (tipo === "documentos" && dados.dataDocumento)
@@ -580,7 +608,7 @@ function limparLink(link: string) {
 
 // escolhe o campo usado como título
 function obterTitulo(tipo: TipoConteudo, dados: Record<string, unknown>) {
-  if (tipo === "membros") return String(dados.nome ?? "").trim();
+  if (tipo === "membros" || tipo === "chapas") return String(dados.nome ?? "").trim();
   if (tipo === "movimentos") return String(dados.descricao ?? "").trim();
   return String(dados.titulo ?? "").trim();
 }
@@ -607,7 +635,8 @@ function formatarLinha(linha: LinhaConteudo) {
   if (tiposComAno.includes(linha.tipo)) dados.ano = ano;
   // retira a opção antiga também dos registros já existentes
   if (linha.tipo === "movimentos") delete dados.exemplo;
-  const antecipado = membroAntecipado2027(linha, dados);
+  const agendado = gestaoAgendada(linha.tipo, dados);
+  delete dados.anoGestaoAutorizado;
   // muda os nomes dos campos para o formato do portal
   return {
     id: linha.id,
@@ -616,8 +645,8 @@ function formatarLinha(linha: LinhaConteudo) {
     arquivadoAno:
       (tiposComAno.includes(linha.tipo) || linha.tipo === "movimentos") &&
       ano !== anoDoPortal() &&
-      !antecipado,
-    antecipado,
+      !agendado,
+    agendado,
     titulo: linha.titulo,
     dados,
     publicado: Boolean(linha.publicado),

@@ -13,12 +13,15 @@ export function consultaReferenciaPublica(
       `WITH alvo(chave, endereco, recebido) AS (VALUES (?, ?, ?))
     SELECT 1 AS publica FROM alvo a WHERE EXISTS (
       SELECT c.id FROM conteudos c, json_each(c.dados_json) j
-        WHERE c.publicado = 1 AND j.key IN ('imagemUrl', 'fotoUrl', 'comprovanteUrl', 'link', 'arquivoUrl')
+        WHERE c.publicado = 1
           AND (c.tipo <> 'movimentos' OR substr(json_extract(c.dados_json, '$.data'), 1, 4) = ?)
           AND c.tipo <> 'oportunidades'
           AND (c.tipo <> 'cardapios' OR (COALESCE(json_extract((SELECT dados_json FROM modulos_portal WHERE chave = 'paginas'), '$.cantina'), 1) = 1
             AND COALESCE(json_extract((SELECT dados_json FROM modulos_portal WHERE chave = 'paginas'), '$.' || json_extract(c.dados_json, '$.categoria')), 1) = 1))
-          AND j.value IN (a.endereco, a.recebido)
+          AND ((j.key IN ('imagemUrl', 'fotoUrl', 'comprovanteUrl', 'link', 'arquivoUrl', 'logoUrl', 'planoAcaoUrl') AND j.value IN (a.endereco, a.recebido))
+            OR (c.tipo = 'chapas' AND j.key = 'fotos' AND EXISTS (
+              SELECT 1 FROM json_each(c.dados_json, '$.fotos') f WHERE json_extract(f.value, '$.url') IN (a.endereco, a.recebido)
+            )))
     ) OR EXISTS (
       SELECT 1 FROM documentos_oficiais d WHERE d.arquivo_url IN (a.endereco, a.recebido)
     ) OR EXISTS (
@@ -75,7 +78,10 @@ export async function possuiReferenciaHistorica(chave: string) {
     SELECT 1 FROM alvo a WHERE EXISTS (
       SELECT 1 FROM conteudos c, json_each(c.dados_json) j
         WHERE c.ja_publicado = 1 AND c.tipo NOT IN (${tipos})
-          AND j.key IN ('imagemUrl', 'fotoUrl', 'comprovanteUrl', 'link', 'arquivoUrl') AND j.value = a.endereco
+          AND ((j.key IN ('imagemUrl', 'fotoUrl', 'comprovanteUrl', 'link', 'arquivoUrl', 'logoUrl', 'planoAcaoUrl') AND j.value = a.endereco)
+            OR (c.tipo = 'chapas' AND j.key = 'fotos' AND EXISTS (
+              SELECT 1 FROM json_each(c.dados_json, '$.fotos') f WHERE json_extract(f.value, '$.url') = a.endereco
+            )))
     ) OR EXISTS (
       SELECT 1 FROM eventos_internos WHERE ja_publicado = 1 AND imagem_capa_url = a.endereco
     ) OR EXISTS (

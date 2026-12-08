@@ -1,0 +1,69 @@
+import { anoDoPortal } from "./periodos";
+import { ErroJsonInvalido } from "../lib/corpo-json";
+import { confirmarSenhaGeral } from "../lib/senhas-painel";
+import {
+  consumirTentativa,
+  guardarNavegador,
+  identificarNavegador,
+  limparTentativasLogin,
+} from "../lib/limites";
+
+export const tiposDaGestao = ["membros", "chapas"];
+
+// reserva as mesmas tentativas usadas nas confirmações de senha do painel
+export async function confirmarProximaGestao(request: Request, senha: unknown) {
+  const navegador = identificarNavegador(request);
+  const tentativa = await consumirTentativa("login", navegador);
+  if (!tentativa.permitido)
+    return guardarNavegador(
+      Response.json({ erro: tentativa.limite.aviso }, { status: 429 }),
+      request,
+      navegador,
+    );
+  if (typeof senha !== "string" || !(await confirmarSenhaGeral(senha)))
+    return guardarNavegador(
+      Response.json({ erro: "Informe uma senha válida de Administração geral." }, { status: 403 }),
+      request,
+      navegador,
+    );
+  await limparTentativasLogin(navegador);
+  return null;
+}
+
+// o ano autorizado vem do banco e não pode ser criado pelo formulário
+export async function prepararAnoGestao(
+  request: Request,
+  dados: Record<string, unknown>,
+  senha: unknown,
+  anterior?: { dados_json: string; publicado: number },
+  publicado = true,
+) {
+  const atual = anoDoPortal();
+  const ano = Number(dados.ano);
+  const antigos: Record<string, unknown> | undefined = anterior && JSON.parse(anterior.dados_json);
+  const mesmoAno = antigos && Number(antigos.ano) === ano;
+  delete dados.anoGestaoAutorizado;
+  if (ano === atual) return null;
+  if (ano < atual && mesmoAno && (!publicado || anterior?.publicado === 1)) return null;
+  if (ano !== atual + 1)
+    throw new ErroJsonInvalido("Escolha o ano atual ou prepare a gestão do próximo ano.");
+  if (!(mesmoAno && Number(antigos.anoGestaoAutorizado) === ano)) {
+    const bloqueio = await confirmarProximaGestao(request, senha);
+    if (bloqueio) return bloqueio;
+  }
+  dados.anoGestaoAutorizado = ano;
+  return null;
+}
+
+// uma publicação agendada vira a gestão atual quando o ano chegar
+export function gestaoAgendada(
+  tipo: string,
+  dados: Record<string, unknown>,
+  atual = anoDoPortal(),
+) {
+  return (
+    tiposDaGestao.includes(tipo) &&
+    Number(dados.ano) === atual + 1 &&
+    Number(dados.anoGestaoAutorizado) === Number(dados.ano)
+  );
+}

@@ -5,6 +5,7 @@ import type { EnquadramentoFoto } from "./foto-equipe";
 // lista os tipos de conteúdo do portal
 export type TipoConteudo =
   | "membros"
+  | "chapas"
   | "eventos"
   | "noticias"
   | "projetos"
@@ -21,10 +22,28 @@ export const tiposConteudoRemoviveis: readonly TipoConteudo[] = ["cardapios", "c
 export type RegistroBase = {
   ano?: number;
   arquivadoAno?: boolean;
-  antecipado?: boolean;
+  agendado?: boolean;
   id?: number;
   publicado?: boolean;
   criadoEm?: string;
+};
+
+// apresenta a chapa eleita e os materiais publicados com a gestão daquele ano
+export type FotoChapa = { url: string; descricao: string };
+export type LinkChapa = { titulo: string; url: string };
+export type ChapaGecep = RegistroBase & {
+  nome: string;
+  tituloBanner: string;
+  numeroChapa: string;
+  resumo: string;
+  descricao: string;
+  logoUrl: string;
+  planoAcaoUrl: string;
+  dataEleicao: string;
+  votos: number | "";
+  votosValidos: number | "";
+  fotos: FotoChapa[];
+  links: LinkChapa[];
 };
 
 // define os dados de um membro
@@ -124,6 +143,7 @@ export type DadosPorTipo = {
   agenda: CompromissoCalendario;
   cardapios: ItemCardapio;
   membros: MembroGecep;
+  chapas: ChapaGecep;
   eventos: EventoGecep;
   noticias: NoticiaGecep;
   projetos: ProjetoGecep;
@@ -139,7 +159,7 @@ export type RegistroConteudo<T extends TipoConteudo = TipoConteudo> = {
   titulo: string;
   ano?: number;
   arquivadoAno?: boolean;
-  antecipado?: boolean;
+  agendado?: boolean;
   dados: DadosPorTipo[T];
   publicado: boolean;
   jaPublicado?: boolean;

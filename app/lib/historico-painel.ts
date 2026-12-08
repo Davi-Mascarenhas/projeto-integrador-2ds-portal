@@ -227,6 +227,7 @@ function alvoDaAcao(recurso: string, entidade: string, tipo: string): Alvo | nul
             projetos: "Projeto",
             documentos: "Documento",
             membros: "Integrante",
+            chapas: "Chapa eleita",
             movimentos: "Lançamento financeiro",
             canais: "Canal de contato",
             eventos: "Evento",

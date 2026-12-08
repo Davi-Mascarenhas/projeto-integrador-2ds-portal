@@ -42,9 +42,11 @@ const recursosAnuais = [
 export default function PainelConsulta({
   recurso,
   publicos = false,
+  tipoEquipe = "membros",
 }: {
   recurso: RecursoPainel;
   publicos?: boolean;
+  tipoEquipe?: "membros" | "chapas";
 }) {
   const [itens, setItens] = useState<Registro[]>([]);
   const [erro, setErro] = useState("");
@@ -106,7 +108,7 @@ export default function PainelConsulta({
         parametros.set(
           "tipo",
           ({ calendario: "agenda", cantina: "cardapios" } as Record<string, string>)[recurso] ||
-            recurso,
+            (recurso === "membros" ? tipoEquipe : recurso),
         );
         caminho = "/api/conteudo";
       } else caminho = `/api/${recurso}`;
@@ -178,7 +180,17 @@ export default function PainelConsulta({
       clearTimeout(inicio);
       controle.abort();
     };
-  }, [recurso, publicos, pagina, consulta, listaLocal, noticiaPrivada, temAno, tentativa]);
+  }, [
+    recurso,
+    publicos,
+    pagina,
+    consulta,
+    listaLocal,
+    noticiaPrivada,
+    temAno,
+    tentativa,
+    tipoEquipe,
+  ]);
 
   // aproxima o detalhe depois de abrir sem acionar nenhuma alteração
   useEffect(() => {
@@ -248,6 +260,7 @@ export default function PainelConsulta({
         mensagens: "Mensagens recebidas",
       } as Record<string, string>
     )[recurso] ||
+    (recurso === "membros" && tipoEquipe === "chapas" ? "Chapa eleita" : "") ||
     configuracaoPainel[
       (({ calendario: "agenda", cantina: "cardapios" } as Record<string, string>)[recurso] ||
         recurso) as TipoConteudo
@@ -557,7 +570,14 @@ function nomeCampo(chave: string) {
 }
 function campoVisivel(chave: string, valor: unknown) {
   return (
-    !["cargoChave", "cargoExibicao", "enquadramentoFoto", "confirmado"].includes(chave) &&
+    ![
+      "cargoChave",
+      "cargoExibicao",
+      "enquadramentoFoto",
+      "agendado",
+      "anoGestaoAutorizado",
+      "confirmado",
+    ].includes(chave) &&
     valor !== "" &&
     valor !== null &&
     valor !== undefined &&

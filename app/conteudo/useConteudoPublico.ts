@@ -33,7 +33,7 @@ export function useConteudoPublico<T extends TipoConteudo>(
             id: number;
             dados: DadosPorTipo[T];
             publicado: boolean;
-            antecipado?: boolean;
+            agendado?: boolean;
             arquivadoAno?: boolean;
             criadoEm?: string;
           }>;
@@ -48,7 +48,7 @@ export function useConteudoPublico<T extends TipoConteudo>(
               ...item.dados,
               id: item.id,
               publicado: item.publicado,
-              antecipado: item.antecipado,
+              agendado: item.agendado,
               arquivadoAno: item.arquivadoAno,
               criadoEm: item.criadoEm,
             })),

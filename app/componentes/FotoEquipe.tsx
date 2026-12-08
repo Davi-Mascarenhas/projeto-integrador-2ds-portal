@@ -8,6 +8,7 @@ export default function FotoEquipe({
   inteira = false,
   aoCarregar,
   aoFalhar,
+  carregamento,
 }: {
   foto: string;
   descricao: string;
@@ -15,6 +16,7 @@ export default function FotoEquipe({
   inteira?: boolean;
   aoCarregar?: (proporcao: number) => void;
   aoFalhar?: () => void;
+  carregamento?: "lazy" | "eager";
 }) {
   const { x, y, zoom } = enquadramentoDaFoto(ajuste);
   const imagem = (
@@ -22,6 +24,7 @@ export default function FotoEquipe({
       src={foto}
       alt={descricao}
       draggable={false}
+      loading={carregamento}
       onLoad={
         aoCarregar &&
         ((evento) => {

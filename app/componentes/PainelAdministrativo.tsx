@@ -49,6 +49,10 @@ import { anoDoPortal, dataDoPortal } from "../conteudo/periodos";
 import { tiposComAno, anoDoRegistro } from "../conteudo/ciclos";
 // liga a composição da equipe às vagas do estatuto
 import CamposCargoEquipe from "./CamposCargoEquipe";
+import PeriodoGestao from "./PeriodoGestao";
+import CamposMidiaChapa from "./CamposMidiaChapa";
+import FotoEquipe from "./FotoEquipe";
+import type { ChapaGecep, FotoChapa, LinkChapa } from "../conteudo/tipos";
 import AjusteFotoEquipe from "./AjusteFotoEquipe";
 import CamposContatoEquipe from "./CamposContatoEquipe";
 import { contatosDoMembro, type ContatoEquipe } from "../conteudo/contatos-equipe";
@@ -132,6 +136,9 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   const [formulario, setFormulario] = useState<Record<string, ValorCampo> | null>(null);
   const [contatosEquipe, setContatosEquipe] = useState<ContatoEquipe[]>([]);
   const [enquadramentoFoto, setEnquadramentoFoto] = useState(enquadramentoInicial);
+  const [senhaProximaGestao, setSenhaProximaGestao] = useState("");
+  const [fotosChapa, setFotosChapa] = useState<FotoChapa[]>([]);
+  const [linksChapa, setLinksChapa] = useState<LinkChapa[]>([]);
   // guarda o registro em edição
   const [idEditando, setIdEditando] = useState<number | null>(null);
   // controla a publicação do registro
@@ -217,6 +224,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     setAnoConteudo(String(anoDoPortal()));
     setArquivoConteudo(false);
     setFormulario(null);
+    setSenhaProximaGestao("");
     setIdEditando(null);
   }
 
@@ -262,6 +270,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     if (!(await confirmarSaida(estadoSujo))) return false;
     setConteudoSujo(false);
     setPainelFilhoSujo(false);
+    setSenhaProximaGestao("");
     setCargosAbertos(false);
     setSenhasAbertas(false);
     setHistoricoAberto(false);
@@ -295,9 +304,11 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
           ? false
           : campo.chave === "ano"
             ? anoDoPortal()
-            : campo.tipo === "number"
-              ? 0
-              : (campo.opcoes?.[0]?.valor ?? ""),
+            : tipo === "chapas" && ["votos", "votosValidos"].includes(campo.chave)
+              ? ""
+              : campo.tipo === "number"
+                ? 0
+                : (campo.opcoes?.[0]?.valor ?? ""),
       ]),
     );
     setFormulario({
@@ -308,6 +319,9 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     });
     setContatosEquipe([]);
     setEnquadramentoFoto(enquadramentoInicial);
+    setSenhaProximaGestao("");
+    setFotosChapa([]);
+    setLinksChapa([]);
     setPublicado(true);
     setNoticiaJaPublicada(false);
     setNoticiaOriginal(null);
@@ -347,6 +361,9 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     );
     setContatosEquipe(item.tipo === "membros" ? contatosDoMembro(item.dados as MembroGecep) : []);
     setEnquadramentoFoto(enquadramentoDaFoto((item.dados as MembroGecep).enquadramentoFoto));
+    setSenhaProximaGestao("");
+    setFotosChapa(item.tipo === "chapas" ? (item.dados as ChapaGecep).fotos || [] : []);
+    setLinksChapa(item.tipo === "chapas" ? (item.dados as ChapaGecep).links || [] : []);
     setPublicado(item.publicado);
     setNoticiaOriginal(item.tipo === "noticias" ? (item.dados as NoticiaGecep) : null);
     setNoticiaJaPublicada(
@@ -387,11 +404,19 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
               contatos: contatosEquipe,
               enquadramentoFoto: formulario.fotoUrl ? enquadramentoFoto : undefined,
             }
-          : formulario;
+          : tipo === "chapas"
+            ? { ...formulario, fotos: fotosChapa, links: linksChapa }
+            : formulario;
       const resposta = await fetch("/api/conteudo", {
         method: idEditando ? "PUT" : "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({ id: idEditando, tipo, dados, publicado: vaiPublicar }),
+        body: JSON.stringify({
+          id: idEditando,
+          tipo,
+          dados,
+          publicado: vaiPublicar,
+          senhaProximaGestao,
+        }),
       });
       // lê o registro salvo
       const resultado = (await resposta.json()) as { item?: RegistroConteudo; erro?: string };
@@ -409,6 +434,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
       );
       setRevisaoNoticias((valor) => valor + 1);
       setFormulario(null);
+      setSenhaProximaGestao("");
       setIdEditando(null);
       setConteudoSujo(false);
       if (resultado.item.publicado) {
@@ -420,7 +446,12 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
           setAnoConteudo(String(ano));
           setArquivoConteudo(Boolean(resultado.item.arquivadoAno));
         }
-        if (tipo === "cardapios" || tipo === "agenda") {
+        if (resultado.item.agendado) {
+          mostrarResultado({
+            titulo: "Próxima gestão publicada",
+            mensagem: `“${titulo}” pertence à gestão de ${resultado.item.ano}. Já pode ser consultado ao escolher esse ano no portal e aparecerá na gestão atual quando o ano chegar.`,
+          });
+        } else if (tipo === "cardapios" || tipo === "agenda") {
           mostrarResultado({
             titulo: "Publicação confirmada",
             mensagem: `“${titulo}” foi salvo para a data escolhida e aparece enquanto a seção estiver habilitada.`,
@@ -526,6 +557,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     }
     if (!(await confirmarSaida(conteudoSujo))) return;
     setFormulario(null);
+    setSenhaProximaGestao("");
     setIdEditando(null);
     setConteudoSujo(false);
   }
@@ -552,11 +584,8 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   const somenteConsulta = !pode(recursoAtual, true);
   const anoAtual = anoDoPortal();
   const itensDaSecao = itens.filter((item) => item.tipo === tipo);
-  const anoDaEquipe =
-    tipo === "membros" &&
-    !itensDaSecao.some((item) => item.publicado && !item.arquivadoAno && item.ano === anoAtual)
-      ? itensDaSecao.find((item) => item.antecipado && item.publicado)?.ano || anoAtual
-      : anoAtual;
+  const equipeAberta = tipo === "membros" || tipo === "chapas";
+  const proximaGestao = equipeAberta && !arquivoConteudo && Number(anoConteudo) === anoAtual + 1;
   // usa uma escolha única de período para evitar filtros incompatíveis
   const itensDoPeriodo = itensDaSecao.filter((item) => {
     if (!tiposComAno.includes(tipo) && tipo !== "movimentos") return true;
@@ -565,8 +594,28 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     const arquivado = item.arquivadoAno || (item.jaPublicado && !item.publicado);
     return arquivoConteudo
       ? arquivado && (anoConteudo === "todos" || anoItem === Number(anoConteudo))
-      : !arquivado;
+      : !arquivado && (!equipeAberta || anoItem === Number(anoConteudo));
   });
+  const abasEquipe = (
+    <nav className="abas-periodo-painel abas-equipe-painel" aria-label="Cadastros da equipe">
+      <button
+        className="pev-botao"
+        type="button"
+        aria-pressed={tipo === "membros"}
+        onClick={() => void trocarTipo("membros")}
+      >
+        Integrantes
+      </button>
+      <button
+        className="pev-botao"
+        type="button"
+        aria-pressed={tipo === "chapas"}
+        onClick={() => void trocarTipo("chapas")}
+      >
+        Chapa eleita
+      </button>
+    </nav>
+  );
   return (
     <div className="painel-administrativo">
       {/* menu lateral do painel */}
@@ -596,7 +645,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                   !mapaAberto &&
                   !secaoEventos &&
                   secaoServico !== "paginas" &&
-                  tipo === nomeTipo
+                  (tipo === nomeTipo || (nomeTipo === "membros" && tipo === "chapas"))
                     ? "ativo"
                     : ""
                 }
@@ -854,7 +903,15 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
         ) : mensagensAbertas ? (
           <PainelMensagens somenteConsulta={somenteConsulta} />
         ) : somenteConsulta ? (
-          <PainelConsulta key={recursoAtual} recurso={recursoAtual} publicos={cargo.publicos} />
+          <>
+            {equipeAberta && abasEquipe}
+            <PainelConsulta
+              key={recursoAtual + tipo}
+              recurso={recursoAtual}
+              publicos={cargo.publicos}
+              tipoEquipe={tipo === "chapas" ? "chapas" : "membros"}
+            />
+          </>
         ) : secaoEventos === "eventos-internos" ? (
           <PainelEventosInternos cargo={usuario.cargo} aoMudarEstadoSujo={setPainelFilhoSujo} />
         ) : secaoEventos === "interclasses" ? (
@@ -871,6 +928,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
           <ArquivoMovimentos voltar={() => setArquivoMovimentos(false)} />
         ) : (
           <>
+            {equipeAberta && abasEquipe}
             {/* título e botão de novo registro */}
             <header className="topo-painel">
               <div>
@@ -901,7 +959,9 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                   <button className="botao-primario" type="button" onClick={novoRegistro}>
                     {tipo === "movimentos"
                       ? "+ Nova movimentação"
-                      : `+ Novo ${configuracao.singular}`}
+                      : tipo === "chapas"
+                        ? "+ Nova chapa"
+                        : `+ Novo ${configuracao.singular}`}
                   </button>
                 </div>
               )}
@@ -924,14 +984,27 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                   <button
                     className="pev-botao"
                     type="button"
-                    aria-pressed={!arquivoConteudo}
+                    aria-pressed={!arquivoConteudo && !proximaGestao}
                     onClick={() => {
                       setArquivoConteudo(false);
                       setAnoConteudo(String(anoAtual));
                     }}
                   >
-                    {tipo === "membros" ? "Gestão atual" : "Ano atual"}
+                    {equipeAberta ? "Gestão atual" : "Ano atual"}
                   </button>
+                  {equipeAberta && (
+                    <button
+                      className="pev-botao"
+                      type="button"
+                      aria-pressed={proximaGestao}
+                      onClick={() => {
+                        setArquivoConteudo(false);
+                        setAnoConteudo(String(anoAtual + 1));
+                      }}
+                    >
+                      Próxima gestão
+                    </button>
+                  )}
                   <button
                     className="pev-botao"
                     type="button"
@@ -947,14 +1020,16 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                 <SeletorAno
                   key={tipo}
                   id="ano-conteudo-painel"
-                  ano={arquivoConteudo ? anoConteudo : String(anoDaEquipe)}
+                  ano={anoConteudo}
                   datas={itensDaSecao.map(
                     (item) =>
                       `${anoDoRegistro(item.dados as unknown as Record<string, unknown>, item.criadoEm)}-01-01`,
                   )}
                   alterar={(ano) => {
                     setAnoConteudo(ano);
-                    setArquivoConteudo(ano !== String(anoDaEquipe));
+                    setArquivoConteudo(
+                      ano !== String(anoAtual) && !(equipeAberta && ano === String(anoAtual + 1)),
+                    );
                   }}
                   rotuloTodos="Todos os anos arquivados"
                 />
@@ -981,7 +1056,10 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                   tipo === "noticias" ? "formulario-painel formulario-noticia" : "formulario-painel"
                 }
                 onChangeCapture={(evento) => {
-                  if (tipo !== "membros" || evento.currentTarget.contains(evento.target))
+                  if (
+                    !["membros", "chapas"].includes(tipo) ||
+                    evento.currentTarget.contains(evento.target)
+                  )
                     setConteudoSujo(true);
                 }}
                 onSubmit={salvar}
@@ -1040,7 +1118,16 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                         (!campo.dependeDe || Boolean(formulario[campo.dependeDe])),
                     )
                     .map((campo) =>
-                      tipo === "membros" && campo.chave === "cargo" ? (
+                      equipeAberta && campo.chave === "ano" ? (
+                        <PeriodoGestao
+                          key={campo.chave}
+                          ano={Number(formulario.ano)}
+                          alterar={(ano, senha) => {
+                            setSenhaProximaGestao(senha);
+                            void mudarFormulario("ano", ano);
+                          }}
+                        />
+                      ) : tipo === "membros" && campo.chave === "cargo" ? (
                         <CamposCargoEquipe
                           key={campo.chave}
                           dados={formulario}
@@ -1078,6 +1165,30 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                         setContatosEquipe(contatos);
                         setConteudoSujo(true);
                       }}
+                    />
+                  )}
+                  {tipo === "chapas" && Boolean(formulario.logoUrl) && (
+                    <div className="campo-largo previa-logo-chapa">
+                      <FotoEquipe
+                        foto={String(formulario.logoUrl)}
+                        descricao="Prévia da logo da chapa"
+                        inteira
+                      />
+                    </div>
+                  )}
+                  {tipo === "chapas" && (
+                    <CamposMidiaChapa
+                      fotos={fotosChapa}
+                      links={linksChapa}
+                      alterarFotos={(valor) => {
+                        setFotosChapa(valor);
+                        setConteudoSujo(true);
+                      }}
+                      alterarLinks={(valor) => {
+                        setLinksChapa(valor);
+                        setConteudoSujo(true);
+                      }}
+                      aoOcupar={setSalvando}
                     />
                   )}
                   {tipo !== "noticias" && (
@@ -1153,8 +1264,8 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                         {item.arquivadoAno
                           ? `Arquivo · ${item.ano}`
                           : item.publicado
-                            ? item.antecipado
-                              ? `Publicado · ${item.ano}`
+                            ? item.agendado
+                              ? `Próxima gestão · ${item.ano}`
                               : "Publicado"
                             : item.jaPublicado
                               ? "Arquivado"
@@ -1268,16 +1379,24 @@ function CampoFormulario({
             className="entrada-arquivo"
             type="file"
             accept={
-              ["imagemUrl", "fotoUrl"].includes(campo.chave)
+              ["imagemUrl", "fotoUrl", "logoUrl"].includes(campo.chave)
                 ? "image/png,image/jpeg,image/webp"
-                : ".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.csv,.txt,.ppt,.pptx,.odt,.ods,.odp"
+                : campo.chave === "planoAcaoUrl"
+                  ? "application/pdf"
+                  : ".pdf,.png,.jpg,.jpeg,.webp,.doc,.docx,.xls,.xlsx,.csv,.txt,.ppt,.pptx,.odt,.ods,.odp"
             }
             onChange={(evento) => enviarArquivo(evento.target.files?.[0])}
           />
           {campo.dica && <small>{campo.dica}</small>}
         </label>
         <EscolherArquivo
-          aceitar={["imagemUrl", "fotoUrl"].includes(campo.chave) ? "imagem" : "todos"}
+          aceitar={
+            ["imagemUrl", "fotoUrl", "logoUrl"].includes(campo.chave)
+              ? "imagem"
+              : campo.chave === "planoAcaoUrl"
+                ? "pdf"
+                : "todos"
+          }
           selecionar={(arquivo) => mudar(arquivo.url)}
         />
       </div>
@@ -1304,9 +1423,19 @@ function CampoFormulario({
         value={String(valor ?? "")}
         min={anoLimite ? `${anoLimite}-01-01` : undefined}
         max={anoLimite ? `${anoLimite}-12-31` : undefined}
-        step={campo.tipo === "number" ? (campo.chave === "ano" ? "1" : "0.01") : undefined}
+        step={
+          campo.tipo === "number"
+            ? ["ano", "votos", "votosValidos"].includes(campo.chave)
+              ? "1"
+              : "0.01"
+            : undefined
+        }
         onChange={(evento) =>
-          mudar(campo.tipo === "number" ? Number(evento.target.value) : evento.target.value)
+          mudar(
+            campo.tipo === "number" && evento.target.value !== ""
+              ? Number(evento.target.value)
+              : evento.target.value,
+          )
         }
         required={campo.obrigatorio}
       />

@@ -4,6 +4,7 @@
 import { useId, useLayoutEffect, useRef, useState } from "react";
 import SeletorAno from "./SeletorAno";
 import FotoEquipe from "./FotoEquipe";
+import BannerChapa from "./BannerChapa";
 import { anoDoPortal } from "../conteudo/periodos";
 import { anoDoRegistro } from "../conteudo/ciclos";
 import { membros } from "../dados";
@@ -37,14 +38,12 @@ type FichaAberta = {
 export default function EquipeGecep() {
   const { dados, carregando, erro } = useConteudoPublico("membros", membros);
   const [ficha, setFicha] = useState<FichaAberta | null>(null);
-  const [anoEscolhido, setAno] = useState<string | null>(null);
+  const { dados: chapas, carregando: carregandoChapas } = useConteudoPublico("chapas", []);
+  const [ano, setAno] = useState(String(anoDoPortal()));
   const publicados = dados.filter((item) => item.publicado !== false);
-  const atual = anoDoPortal();
-  // abre a composição antecipada quando ainda não há equipe no ano atual
-  const temEquipeAtual = publicados.some((item) => anoDoRegistro(item, item.criadoEm) === atual);
-  const ano =
-    anoEscolhido ??
-    String(temEquipeAtual ? atual : publicados.find((item) => item.antecipado)?.ano || atual);
+  const chapasDoAno = chapas.filter(
+    (chapa) => chapa.publicado !== false && (ano === "todos" || chapa.ano === Number(ano)),
+  );
   const integrantes = publicados
     .map((item) => {
       const { grupo, titulo, area } = apresentacaoMembro(item);
@@ -70,12 +69,15 @@ export default function EquipeGecep() {
       <SeletorAno
         id="ano-equipe-publica"
         ano={ano}
-        datas={publicados.map((item) => `${anoDoRegistro(item, item.criadoEm)}-01-01`)}
+        datas={[...publicados, ...chapas].map(
+          (item) => `${anoDoRegistro(item, item.criadoEm)}-01-01`,
+        )}
         alterar={setAno}
       />
-      {publicados.some((item) => item.antecipado && item.ano === Number(ano)) && (
-        <p className="ajuda-busca">Gestão {ano} · composição publicada antecipadamente.</p>
-      )}
+      {!carregandoChapas &&
+        chapasDoAno.map((chapa) => (
+          <BannerChapa key={chapa.id} chapa={chapa} ano={Number(chapa.ano)} />
+        ))}
       {carregando || erro ? (
         <p role="status">{erro || "Carregando integrantes…"}</p>
       ) : (
@@ -98,7 +100,7 @@ export default function EquipeGecep() {
                     <CartaoIntegrante
                       key={integrante.id ?? `${anoRegistro}-${integrante.nome}-${integrante.cargo}`}
                       integrante={integrante}
-                      ano={ano === "todos" || integrante.antecipado ? anoRegistro : undefined}
+                      ano={ano === "todos" ? anoRegistro : undefined}
                       abrir={setFicha}
                     />
                   ))}

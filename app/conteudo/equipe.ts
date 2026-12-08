@@ -2,7 +2,6 @@ import { anoDoPortal } from "./periodos";
 
 // lê os integrantes publicados sem usar nomes ou dados do registro de senhas
 import { getD1 } from "../../db";
-import { membroAntecipado2027 } from "../../db/equipe-2027";
 import { garantirBanco } from "../../db/inicializar";
 import { ErroJsonInvalido } from "../lib/corpo-json";
 import { enquadramentoDaFoto } from "./foto-equipe";
@@ -19,24 +18,20 @@ import {
 
 type LinhaEquipe = { id: number; tipo: string; dados_json: string; criado_em: string };
 
-export async function listarMembrosEquipe(
-  ano = anoDoPortal(),
-  incluirAntecipados = true,
-): Promise<MembroEquipePresenca[]> {
+export async function listarMembrosEquipe(ano = anoDoPortal()): Promise<MembroEquipePresenca[]> {
   await garantirBanco();
-  const antecipados = incluirAntecipados && ano === anoDoPortal();
   const linhas = await getD1()
     .prepare(
       `SELECT id, tipo, dados_json, criado_em FROM conteudos WHERE tipo = 'membros' AND publicado = 1
-       ${antecipados ? "" : "AND CAST(COALESCE(json_extract(dados_json, '$.ano'), substr(criado_em, 1, 4)) AS INTEGER) = ?"} ORDER BY id`,
+       AND CAST(COALESCE(json_extract(dados_json, '$.ano'), substr(criado_em, 1, 4)) AS INTEGER) = ? ORDER BY id`,
     )
-    .bind(...(antecipados ? [] : [ano]))
+    .bind(ano)
     .all<LinhaEquipe>();
   return linhas.results.flatMap((linha) => {
     try {
       const dados = JSON.parse(linha.dados_json);
       const anoDoMembro = Number(dados.ano || linha.criado_em.slice(0, 4));
-      if (anoDoMembro !== ano && !membroAntecipado2027(linha, dados)) return [];
+      if (anoDoMembro !== ano) return [];
       const membro = dadosMembroEquipe(linha.id, dados);
       return membro ? [membro] : [];
     } catch {
@@ -83,7 +78,7 @@ export async function prepararMembroEquipe(
     delete dados.enquadramentoFoto;
   }
   if (!publicado || cargo.chave === "apoio") return;
-  const ocupante = (await listarMembrosEquipe(Number(dados.ano) || anoDoPortal(), false)).find(
+  const ocupante = (await listarMembrosEquipe(Number(dados.ano) || anoDoPortal())).find(
     (membro) => membro.id !== id && membro.cargoChave === cargo.chave && membro.vaga === vaga.chave,
   );
   if (ocupante)

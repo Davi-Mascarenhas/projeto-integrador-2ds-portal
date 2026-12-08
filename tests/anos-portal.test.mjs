@@ -4,7 +4,6 @@ import assert from "node:assert/strict";
 import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
 import { anoDoPortal, dataDoPortal } from "../app/conteudo/periodos.ts";
 import { arquivarCiclosEscolares } from "../db/ciclos-anuais.ts";
-import { membroAntecipado2027, prepararEquipe2027 } from "../db/equipe-2027.ts";
 import { calendarioInicial2026 } from "../app/servicos/calendarios-2026.ts";
 import {
   calendarioVazio,
@@ -12,169 +11,6 @@ import {
   preverAusencias,
   validarCalendario,
 } from "../app/servicos/calendario.ts";
-
-// a exceção depende do cadastro original e termina junto com o ano da gestão
-test("só a equipe autorizada de 2027 pode antecipar a publicação e depois entra no histórico", async (t) => {
-  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-31T02:00:00Z") });
-  const portal = await abrirPortalMemoria();
-  const { chamar, sqlite, d1 } = portal;
-  const dados = {
-    nome: "Integrante da futura gestão",
-    ano: 2026,
-    fotoUrl: "/foto-do-integrante.jpg",
-    cargoChave: "social",
-    vaga: "diretor-2",
-    cargo: "Diretoria Social",
-    biografia: "Apresentação preservada",
-    contatos: [{ tipo: "email", valor: "equipe@example.org" }],
-    enquadramentoFoto: { x: 40, y: 65, zoom: 1.5 },
-  };
-  const inserir = sqlite.prepare(
-    "INSERT INTO conteudos (id,tipo,titulo,dados_json,publicado,criado_em) VALUES (?,'membros',?,?,?,?)",
-  );
-  const listar = async (parametros = "", privado = false) =>
-    (
-      await (
-        await chamar("/api/conteudo?tipo=membros" + parametros, privado ? {} : { jar: new Map() })
-      ).json()
-    ).itens;
-  try {
-    inserir.run(139, dados.nome, JSON.stringify(dados), 1, "2026-11-25 13:16:30");
-    inserir.run(
-      140,
-      "Outro cadastro",
-      JSON.stringify({ ...dados, nome: "Outro cadastro", cargoChave: "apoio", vaga: "apoio" }),
-      1,
-      "2026-12-01 10:00:00",
-    );
-    inserir.run(
-      141,
-      "Sem foto",
-      JSON.stringify({ ...dados, nome: "Sem foto", fotoUrl: "" }),
-      1,
-      "2026-11-25 13:22:37",
-    );
-    inserir.run(
-      142,
-      "Rascunho",
-      JSON.stringify({ ...dados, nome: "Rascunho" }),
-      0,
-      "2026-11-25 13:26:01",
-    );
-    sqlite
-      .prepare("DELETE FROM cargas_iniciais WHERE chave = 'equipe-2027-publicacao-antecipada-v1'")
-      .run();
-    await prepararEquipe2027(d1);
-    const salvo = JSON.parse(
-      sqlite.prepare("SELECT dados_json FROM conteudos WHERE id = 139").get().dados_json,
-    );
-    assert.deepEqual(salvo, { ...dados, ano: 2027 });
-    for (const id of [140, 141, 142]) {
-      assert.equal(
-        JSON.parse(
-          sqlite.prepare("SELECT dados_json FROM conteudos WHERE id = ?").get(id).dados_json,
-        ).ano,
-        2026,
-      );
-    }
-    assert.equal(
-      sqlite.prepare("SELECT publicado FROM conteudos WHERE id = 139").get().publicado,
-      1,
-    );
-    await prepararEquipe2027(d1);
-    const antecipado = (await listar()).find((item) => item.id === 139);
-    assert.ok(antecipado);
-    assert.equal(antecipado.ano, 2027);
-    assert.equal(antecipado.antecipado, true);
-    assert.equal(antecipado.arquivadoAno, false);
-    assert.ok((await listar("&ano=2027")).some((item) => item.id === 139));
-    assert.ok(
-      (await (await chamar("/api/equipe-presencas")).json()).itens.some((item) => item.id === 139),
-    );
-
-    // copiar a resposta ou enviar uma marca pela api não libera outro cadastro
-    const criar = await chamar("/api/conteudo", {
-      method: "POST",
-      esperado: 201,
-      corpo: {
-        id: 139,
-        tipo: "membros",
-        antecipado: true,
-        publicado: true,
-        dados: {
-          ...salvo,
-          id: 139,
-          cargoChave: "apoio",
-          vaga: "apoio",
-          antecipado: true,
-          arquivadoAno: false,
-          criado_em: "2026-11-25 13:16:30",
-        },
-      },
-    });
-    const forjado = (await criar.json()).item;
-    assert.equal(forjado.antecipado, false);
-    assert.equal(forjado.arquivadoAno, true);
-    assert.equal(forjado.dados.antecipado, undefined);
-    assert.equal(forjado.dados.arquivadoAno, undefined);
-    assert.equal(
-      (await listar("&ano=2027")).some((item) => item.id === forjado.id),
-      false,
-    );
-    const editar = await chamar("/api/conteudo", {
-      method: "PUT",
-      corpo: {
-        id: forjado.id,
-        tipo: "membros",
-        publicado: true,
-        dados: { ...forjado.dados, antecipado: true, arquivadoAno: false },
-      },
-    });
-    assert.equal((await editar.json()).item.arquivadoAno, true);
-    assert.equal(
-      (await listar("&todos=1", true)).find((item) => item.id === 139).arquivadoAno,
-      false,
-    );
-
-    t.mock.timers.setTime(new Date("2027-01-01T03:00:00Z").getTime());
-    const vigente = (await listar()).find((item) => item.id === 139);
-    assert.equal(vigente.antecipado, false);
-    assert.equal(vigente.arquivadoAno, false);
-    assert.equal(
-      (await listar()).some((item) => item.id === 140),
-      false,
-    );
-    assert.ok((await listar("&ano=2026")).find((item) => item.id === 140).arquivadoAno);
-    t.mock.timers.setTime(new Date("2028-01-01T03:00:00Z").getTime());
-    assert.equal(
-      (await listar()).some((item) => item.id === 139),
-      false,
-    );
-    const historico = (await listar("&ano=2027")).find((item) => item.id === 139);
-    assert.equal(historico.arquivadoAno, true);
-    assert.equal(historico.antecipado, false);
-    assert.deepEqual(historico.dados, { ...dados, ano: 2027 });
-    assert.equal(
-      sqlite.prepare("SELECT publicado FROM conteudos WHERE id = 139").get().publicado,
-      1,
-    );
-  } finally {
-    await portal.fechar();
-  }
-});
-
-test("a antecipação usa a identidade do banco e vale apenas antes de 2027", () => {
-  const linha = { id: 139, tipo: "membros", criado_em: "2026-11-25 13:16:30" };
-  assert.equal(membroAntecipado2027(linha, { ano: 2027 }, 2026), true);
-  for (const ano of [2025, 2027, 2028])
-    assert.equal(membroAntecipado2027(linha, { ano: 2027 }, ano), false);
-  assert.equal(
-    membroAntecipado2027({ ...linha, criado_em: "2026-12-01 10:00:00" }, { ano: 2027 }, 2026),
-    false,
-  );
-  assert.equal(membroAntecipado2027({ ...linha, tipo: "projetos" }, { ano: 2027 }, 2026), false);
-  assert.equal(membroAntecipado2027(linha, { ano: 2028, antecipado: true }, 2026), false);
-});
 
 test("turmas de outros anos não ocupam salas e arquivar encerra os representantes ligados", async () => {
   const portal = await abrirPortalMemoria();
@@ -392,22 +228,21 @@ test("equipe eventos campeonatos e reuniões separam o ano atual do histórico",
   const ano = anoDoPortal();
   try {
     for (const periodo of [ano - 1, ano]) {
-      await chamar("/api/conteudo", {
-        method: "POST",
-        corpo: {
-          tipo: "membros",
-          publicado: true,
-          dados: {
+      sqlite
+        .prepare(
+          "INSERT INTO conteudos (tipo,titulo,dados_json,publicado) VALUES ('membros',?,?,1)",
+        )
+        .run(
+          `Pessoa fictícia ${periodo}`,
+          JSON.stringify({
             nome: `Pessoa fictícia ${periodo}`,
             ano: periodo,
             cargoChave: "esportes",
             vaga: "diretor-1",
             diretoria: "Gestão fictícia",
             turno: "manha",
-          },
-        },
-        esperado: 201,
-      });
+          }),
+        );
       sqlite
         .prepare(
           "INSERT INTO eventos_internos (slug,titulo,data_inicial,publicado) VALUES (?,?,?,1)",

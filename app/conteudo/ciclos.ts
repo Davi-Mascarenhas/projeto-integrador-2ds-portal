@@ -1,7 +1,7 @@
 // separa o ano de publicação da série escolar e mantém os cadastros permanentes
 import { anoDoPortal } from "./periodos";
 
-export const tiposComAno = ["projetos", "membros", "agenda", "cardapios"];
+export const tiposComAno = ["projetos", "membros", "chapas", "agenda", "cardapios"];
 export function anoDoRegistro(
   dados: Record<string, unknown>,
   criadoEm = "",

@@ -201,3 +201,16 @@ export async function confirmarSenhaDoAcesso(senha: string, id: number, versao: 
     .first<AcessoSalvo>();
   return Boolean(acesso && (await conferirSenha(senha, acesso)));
 }
+
+// aceita somente uma das senhas do cargo de administração geral
+export async function confirmarSenhaGeral(senha: string) {
+  if (!senhaPermitida(senha)) return false;
+  await garantirAcessos();
+  const acessos = await getD1()
+    .prepare("SELECT * FROM acessos_painel WHERE cargo = 'geral'")
+    .all<AcessoSalvo>();
+  for (const acesso of acessos.results) {
+    if (await conferirSenha(senha, acesso)) return true;
+  }
+  return false;
+}
