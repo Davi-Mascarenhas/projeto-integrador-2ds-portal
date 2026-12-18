@@ -25,6 +25,7 @@ import PainelModulos from "./PainelModulos";
 import { tiposConteudoRemoviveis } from "../conteudo/tipos";
 import { confirmarNoPainel, confirmarPublicacao } from "./confirmacao-painel";
 import { useResultadoPublicacao } from "./ResultadoPublicacao";
+import AprovacaoSenha, { PainelDoTitular } from "./AprovacaoSenha";
 import PainelSenhas from "./PainelSenhas";
 import PainelCargos from "./PainelCargos";
 import PainelHistoricoAcessos from "./PainelHistoricoAcessos";
@@ -96,7 +97,9 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
           ] as const
         ).find(([recurso]) => pode(recurso))?.[1]
       : undefined;
-  const [senhasAbertas, setSenhasAbertas] = useState(false);
+  const [secaoSenhas, setSecaoSenhas] = useState<"registro" | "troca" | null>(null);
+  const senhasAbertas = Boolean(secaoSenhas);
+  const conteudoPainel = useRef<HTMLDivElement>(null);
   const [historicoAberto, setHistoricoAberto] = useState(false);
   // guarda a seção de conteúdo atual
   const [noticiaOriginal, setNoticiaOriginal] = useState<NoticiaGecep | null>(null);
@@ -264,6 +267,18 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     setIdEditando(null);
   }
 
+  // usa o mesmo caminho pelo menu e pelo aviso de aprovação
+  async function abrirSenhas(secao: "registro" | "troca") {
+    if (!(await prepararTroca())) return;
+    setFormulario(null);
+    setSecaoEventos(null);
+    setMapaAberto(false);
+    setMensagensAbertas(false);
+    setSecaoSenhas(secao);
+    // no celular o conteúdo vem depois de todo o menu
+    requestAnimationFrame(() => conteudoPainel.current?.scrollIntoView({ block: "start" }));
+  }
+
   // centraliza a confirmação antes de desmontar qualquer editor do painel
   async function prepararTroca() {
     if (salvando) return false;
@@ -272,7 +287,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     setPainelFilhoSujo(false);
     setSenhaProximaGestao("");
     setCargosAbertos(false);
-    setSenhasAbertas(false);
+    setSecaoSenhas(null);
     setHistoricoAberto(false);
     setArquivoMovimentos(false);
     setSecaoServico(null);
@@ -618,6 +633,9 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   );
   return (
     <div className="painel-administrativo">
+      {!senhasAbertas && (usuario.titular || usuario.cargo === "geral") && (
+        <AprovacaoSenha provisoria={usuario.provisoria} aoAbrir={() => abrirSenhas("troca")} />
+      )}
       {/* menu lateral do painel */}
       <aside className="menu-painel">
         {/* identificação do usuário */}
@@ -743,15 +761,8 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
               </button>
               <button
                 type="button"
-                className={senhasAbertas ? "ativo" : ""}
-                onClick={async () => {
-                  if (!(await prepararTroca())) return;
-                  setFormulario(null);
-                  setSecaoEventos(null);
-                  setMapaAberto(false);
-                  setMensagensAbertas(false);
-                  setSenhasAbertas(true);
-                }}
+                className={secaoSenhas === "registro" ? "ativo" : ""}
+                onClick={() => abrirSenhas("registro")}
               >
                 Registro de senhas
               </button>
@@ -768,6 +779,18 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                 }}
               >
                 Histórico de acessos
+              </button>
+            </>
+          )}
+          {(usuario.cargo === "geral" || usuario.titular) && (
+            <>
+              {usuario.titular && <span className="grupo-menu-painel">Segurança</span>}
+              <button
+                type="button"
+                className={secaoSenhas === "troca" ? "ativo" : ""}
+                onClick={() => abrirSenhas("troca")}
+              >
+                Senha do administrador
               </button>
             </>
           )}
@@ -814,7 +837,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
         </div>
       </dialog>
       {/* conteúdo da seção escolhida */}
-      <div className="conteudo-painel">
+      <div ref={conteudoPainel} className="conteudo-painel">
         {!cargosAbertos &&
           !historicoAberto &&
           !senhasAbertas &&
@@ -881,8 +904,15 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
           <PainelCargos aoMudarEstadoSujo={setPainelFilhoSujo} />
         ) : historicoAberto ? (
           <PainelHistoricoAcessos />
-        ) : senhasAbertas ? (
-          <PainelSenhas aoMudarEstadoSujo={setPainelFilhoSujo} />
+        ) : senhasAbertas && usuario.titular ? (
+          <PainelDoTitular provisoria={usuario.provisoria} />
+        ) : senhasAbertas && usuario.cargo === "geral" ? (
+          <PainelSenhas
+            key={secaoSenhas}
+            aoMudarEstadoSujo={setPainelFilhoSujo}
+            trocaGeral={secaoSenhas === "troca"}
+            abrirSenhas={abrirSenhas}
+          />
         ) : !pode(recursoAtual) ? (
           <section className="consulta-painel">
             <h1>Nenhum menu disponível</h1>

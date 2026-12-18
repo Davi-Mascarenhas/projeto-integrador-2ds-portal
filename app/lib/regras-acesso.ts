@@ -16,3 +16,24 @@ export function loginValido(valor: string) {
 export function senhaPermitida(valor: string) {
   return valor.length > 0 && valor.length <= 200 && !/[\s_]/u.test(valor);
 }
+
+// só o primeiro acesso de cada cargo representa a gestão na votação
+export const cargosAprovadores = ["presidente", "vice-presidente", "primeiro-secretario"];
+
+export function titularDaSenha(cargo: string, vaga: number) {
+  return vaga === 1 && cargosAprovadores.includes(cargo);
+}
+
+export type PedidoSenha = {
+  id: string;
+  autor: string;
+  meuPedido: boolean;
+  metodo: "POST" | "PUT" | "DELETE";
+  cargo: string;
+  alvoId: number;
+  nome: string;
+  login: string;
+  criadoEm: number;
+  expiraEm: number;
+  votos: { cargo: string; aprovado: boolean; meu: boolean }[];
+};

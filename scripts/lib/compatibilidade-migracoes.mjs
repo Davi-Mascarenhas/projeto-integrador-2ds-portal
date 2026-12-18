@@ -24,6 +24,7 @@ const migracoesDaPrevia = [
   "0019_dias_de_aula.sql",
   "0020_historico_publicacao.sql",
   "0021_arquivo_publicacoes.sql",
+  "0022_troca_senha_geral.sql",
 ];
 const identificador = (valor) => `"${valor.replaceAll('"', '""')}"`;
 const normalizarSql = (sql) =>

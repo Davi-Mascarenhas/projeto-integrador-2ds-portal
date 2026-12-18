@@ -6,11 +6,12 @@ import {
   garantirAcessos,
   prepararSenha,
   gerarSenhaPainel,
-  confirmarSenhaDoAcesso,
   loginGeralAmbiente,
   type AcessoSalvo,
 } from "../../lib/senhas-painel";
 import {
+  cargosAprovadores,
+  titularDaSenha,
   ajudaLogin,
   ajudaSenha,
   loginValido,
@@ -19,22 +20,24 @@ import {
 } from "../../lib/regras-acesso";
 import { lerObjetoJson, ErroJsonInvalido } from "../../lib/corpo-json";
 import {
-  consumirTentativa,
-  guardarNavegador,
-  identificarNavegador,
-  limparTentativasLogin,
-} from "../../lib/limites";
+  autorizacaoDaTroca,
+  conferirResponsavel,
+  recusar,
+  salvarAcesso,
+  solicitarTroca,
+} from "../../lib/troca-senha";
 import { criarTokenSessao, NOME_COOKIE_SESSAO } from "../../lib/sessao";
 import { NextResponse } from "next/server";
 
 export async function GET() {
   const { acesso, resposta } = await exigirAdministradorApi();
   if (resposta) return resposta;
+  const usuario = acesso.usuario!;
   await garantirAcessos();
   const banco = getD1();
   const itens = await banco
     .prepare(
-      "SELECT id, cargo, vaga, nome, login, login_ambiente AS loginAmbiente, criado_em AS criadoEm, atualizado_em AS atualizadoEm FROM acessos_painel ORDER BY cargo, vaga",
+      "SELECT id, cargo, vaga, nome, login, login_ambiente AS loginAmbiente, provisoria, criado_em AS criadoEm, atualizado_em AS atualizadoEm FROM acessos_painel ORDER BY cargo, vaga",
     )
     .all();
   const historico = await banco
@@ -47,7 +50,7 @@ export async function GET() {
       itens: itens.results.filter((item) => obterCargo(String(item.cargo))),
       cargos: cargosPainel,
       historico: historico.results,
-      acessoAtual: acesso.usuario!.acessoId,
+      acessoAtual: usuario.acessoId,
     },
     { headers: { "cache-control": "private, no-store" } },
   );
@@ -58,40 +61,15 @@ async function alterar(request: Request) {
   if (!origemValida(request)) return Response.json({ erro: "Origem inválida." }, { status: 403 });
   const { acesso, resposta } = await exigirAdministradorApi();
   if (resposta) return resposta;
+  const usuario = acesso.usuario!;
   try {
     const corpo = await lerObjetoJson(request);
     if (corpo.confirmado !== true)
       throw new ErroJsonInvalido("Revise e confirme a alteração antes de continuar.");
-    const navegador = identificarNavegador(request);
-    const tentativa = await consumirTentativa("login", navegador);
-    if (!tentativa.permitido)
-      return guardarNavegador(
-        Response.json(
-          { erro: "Aguarde antes de tentar confirmar a senha novamente." },
-          { status: 429 },
-        ),
-        request,
-        navegador,
-      );
-    const usuario = acesso.usuario!;
-    if (
-      !(await confirmarSenhaDoAcesso(
-        String(corpo.senhaAtual || ""),
-        usuario.acessoId,
-        usuario.versao,
-      ))
-    )
-      return guardarNavegador(
-        Response.json(
-          { erro: "Senha do acesso geral incorreta. Nada foi alterado." },
-          { status: 403 },
-        ),
-        request,
-        navegador,
-      );
-    await limparTentativasLogin(navegador);
+    const bloqueio = await conferirResponsavel(request, usuario, corpo.senhaAtual);
+    if (bloqueio) return bloqueio;
     const banco = getD1();
-    let id = Number(corpo.id);
+    let id = request.method === "POST" ? 0 : Number(corpo.id);
     let cargo = String(corpo.cargo || "");
     let senhaNova: string | undefined;
     let versao = usuario.versao;
@@ -109,8 +87,26 @@ async function alterar(request: Request) {
       versao = anterior.versao;
     }
     if (!obterCargo(cargo)) throw new ErroJsonInvalido("Escolha um cargo válido.");
-    const nome = String(corpo.nome || "").trim();
-    const login = normalizarLogin(String(corpo.login ?? anterior?.login ?? ""));
+    const excluindo = request.method === "DELETE";
+    const titular = Boolean(anterior && titularDaSenha(cargo, anterior.vaga));
+    const responsavel = cargosAprovadores.includes(cargo);
+    const protegido = cargo === "geral" || (titular && !anterior?.provisoria);
+    const nome = excluindo ? anterior!.nome : String(corpo.nome || "").trim();
+    const login = excluindo
+      ? anterior!.login
+      : normalizarLogin(String(corpo.login ?? anterior?.login ?? ""));
+
+    // protege a conta principal e os titulares que aprovam a troca
+    if (excluindo && (anterior?.login_ambiente || titular))
+      return recusar("O acesso principal e os três titulares não podem ser revogados.");
+    if (request.method === "POST") {
+      const total = await banco
+        .prepare("SELECT count(*) AS total FROM acessos_painel WHERE cargo = ?")
+        .bind(cargo)
+        .first<{ total: number }>();
+      if ((total?.total ?? 0) >= (cargo === "geral" ? 3 : 2))
+        return recusar("Este cargo já atingiu o limite de senhas.");
+    }
     if (request.method !== "DELETE" && (!nome || nome.length > 100))
       throw new ErroJsonInvalido("Informe uma identificação de até 100 caracteres.");
     if (request.method !== "DELETE") {
@@ -135,14 +131,49 @@ async function alterar(request: Request) {
           { erro: "Este login já está em uso. Escolha outro login." },
           { status: 409 },
         );
+    }
+    // o pedido identifica exatamente a operação que será apresentada aos titulares
+    const alvoVersao = anterior?.versao ?? 0;
+    if (corpo.solicitar === true) {
+      if (!protegido || corpo.novaSenha)
+        return recusar("Revise a solicitação antes de enviar.", 400);
+      return await solicitarTroca(usuario, request.method, cargo, id, alvoVersao, nome, login);
+    }
+    const pedidoId = protegido && typeof corpo.pedidoId === "string" ? corpo.pedidoId : "";
+    if (protegido && !pedidoId)
+      return recusar("Solicite e aguarde as três aprovações antes de continuar.");
+    const guarda = protegido ? autorizacaoDaTroca : "1";
+    const parametros = protegido
+      ? [
+          pedidoId,
+          usuario.acessoId,
+          usuario.versao,
+          request.method,
+          cargo,
+          id,
+          alvoVersao,
+          nome,
+          login,
+        ]
+      : [];
+    const revisar = "A operação mudou ou ainda não há três aprovações válidas para este pedido.";
+
+    if (!excluindo) {
+      if (
+        protegido &&
+        cargo === "geral" &&
+        request.method === "PUT" &&
+        (!corpo.novaSenha || corpo.novaSenha !== corpo.repetirSenha)
+      )
+        return recusar("Digite e repita a nova senha geral.", 400);
       senhaNova = corpo.novaSenha ? String(corpo.novaSenha) : gerarSenhaPainel();
       if (senhaNova.length < 12 || !senhaPermitida(senhaNova))
         throw new ErroJsonInvalido(ajudaSenha);
-      const protegido = await prepararSenha(senhaNova);
+      const credencial = await prepararSenha(senhaNova);
       if (
         await banco
           .prepare("SELECT id FROM acessos_painel WHERE busca = ?")
-          .bind(protegido.busca)
+          .bind(credencial.busca)
           .first()
       )
         return Response.json(
@@ -151,52 +182,61 @@ async function alterar(request: Request) {
         );
       if (request.method === "POST") {
         const maximo = cargo === "geral" ? 3 : 2;
-        // a restrição do banco impede ultrapassar as vagas mesmo em duas abas
-        const criado = await banco
+        // a segunda vaga do cargo nunca recebe o poder de aprovar
+        const comando = banco
           .prepare(
-            `INSERT INTO acessos_painel (cargo, vaga, nome, login, resumo, sal, busca)
-          SELECT ?, vaga, ?, ?, ?, ?, ? FROM (SELECT 1 AS vaga UNION ALL SELECT 2 UNION ALL SELECT 3) AS vaga_disponivel
-          WHERE vaga <= ? AND NOT EXISTS (SELECT 1 FROM acessos_painel WHERE cargo = ? AND acessos_painel.vaga = vaga_disponivel.vaga)
-          ORDER BY vaga LIMIT 1 RETURNING id`,
+            `INSERT INTO acessos_painel (cargo, vaga, nome, login, resumo, sal, busca, provisoria)
+          SELECT ?, vaga, ?, ?, ?, ?, ?, CASE WHEN vaga = 1 THEN ? ELSE 0 END
+          FROM (SELECT 1 AS vaga UNION ALL SELECT 2 UNION ALL SELECT 3) AS vaga_disponivel
+          WHERE vaga <= ? AND NOT EXISTS (SELECT 1 FROM acessos_painel WHERE cargo = ?
+            AND acessos_painel.vaga = vaga_disponivel.vaga)
+          AND ${guarda} ORDER BY vaga LIMIT 1 RETURNING id`,
           )
-          .bind(cargo, nome, login, protegido.resumo, protegido.sal, protegido.busca, maximo, cargo)
-          .first<{ id: number }>();
-        if (!criado)
-          return Response.json(
-            { erro: `Este cargo já possui o limite de ${maximo} senhas.` },
-            { status: 409 },
+          .bind(
+            cargo,
+            nome,
+            login,
+            credencial.resumo,
+            credencial.sal,
+            credencial.busca,
+            Number(responsavel),
+            maximo,
+            cargo,
+            ...parametros,
           );
+        const criado = await salvarAcesso(comando, pedidoId);
+        if (!criado) return recusar(protegido ? revisar : "Esta vaga já está ocupada.");
         id = criado.id;
       } else {
-        const alterado = await banco
+        const comando = banco
           .prepare(
-            "UPDATE acessos_painel SET nome = ?, login = ?, resumo = ?, sal = ?, busca = ?, versao = versao + 1, atualizado_em = CURRENT_TIMESTAMP WHERE id = ? AND versao = ? RETURNING id",
+            `UPDATE acessos_painel SET nome = ?, login = ?, resumo = ?, sal = ?, busca = ?,
+            versao = versao + 1, provisoria = ?, atualizado_em = CURRENT_TIMESTAMP
+          WHERE id = ? AND versao = ? AND ${guarda} RETURNING id`,
           )
-          .bind(nome, login, protegido.resumo, protegido.sal, protegido.busca, id, versao)
-          .first();
-        if (!alterado)
-          return Response.json(
-            { erro: "Este acesso mudou. Recarregue e revise novamente." },
-            { status: 409 },
+          .bind(
+            nome,
+            login,
+            credencial.resumo,
+            credencial.sal,
+            credencial.busca,
+            Number(titular),
+            id,
+            versao,
+            ...parametros,
           );
+        if (!(await salvarAcesso(comando, pedidoId))) return recusar(revisar);
         versao += 1;
       }
     } else {
-      // o último acesso geral permanece disponível mesmo em remoções simultâneas
-      const removido = await banco
+      const comando = banco
         .prepare(
-          `DELETE FROM acessos_painel WHERE id = ? AND versao = ?
-        AND (cargo <> 'geral' OR (SELECT COUNT(*) FROM acessos_painel WHERE cargo = 'geral') > 1) RETURNING id`,
+          `DELETE FROM acessos_painel WHERE id = ? AND versao = ? AND login_ambiente = 0
+          AND (cargo <> 'geral' OR (SELECT COUNT(*) FROM acessos_painel WHERE cargo = 'geral') > 1)
+          AND ${guarda} RETURNING id`,
         )
-        .bind(id, versao)
-        .first();
-      if (!removido)
-        return Response.json(
-          {
-            erro: "Não é possível remover o último acesso geral ou um acesso que acabou de mudar.",
-          },
-          { status: 409 },
-        );
+        .bind(id, versao, ...parametros);
+      if (!(await salvarAcesso(comando, pedidoId))) return recusar(revisar);
     }
     const acao =
       request.method === "POST" ? "criou" : request.method === "PUT" ? "trocou a senha" : "revogou";
@@ -209,7 +249,9 @@ async function alterar(request: Request) {
     const respostaFinal = NextResponse.json(
       {
         id,
-        ...(senhaNova ? { login, senha: senhaNova } : {}),
+        ...(senhaNova && !(cargo === "geral" && request.method === "PUT")
+          ? { login, senha: senhaNova }
+          : {}),
         sair: request.method === "DELETE" && id === usuario.acessoId,
       },
       {
@@ -231,7 +273,7 @@ async function alterar(request: Request) {
       );
     if (id === usuario.acessoId && request.method === "DELETE")
       respostaFinal.cookies.set(NOME_COOKIE_SESSAO, "", { path: "/", maxAge: 0 });
-    return guardarNavegador(respostaFinal, request, navegador);
+    return respostaFinal;
   } catch (erro) {
     if (erro instanceof ErroJsonInvalido)
       return Response.json({ erro: erro.message }, { status: 400 });

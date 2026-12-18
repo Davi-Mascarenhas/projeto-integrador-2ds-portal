@@ -1,5 +1,6 @@
 // verifica o servidor real com um banco isolado e senhas usadas apenas neste teste
 import test from "node:test";
+import { cadastrarTitulares, autorizar } from "./apoio/aprovacoes.mjs";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFile, readdir } from "node:fs/promises";
@@ -873,8 +874,28 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
       corpo: { id: principal.id, senhaAtual: senhaInicial, confirmado: true },
       esperado: 409,
     });
-    const geral2 = await criar("geral");
-    await criar("geral");
+    // um segundo acesso geral também precisa passar pelas três aprovações
+    const titulares = await cadastrarTitulares(chamar, geral, senhaInicial);
+    async function criarGeral(login) {
+      const corpo = {
+        cargo: "geral",
+        nome: "Geral de teste",
+        login,
+        confirmado: true,
+        senhaAtual: senhaInicial,
+      };
+      const pedidoId = await autorizar(chamar, titulares, geral, "POST", corpo);
+      return (
+        await chamar("/api/acessos", {
+          jar: geral,
+          method: "POST",
+          esperado: 201,
+          corpo: { ...corpo, pedidoId },
+        })
+      ).json();
+    }
+    const geral2 = await criarGeral("segundogeral");
+    await criarGeral("terceirogeral");
     await chamar("/api/acessos", {
       jar: geral,
       method: "POST",
@@ -893,22 +914,25 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
     const entradasAntesTroca = sqlite
       .prepare("SELECT COUNT(*) AS total FROM entradas_painel")
       .get().total;
-    const atualizada = (
-      await (
-        await chamar("/api/acessos", {
-          jar: segundoJar,
-          method: "PUT",
-          corpo: {
-            id: geral2.id,
-            nome: "Geral alterado",
-            senhaAtual: geral2.senha,
-            novaSenha: "senha.geral.nova*2026",
-            confirmado: true,
-          },
-        })
-      ).json()
-    ).senha;
-    assert.equal(atualizada, "senha.geral.nova*2026");
+    const atualizada = "senha.geral.nova*2026";
+    const alterarGeral = {
+      id: geral2.id,
+      nome: "Geral alterado",
+      senhaAtual: geral2.senha,
+      confirmado: true,
+    };
+    const pedidoGeral = await autorizar(chamar, titulares, segundoJar, "PUT", alterarGeral);
+    const troca = await chamar("/api/acessos", {
+      jar: segundoJar,
+      method: "PUT",
+      corpo: {
+        ...alterarGeral,
+        pedidoId: pedidoGeral,
+        novaSenha: atualizada,
+        repetirSenha: atualizada,
+      },
+    });
+    assert.equal("senha" in (await troca.json()), false);
     assert.equal(
       sqlite.prepare("SELECT COUNT(*) AS total FROM entradas_painel").get().total,
       entradasAntesTroca,
@@ -917,14 +941,22 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
     await chamar("/api/acessos", { jar: antigoJar, esperado: 401 });
     assert.match((await entrar(geral2.senha, true)).destino, /erro=1/);
     // a senha inicial não volta a funcionar depois de ser trocada
+    const alterarPrincipal = {
+      id: principal.id,
+      nome: "Principal alterado",
+      senhaAtual: atualizada,
+      confirmado: true,
+    };
+    const pedidoPrincipal = await autorizar(chamar, titulares, segundoJar, "PUT", alterarPrincipal);
+    const senhaPrincipal = "senha.principal*alterada";
     await chamar("/api/acessos", {
       jar: segundoJar,
       method: "PUT",
       corpo: {
-        id: principal.id,
-        nome: "Principal alterado",
-        senhaAtual: atualizada,
-        confirmado: true,
+        ...alterarPrincipal,
+        pedidoId: pedidoPrincipal,
+        novaSenha: senhaPrincipal,
+        repetirSenha: senhaPrincipal,
       },
     });
     assert.match((await entrar(senhaInicial, true)).destino, /erro=1/);

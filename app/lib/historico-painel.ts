@@ -47,6 +47,7 @@ export async function prepararHistoricoAcao(request: Request): Promise<ContextoA
       "arquivos",
       "documentos-oficiais",
       "acessos",
+      "senha-geral",
       "cargos",
       "mensagens",
       "modulos",
@@ -79,7 +80,8 @@ export async function prepararHistoricoAcao(request: Request): Promise<ContextoA
   }
   const entidade = texto(corpo.entidade || caminho.searchParams.get("entidade"));
   const tipo = texto(corpo.tipo);
-  const acao = texto(corpo.acao);
+  const acao =
+    recurso === "acessos" ? (corpo.solicitar === true ? "solicitar" : "") : texto(corpo.acao);
   const dados = objeto(corpo.dados);
   const id =
     corpo.id ??
@@ -160,6 +162,14 @@ function resumirAcao(contexto: ContextoAcao, nome: string, registro: Objeto) {
         ? "Arquivo removido da biblioteca"
         : "Visibilidade de arquivo atualizada";
   if (recurso === "documentos-oficiais") return "Versão de documento oficial atualizada no portal";
+  if (recurso === "senha-geral") {
+    if (acao === "ativar") return "Senha pessoal do titular definida";
+    if (acao === "aprovar") return "Solicitação de acesso aprovada";
+    if (acao === "recusar") return "Solicitação de acesso recusada";
+    return "Solicitação de acesso cancelada";
+  }
+  if (recurso === "acessos" && acao === "solicitar")
+    return "Solicitação de acesso enviada aos três titulares";
   if (recurso === "acessos")
     return metodo === "POST"
       ? "Novo acesso criado no registro de senhas"
@@ -307,6 +317,7 @@ function alvoDaAcao(recurso: string, entidade: string, tipo: string): Alvo | nul
           arquivar: true,
         },
         acessos: { tabela: "acessos_painel", nome: "Acesso" },
+        "senha-geral": { tabela: "", nome: "Aprovação" },
         cargos: { tabela: "", nome: "Cargo" },
         arquivos: { tabela: "", nome: "Arquivo" },
         "documentos-oficiais": { tabela: "", nome: "Documento oficial" },

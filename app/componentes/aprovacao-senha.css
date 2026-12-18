@@ -1,0 +1,78 @@
+/* mantém os três cargos juntos e destaca os votos que já chegaram */
+.pedido-senha {
+  background: #f1f8fc;
+  border: 1px solid #c7dfed;
+  border-left: 4px solid #007caf;
+  padding: clamp(1rem, 3vw, 1.5rem);
+  margin: 0 0 1.5rem;
+  overflow-wrap: anywhere;
+}
+
+.pedido-senha h2 {
+  color: #004f75;
+  font-size: 1.2rem;
+  margin: 0.45rem 0;
+}
+
+.pedido-senha p,
+.aviso-decisao {
+  font-size: 0.92rem;
+  line-height: 1.6;
+  margin: 0.5rem 0;
+}
+
+.pedido-senha ul {
+  list-style: none;
+  padding: 0;
+  display: grid;
+  gap: 0.7rem;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 12rem), 1fr));
+}
+
+.pedido-senha li {
+  display: grid;
+  gap: 0.35rem;
+  padding: 0.8rem 1rem;
+  background: #fff;
+  border: 1px solid #c7dfed;
+  color: #3b5567;
+  font-size: 0.87rem;
+}
+
+.pedido-senha .voto-aprovado,
+.aviso-decisao {
+  background: #eaf6ed;
+  color: #146239;
+  border: 1px solid #b9dfc5;
+}
+
+.aviso-decisao {
+  padding: 0.7rem 1rem;
+}
+
+.acoes-pedido-senha {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 1rem;
+}
+
+.acoes-pedido-senha:empty {
+  display: none;
+}
+
+.painel-senhas .pedido-senha,
+.topo-painel + .pedido-senha {
+  margin-top: 1.4rem;
+}
+
+.dialogo-senhas .senha-gerada {
+  overflow-wrap: anywhere;
+}
+
+/* o aviso aparece antes do menu também no celular */
+.painel-administrativo > .pedido-senha,
+.painel-administrativo > .erro-painel {
+  grid-column: 1 / -1;
+  margin-bottom: 0;
+}

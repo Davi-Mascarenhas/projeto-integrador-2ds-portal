@@ -954,6 +954,7 @@ export const acessosPainel = sqliteTable(
     nome: text("nome").notNull(),
     login: text("login").notNull().default(""),
     loginAmbiente: integer("login_ambiente", { mode: "boolean" }).notNull().default(false),
+    provisoria: integer("provisoria", { mode: "boolean" }).notNull().default(false),
     resumo: text("resumo").notNull(),
     sal: text("sal").notNull(),
     busca: text("busca").notNull().unique(),
@@ -979,6 +980,30 @@ export const acessosPainel = sqliteTable(
     ),
   ],
 );
+// guarda as aprovações até a administração concluir a troca
+export const pedidosSenha = sqliteTable(
+  "pedidos_senha",
+  {
+    id: text("id").primaryKey(),
+    autorId: integer("autor_id").notNull(),
+    autorVersao: integer("autor_versao").notNull(),
+    autorNome: text("autor_nome").notNull(),
+    metodo: text("metodo").notNull(),
+    cargo: text("cargo").notNull(),
+    alvoId: integer("alvo_id").notNull(),
+    alvoVersao: integer("alvo_versao").notNull(),
+    nome: text("nome").notNull(),
+    login: text("login").notNull(),
+    votosJson: text("votos_json").notNull(),
+    criadoEm: integer("criado_em").notNull(),
+    expiraEm: integer("expira_em").notNull(),
+    estado: text("estado").notNull().default("aberto"),
+  },
+  (tabela) => [
+    uniqueIndex("pedidos_senha_aberto_uq").on(tabela.estado).where(sql`${tabela.estado} = 'aberto'`),
+  ],
+);
+
 export const auditoriaAcessos = sqliteTable("auditoria_acessos", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   autorId: integer("autor_id").notNull(),

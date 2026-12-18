@@ -1,4 +1,5 @@
 // guarda apenas resumos protegidos das senhas de cada cargo
+import { pbkdf2 } from "node:crypto";
 import { getD1 } from "../../db";
 import { garantirBanco } from "../../db/inicializar";
 import { obterAmbiente } from "../../worker/ambiente";
@@ -12,6 +13,7 @@ export type AcessoSalvo = {
   nome: string;
   login: string;
   login_ambiente: number;
+  provisoria: number;
   resumo: string;
   sal: string;
   busca: string;
@@ -44,24 +46,24 @@ export async function buscaSenha(senha: string) {
   );
   return hex(await crypto.subtle.sign("HMAC", chave, texto.encode(`senha-painel:${senha}`)));
 }
-async function resumoSenha(senha: string, sal: string) {
-  const chave = await crypto.subtle.importKey("raw", texto.encode(senha), "PBKDF2", false, [
-    "deriveBits",
-  ]);
-  return hex(
-    await crypto.subtle.deriveBits(
-      { name: "PBKDF2", salt: texto.encode(sal), iterations: 100000, hash: "SHA-256" },
-      chave,
-      256,
-    ),
-  );
+// usa o formato antigo só para conferir as senhas que já existiam
+const prefixo = "pbkdf2-sha256$600000$";
+async function resumoSenha(senha: string, sal: string, antigo = false) {
+  return new Promise<string>((resolver, recusar) => {
+    pbkdf2(senha, sal, antigo ? 100000 : 600000, 32, "sha256", (erro, bytes) => {
+      if (erro) recusar(erro);
+      else resolver((antigo ? "" : prefixo) + hex(bytes));
+    });
+  });
 }
 export async function prepararSenha(senha: string) {
   const sal = hex(crypto.getRandomValues(new Uint8Array(24)));
   return { sal, resumo: await resumoSenha(senha, sal), busca: await buscaSenha(senha) };
 }
 export async function conferirSenha(senha: string, acesso: AcessoSalvo) {
-  return comparar(await resumoSenha(senha, acesso.sal), acesso.resumo);
+  const antigo = /^[a-f0-9]{64}$/.test(acesso.resumo);
+  if (!antigo && !acesso.resumo.startsWith(prefixo)) return false;
+  return comparar(await resumoSenha(senha, acesso.sal, antigo), acesso.resumo);
 }
 export function gerarSenhaPainel() {
   return hex(crypto.getRandomValues(new Uint8Array(15)));

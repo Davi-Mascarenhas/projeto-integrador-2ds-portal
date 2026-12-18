@@ -6,6 +6,7 @@ import {
   confirmarSenhaDoAcesso,
   type AcessoSalvo,
 } from "./senhas-painel";
+import { titularDaSenha } from "./regras-acesso";
 import { obterCargo } from "./cargos";
 import { getD1 } from "../../db";
 import { obterPermissoesCargo } from "./permissoes-cargos";
@@ -25,6 +26,8 @@ export type UsuarioPainel = {
   versao: number;
   entradaId: number;
   permissoes: PermissoesCargo;
+  titular: boolean;
+  provisoria: boolean;
 };
 
 // verifica se existe uma sessão válida
@@ -65,6 +68,8 @@ export async function obterUsuarioPeloToken(token: string): Promise<UsuarioPaine
       return null;
     return {
       nome: acesso.nome,
+      titular: titularDaSenha(acesso.cargo, acesso.vaga),
+      provisoria: Boolean(acesso.provisoria),
       cargo: acesso.cargo,
       acessoId: acesso.id,
       versao: acesso.versao,
