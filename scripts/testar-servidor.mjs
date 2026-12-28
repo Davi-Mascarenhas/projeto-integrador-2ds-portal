@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
+import { anoVigente } from "../tests/apoio/relogio.mjs";
 
 // guarda o endereço usado pelos testes
 const testarStart = process.argv.includes("--start");
@@ -13,6 +14,9 @@ const endereco = `http://127.0.0.1:${portaTeste}`;
 const pasta = await mkdtemp(join(tmpdir(), "gecep-teste-"));
 const loginTeste = "gestaoteste";
 const senhaTeste = randomBytes(24).toString("hex");
+// a carga inicial do mapa é de 2026 e precisa ser conferida naquele ano
+const instanteDoMapa =
+  anoVigente() === 2026 ? new Date().toISOString() : "2026-12-28T12:00:00-03:00";
 try {
   const itens = [
     "app",
@@ -30,6 +34,7 @@ try {
   ];
   if (testarStart) itens.push("dist", ".wrangler/deploy/config.json");
   for (const item of itens) await cp(item, join(pasta, item), { recursive: true });
+  await prepararRelogio();
   await symlink(resolve("node_modules"), join(pasta, "node_modules"), "junction");
   await writeFile(
     join(pasta, ".dev.vars"),
@@ -105,6 +110,7 @@ try {
 
   // verifica o mapa antes da entrada
   await testarMapaPublicoSemLogin();
+  await acertarServidor(new Date().toISOString());
 
   // verifica as novas áreas públicas e suas proteções antes da entrada
   await testarSistemaEventosSemLogin();
@@ -149,6 +155,7 @@ try {
   await testarArquivos(cookie);
   await testarBiblioteca(cookie);
   await testarLimitesNavegador(cookie, senha);
+  await testarViradaDoAno(cookie);
 
   console.log("Servidor local, banco, login, mapa, eventos, painel, CRUD e arquivos: OK");
 } catch (erro) {
@@ -159,6 +166,65 @@ try {
   // encerra o servidor mesmo após uma falha
   await encerrarServidor();
   await rm(pasta, { recursive: true, force: true });
+}
+
+// troca a entrada só na cópia descartável para o servidor aceitar outra data
+async function prepararRelogio() {
+  const entrada = join(pasta, testarStart ? "dist/server/index.js" : "worker/index.ts");
+  const original = testarStart ? "portal-original.js" : "portal-original.ts";
+  await rename(entrada, join(entrada, "..", original));
+  await cp("tests/apoio/relogio.mjs", join(entrada, "../relogio.mjs"));
+  await writeFile(
+    entrada,
+    `import { acertarRelogio } from "./relogio.mjs";
+import portal from "./${original}";
+let acertado = false;
+export default {
+  fetch(request, env, ctx) {
+    // a hospedagem só informa a hora depois que chega um pedido
+    if (!acertado) acertarRelogio("${instanteDoMapa}");
+    acertado = true;
+    const url = new URL(request.url);
+    if (url.pathname !== "/relogio-de-teste") return portal.fetch(request, env, ctx);
+    acertarRelogio(url.searchParams.get("agora"));
+    return new Response(new Date().toISOString());
+  },
+};
+`,
+  );
+}
+
+// muda a data vista pelo servidor sem mexer no relógio do computador
+async function acertarServidor(instanteISO) {
+  const resposta = await fetch(
+    `${endereco}/relogio-de-teste?agora=${encodeURIComponent(instanteISO)}`,
+  );
+  assert.equal(resposta.status, 200);
+  const diferenca = Date.parse(await resposta.text()) - Date.parse(instanteISO);
+  assert.ok(Math.abs(diferenca) < 5000, "O servidor não aceitou a data do teste.");
+}
+
+// confere a troca do ano no horário do paraná com o servidor e o banco reais
+async function testarViradaDoAno(cookie) {
+  const ano = anoVigente();
+  const nome = `Turma da virada ${Date.now()}`;
+  const { item } = await requisicaoMapa(
+    cookie,
+    "POST",
+    {
+      entidade: "turmas",
+      dados: { nome, ano, turno: "manha", tipo: "aula_regular", ativo: true, publicado: true },
+    },
+    201,
+  );
+  const publicada = async (chave) =>
+    (await obterMapaPublico(chave)).turmas.some((turma) => turma.id === item.id);
+
+  await acertarServidor(`${ano}-12-31T23:59:00-03:00`);
+  assert.equal(await publicada("antes da virada"), true);
+  await acertarServidor(`${ano + 1}-01-01T00:01:00-03:00`);
+  assert.equal(await publicada("depois da virada"), false);
+  console.log(`Virada de ${ano} para ${ano + 1} no horário do Paraná: OK`);
 }
 
 // testa os bloqueios reais das apis sem esperar os prazos no relógio
@@ -526,6 +592,27 @@ async function testarSistemaEventos(cookie) {
   };
 
   try {
+    // cadastra uma turma do ano vigente para o vínculo valer em qualquer data
+    await requisicaoMapa(
+      cookie,
+      "POST",
+      {
+        entidade: "turmas",
+        dados: {
+          nome: "3Z",
+          ano: anoVigente(),
+          nivelEnsino: "medio",
+          serie: "3",
+          turma: "Z",
+          turno: "manha",
+          tipo: "aula_regular",
+          ativo: true,
+          publicado: true,
+        },
+      },
+      201,
+    );
+
     // cadastra um representante que aparece no portal durante o mandato
     const nomeRepresentante = `Representante HTTP ${sufixo}`;
     const nomeExibicao = `Representante ${sufixo}`;
@@ -539,7 +626,7 @@ async function testarSistemaEventos(cookie) {
           nomeExibicao,
           nivelEnsino: "Ensino Médio",
           serie: "3ª série",
-          turma: "3º J",
+          turma: "3º Z",
           turno: "manha",
           funcao: "titular",
           inicioMandato: "2000-01-01",
@@ -556,11 +643,11 @@ async function testarSistemaEventos(cookie) {
     // encontra a turma mesmo sem espaço e com o símbolo ordinal
     assert.equal(respostaRepresentante.item.publicado, true);
     const buscaTurma = await requisicaoPublica(
-      `/api/representantes?busca=${encodeURIComponent("3ºJ")}&limite=100&teste=${sufixo}`,
+      `/api/representantes?busca=${encodeURIComponent("3ºZ")}&limite=100&teste=${sufixo}`,
     );
     const representantePublico = buscaTurma.itens.find((item) => item.id === criados.representante);
-    assert.ok(representantePublico, "A busca normalizada por 3ºJ deve encontrar 3º J.");
-    assert.equal(representantePublico.turma, "3J");
+    assert.ok(representantePublico, "A busca normalizada por 3ºZ deve encontrar 3º Z.");
+    assert.equal(representantePublico.turma, "3Z");
     afirmarSemCamposPrivados(representantePublico);
 
     // arquiva o representante e impede que ele continue visível ao público
@@ -926,7 +1013,7 @@ async function testarSistemaEventos(cookie) {
     const geracaoPresencas = await requisicaoDominio(cookie, "/api/reunioes", "PUT", {
       acao: "gerar_presencas",
       id: criados.reuniao,
-      filtros: { turma: "3ºJ" },
+      filtros: { turma: "3ºZ" },
     });
     const presenca = geracaoPresencas.presencas.find(
       (item) => item.representanteId === criados.representante,
@@ -934,7 +1021,7 @@ async function testarSistemaEventos(cookie) {
     assert.ok(presenca, "A geração deve incluir o representante temporário.");
     criados.presencas.push(...geracaoPresencas.presencas.map((item) => item.id));
     assert.equal(presenca.nome, nomeExibicao);
-    assert.equal(presenca.turma, "3J");
+    assert.equal(presenca.turma, "3Z");
 
     // alterar o cadastro atual não pode reescrever a presença histórica
     await requisicaoDominio(cookie, "/api/representantes", "PUT", {
@@ -1771,6 +1858,7 @@ async function testarMapa(cookie) {
   let idLocal = 0;
   let idTurma = 0;
   let idEnsalamento = 0;
+  let idOcupante = 0;
 
   try {
     // rejeita uma ala que não existe
@@ -2022,8 +2110,45 @@ async function testarMapa(cookie) {
     assert.equal(dadosAdministrativos.status, 200);
     const mapaAdministrativo = await dadosAdministrativos.json();
     assert.equal(mapaAdministrativo.turmas.filter((item) => item.id === idTurma).length, 1);
-    const sala214 = mapaAdministrativo.locais.find((item) => item.numero === "214");
-    assert.ok(sala214?.id);
+    assert.ok(mapaAdministrativo.locais.some((item) => item.numero === "214"));
+
+    // ocupa outra sala no ano vigente para conferir o conflito em qualquer data
+    const salaOcupada = (
+      await requisicaoMapa(
+        cookie,
+        "POST",
+        {
+          entidade: "locais",
+          dados: {
+            nome: `Sala ocupada ${sufixo}`,
+            tipo: "sala_aula",
+            ala: "Par",
+            ativo: true,
+            publicado: true,
+          },
+        },
+        201,
+      )
+    ).item;
+    idOcupante = (
+      await requisicaoMapa(
+        cookie,
+        "POST",
+        {
+          entidade: "turmas",
+          dados: {
+            nome: `Turma ocupante ${sufixo}`,
+            ano: anoVigente(),
+            turno: "tarde",
+            tipo: "aula_regular",
+            ativo: true,
+            publicado: true,
+            salaId: salaOcupada.id,
+          },
+        },
+        201,
+      )
+    ).item.id;
 
     // rejeita a troca para uma sala que já está ocupada
     await requisicaoMapa(
@@ -2034,7 +2159,7 @@ async function testarMapa(cookie) {
         id: idEnsalamento,
         dados: {
           turmaAtividadeId: idTurma,
-          localId: sala214.id,
+          localId: salaOcupada.id,
           turno: "tarde",
           tipo: "outro",
           observacoes: "Sala alterada pelo teste local.",
@@ -2053,7 +2178,7 @@ async function testarMapa(cookie) {
       id: idEnsalamento,
       dados: {
         turmaAtividadeId: idTurma,
-        localId: sala214.id,
+        localId: salaOcupada.id,
         turno: "tarde",
         tipo: "outro",
         ativo: true,
@@ -2086,6 +2211,7 @@ async function testarMapa(cookie) {
     // remove os dados que sobraram após uma falha
     if (idEnsalamento) await excluirMapaSemFalhar(cookie, "ensalamentos", idEnsalamento);
     if (idTurma) await excluirMapaSemFalhar(cookie, "turmas", idTurma);
+    if (idOcupante) await excluirMapaSemFalhar(cookie, "turmas", idOcupante);
     if (idLocal) await excluirMapaSemFalhar(cookie, "locais", idLocal);
   }
 }
@@ -2232,10 +2358,7 @@ async function testarPublicacoes2027(cookie) {
     assert.match(html, /Conteúdo temporário completo/);
 
     // aceita lançamentos somente no exercício em andamento
-    const anoAtual = new Intl.DateTimeFormat("pt-BR", {
-      year: "numeric",
-      timeZone: "America/Sao_Paulo",
-    }).format(new Date());
+    const anoAtual = anoVigente();
     const financeiro = {
       descricao: `Movimento temporário ${Date.now()}`,
       data: `${anoAtual}-03-02`,
@@ -2262,7 +2385,7 @@ async function testarPublicacoes2027(cookie) {
       cookie,
       "/api/conteudo",
       "POST",
-      { tipo: "movimentos", dados: { ...financeiro, data: `${Number(anoAtual) + 1}-03-02` } },
+      { tipo: "movimentos", dados: { ...financeiro, data: `${anoAtual + 1}-03-02` } },
       400,
     );
     const movimento = (
@@ -2281,7 +2404,7 @@ async function testarPublicacoes2027(cookie) {
       ),
     );
     assert.equal(
-      (await requisicaoPublica(`/api/conteudo?tipo=movimentos&ano=${Number(anoAtual) - 1}`)).itens
+      (await requisicaoPublica(`/api/conteudo?tipo=movimentos&ano=${anoAtual - 1}`)).itens
         .length,
       0,
     );

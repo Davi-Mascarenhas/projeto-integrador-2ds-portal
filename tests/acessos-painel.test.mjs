@@ -1,6 +1,7 @@
 // verifica o servidor real com um banco isolado e senhas usadas apenas neste teste
 import test from "node:test";
 import { cadastrarTitulares, autorizar } from "./apoio/aprovacoes.mjs";
+import { anoVigente } from "./apoio/relogio.mjs";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFile, readdir } from "node:fs/promises";
@@ -162,6 +163,7 @@ test("a migração preserva senhas antigas e só a configuração altera o login
 });
 
 test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senhas", async () => {
+  const ano = anoVigente();
   const sqlite = new DatabaseSync(":memory:");
   try {
     for (const arquivo of (await readdir("drizzle")).filter((nome) => nome.endsWith(".sql")).sort())
@@ -448,6 +450,29 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
         .get(entradaGeral).total,
       totalAntesFalha,
     );
+    const turmaHistorico = (
+      await (
+        await chamar("/api/mapa", {
+          jar: geral,
+          method: "POST",
+          corpo: {
+            entidade: "turmas",
+            dados: {
+              nome: "3Z",
+              ano,
+              nivelEnsino: "medio",
+              serie: "3",
+              turma: "Z",
+              tipo: "aula_regular",
+              turno: "manha",
+              ativo: true,
+              publicado: true,
+            },
+          },
+          esperado: 201,
+        })
+      ).json()
+    ).item;
     const representanteHistorico = (
       await (
         await chamar("/api/representantes", {
@@ -458,7 +483,7 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
               nome: "Davi do teste de histórico",
               nivelEnsino: "Ensino Médio",
               serie: "3ª série",
-              turma: "3º J",
+              turma: "3º Z",
               turno: "manha",
               funcao: "titular",
               inicioMandato: "2000-01-01",
@@ -471,6 +496,7 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
         })
       ).json()
     ).item;
+    assert.equal(representanteHistorico.turmaAtividadeId, turmaHistorico.id);
     await chamar(`/api/representantes?id=${representanteHistorico.id}`, {
       jar: geral,
       method: "DELETE",
@@ -497,7 +523,7 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
         titulo: "Notícia de teste",
         categoria: "Aviso",
         resumo: "Resumo",
-        data: "2026-11-03",
+        data: `${ano}-11-03`,
         areaResponsavel: "social",
       },
       publicado: true,
@@ -520,7 +546,7 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
     assert.equal(propria.dados.areaResponsavel, "esportes");
     const listaEsportes = await (
       await chamar(
-        "/api/conteudo?tipo=noticias&todos=1&visao=ativas&ano=2026&areaResponsavel=social",
+        `/api/conteudo?tipo=noticias&todos=1&visao=ativas&ano=${ano}&areaResponsavel=social`,
         { jar: esportes },
       )
     ).json();
@@ -560,7 +586,7 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
       dados: {
         titulo: "Evento social teste",
         categoria: "Social",
-        dataInicial: "2026-11-03",
+        dataInicial: `${ano}-11-03`,
         areaResponsavel: "social",
       },
     };
@@ -690,7 +716,7 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
     const eleitoral = await criar("coe-secretario");
     const eleitoralJar = (await entrar(eleitoral.senha)).jar;
     const reuniao = {
-      dados: { titulo: "Reunião geral teste", tipo: "interna_gecep", data: "2026-11-03" },
+      dados: { titulo: "Reunião geral teste", tipo: "interna_gecep", data: `${ano}-11-03` },
     };
     const reuniaoGeral = (
       await (
@@ -726,7 +752,7 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
     assert.ok(
       (
         await (
-          await chamar("/api/conteudo?tipo=noticias&todos=1&visao=ativas&ano=2026", {
+          await chamar(`/api/conteudo?tipo=noticias&todos=1&visao=ativas&ano=${ano}`, {
             jar: imprensaJar,
           })
         ).json()
@@ -748,7 +774,7 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
     ).item;
     assert.equal(noticiaColegio.dados.areaResponsavel, "colegio");
     const noticiasImprensa = await (
-      await chamar("/api/conteudo?tipo=noticias&todos=1&visao=ativas&ano=2026", {
+      await chamar(`/api/conteudo?tipo=noticias&todos=1&visao=ativas&ano=${ano}`, {
         jar: imprensaJar,
       })
     ).json();
@@ -769,7 +795,7 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
         tipo: "movimentos",
         dados: {
           descricao: "Teste",
-          data: "2026-11-03",
+          data: `${ano}-11-03`,
           tipo: "entrada",
           categoria: "Teste",
           valor: 1,
@@ -789,7 +815,7 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
             tipo: "movimentos",
             dados: {
               descricao: "Teste financeiro",
-              data: "2026-11-03",
+              data: `${ano}-11-03`,
               tipo: "entrada",
               categoria: "Teste",
               valor: 1,

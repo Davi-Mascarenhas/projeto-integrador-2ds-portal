@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
+import { anoVigente } from "./apoio/relogio.mjs";
 import { calendarioVazio } from "../app/servicos/calendario.ts";
 
 test("publica calendários e compromissos com destinos reais e preserva anos anteriores", async () => {
@@ -135,6 +136,7 @@ test("publica calendários e compromissos com destinos reais e preserva anos ant
 
 test("cada chave oculta somente seu setor e protege também páginas apis e anexos", async () => {
   const portal = await abrirPortalMemoria();
+  const ano = anoVigente();
   const { chamar } = portal;
   try {
     const png = Buffer.from(
@@ -154,8 +156,8 @@ test("cada chave oculta somente seu setor e protege também páginas apis e anex
           dados: {
             titulo: "Prato fictício",
             categoria,
-            data: "2026-11-09",
-            dataFim: "2026-11-13",
+            data: `${ano}-11-09`,
+            dataFim: `${ano}-11-13`,
             turno: "manha",
             descricao: "Composição fictícia",
             preco: "4,50",

@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { anoVigente, comRelogio } from "./apoio/relogio.mjs";
 import { ambienteDaRequisicao } from "../worker/ambiente.ts";
 import {
   criarRegistroMapa,
@@ -131,7 +132,7 @@ test("sala só aceita turma existente ativa publicada e dentro da validade", () 
       { ativo: false },
       { publicado: false },
       { fimValidade: "2000-01-01" },
-      { inicioValidade: "2027-01-01" },
+      { inicioValidade: `${anoVigente() + 1}-01-01` },
     ]) {
       const item = await criarRegistroMapa("turmas", turma("Indisponível", outros));
       await assert.rejects(
@@ -201,16 +202,7 @@ test("editar sala com turma conflitante exige confirmação e salva tudo junto",
 // simula a virada do ano com o mesmo filtro usado no banco publicado
 test("em janeiro de 2027 só mostra mandatos válidos naquele período", () =>
   comBanco(async () => {
-    const DataOriginal = globalThis.Date;
-    globalThis.Date = class extends DataOriginal {
-      constructor(...argumentos) {
-        super(...(argumentos.length ? argumentos : ["2027-01-01T15:00:00Z"]));
-      }
-      static now() {
-        return new DataOriginal("2027-01-01T15:00:00Z").getTime();
-      }
-    };
-    try {
+    await comRelogio("2027-01-01T12:00:00-03:00", async () => {
       const item = await criarRegistroMapa("turmas", turma("2DS"));
       const encerrado = await criarRepresentante(
         pessoa(item.id, { inicioMandato: "2026-01-01", fimMandato: "2026-12-31" }),
@@ -231,9 +223,7 @@ test("em janeiro de 2027 só mostra mandatos válidos naquele período", () =>
           painel.itens.some((registro) => registro.id === id),
         ),
       );
-    } finally {
-      globalThis.Date = DataOriginal;
-    }
+    });
   }));
 
 test("sala ocupada exige confirmação e a substituição atualiza o mapa sem apagar o histórico", () =>
@@ -265,21 +255,22 @@ test("sala ocupada exige confirmação e a substituição atualiza o mapa sem ap
 
 test("turnos e períodos diferentes podem usar a mesma sala e mudanças conflitantes são revertidas", () =>
   comBanco(async (sqlite, sala) => {
+    const ano = anoVigente();
     const primeira = await criarRegistroMapa(
       "turmas",
-      turma("2A", { salaId: sala.id, inicioValidade: "2026-01-01", fimValidade: "2026-06-30" }),
+      turma("2A", { salaId: sala.id, inicioValidade: `${ano}-01-01`, fimValidade: `${ano}-06-30` }),
     );
     await criarRegistroMapa(
       "turmas",
-      turma("2B", { salaId: sala.id, inicioValidade: "2026-07-01", fimValidade: "2026-12-31" }),
+      turma("2B", { salaId: sala.id, inicioValidade: `${ano}-07-01`, fimValidade: `${ano}-12-31` }),
     );
     const tarde = await criarRegistroMapa(
       "turmas",
       turma("2C", {
         salaId: sala.id,
         turno: "tarde",
-        inicioValidade: "2026-01-01",
-        fimValidade: "2026-06-30",
+        inicioValidade: `${ano}-01-01`,
+        fimValidade: `${ano}-06-30`,
       }),
     );
     await assert.rejects(

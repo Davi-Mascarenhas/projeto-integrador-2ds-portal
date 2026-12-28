@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
+import { comRelogio } from "./apoio/relogio.mjs";
 import { anoDoPortal, dataDoPortal } from "../app/conteudo/periodos.ts";
 import { arquivarCiclosEscolares } from "../db/ciclos-anuais.ts";
 import { calendarioInicial2026 } from "../app/servicos/calendarios-2026.ts";
@@ -132,11 +133,16 @@ test("a virada para o próximo ano arquiva turmas e mantém salas e retratos ant
   const { sqlite } = portal;
   const ano = anoDoPortal();
   try {
-    sqlite
-      .prepare(
-        "INSERT INTO turmas_atividades (ano,nome,nome_normalizado,turno,tipo,ativo,publicado) VALUES (?,'Turma futura','turma futura','manha','aula_regular',1,1)",
-      )
-      .run(ano + 1);
+    const cadastrarTurma = (anoTurma) =>
+      sqlite
+        .prepare(
+          "INSERT INTO turmas_atividades (ano,nome,nome_normalizado,turno,tipo,ativo,publicado) VALUES (?,'Turma fictícia','turma ficticia','manha','aula_regular',1,1) RETURNING id",
+        )
+        .get(anoTurma).id;
+    const turmasAtivas = (anoTurma) =>
+      sqlite
+        .prepare("SELECT COUNT(*) total FROM turmas_atividades WHERE ano=? AND ativo=1")
+        .get(anoTurma).total;
     const preparar = (sql, valores = []) => ({
       bind: (...dados) => preparar(sql, dados),
       executar: () => {
@@ -149,28 +155,78 @@ test("a virada para o próximo ano arquiva turmas e mantém salas e retratos ant
       batch: async (comandos) => comandos.map((item) => item.executar()),
     };
     const salas = sqlite.prepare("SELECT COUNT(*) total FROM locais_colegio").get().total;
-    await arquivarCiclosEscolares(ano + 1, d1);
-    assert.equal(
-      sqlite
-        .prepare("SELECT COUNT(*) total FROM turmas_atividades WHERE ano=? AND ativo=1")
-        .get(ano).total,
-      0,
-    );
-    assert.equal(
-      sqlite
-        .prepare("SELECT COUNT(*) total FROM turmas_atividades WHERE ano=? AND ativo=1")
-        .get(ano + 1).total,
-      1,
-    );
-    assert.equal(sqlite.prepare("SELECT COUNT(*) total FROM locais_colegio").get().total, salas);
-    assert.ok(
-      sqlite.prepare("SELECT COUNT(*) total FROM turmas_atividades WHERE ano=?").get(ano).total > 0,
-    );
+    let encerrada = cadastrarTurma(ano);
+    // a turma nova de uma virada é a que será arquivada na seguinte
+    for (const proximo of [ano + 1, ano + 2]) {
+      const nova = cadastrarTurma(proximo);
+      assert.ok(turmasAtivas(proximo - 1) > 0);
+      await arquivarCiclosEscolares(proximo, d1);
+      assert.equal(turmasAtivas(proximo - 1), 0);
+      assert.equal(turmasAtivas(proximo), 1);
+      assert.equal(sqlite.prepare("SELECT COUNT(*) total FROM locais_colegio").get().total, salas);
+      assert.deepEqual(
+        {
+          ...sqlite
+            .prepare("SELECT ano, ativo, publicado FROM turmas_atividades WHERE id=?")
+            .get(encerrada),
+        },
+        { ano: proximo - 1, ativo: 0, publicado: 0 },
+      );
+      encerrada = nova;
+    }
     assert.equal(anoDoPortal(new Date("2027-01-01T02:59:59Z")), 2026);
     assert.equal(anoDoPortal(new Date("2027-01-01T03:00:00Z")), 2027);
     assert.equal(dataDoPortal(new Date("2027-01-01T02:59:59Z")), "2026-12-31");
   } finally {
     await portal.fechar();
+  }
+});
+
+// confere os dois lados da meia-noite do paraná em duas viradas seguidas
+test("a turma fica no mapa às 23:59 de 31/12 e sai às 00:01 do ano novo", async () => {
+  for (const ano of [2026, 2027]) {
+    const portal = await comRelogio(`${ano}-12-31T23:59:00-03:00`, () => abrirPortalMemoria());
+    const visitar = async (caminho) => (await portal.chamar(caminho, { jar: new Map() })).json();
+    try {
+      const turma = await comRelogio(`${ano}-12-31T23:59:00-03:00`, async () => {
+        assert.equal(anoDoPortal(), ano);
+        assert.equal(dataDoPortal(), `${ano}-12-31`);
+        const resposta = await portal.chamar("/api/mapa", {
+          method: "POST",
+          corpo: {
+            entidade: "turmas",
+            dados: {
+              nome: "3V fictícia",
+              ano,
+              serie: "3",
+              turma: "V",
+              nivelEnsino: "medio",
+              tipo: "aula_regular",
+              turno: "manha",
+              ativo: true,
+              publicado: true,
+            },
+          },
+          esperado: 201,
+        });
+        const { item } = await resposta.json();
+        const { turmas } = await visitar("/api/mapa");
+        assert.ok(turmas.some(({ id }) => id === item.id));
+        return item;
+      });
+      await comRelogio(`${ano + 1}-01-01T00:01:00-03:00`, async () => {
+        assert.equal(anoDoPortal(), ano + 1);
+        assert.equal(dataDoPortal(), `${ano + 1}-01-01`);
+        const { turmas } = await visitar("/api/mapa");
+        assert.ok(!turmas.some(({ id }) => id === turma.id));
+        const guardada = portal.sqlite
+          .prepare("SELECT ano, ativo, publicado FROM turmas_atividades WHERE id = ?")
+          .get(turma.id);
+        assert.deepEqual({ ...guardada }, { ano, ativo: 0, publicado: 0 });
+      });
+    } finally {
+      await portal.fechar();
+    }
   }
 });
 

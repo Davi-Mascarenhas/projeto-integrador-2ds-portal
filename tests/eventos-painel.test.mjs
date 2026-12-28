@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
+import { anoVigente } from "./apoio/relogio.mjs";
 import { cargosPainel, menusGerenciaveis, podeAcessar } from "../app/lib/cargos.ts";
 import { horarioDoEvento } from "../app/eventos/modelo-publico.ts";
 import { validarEventoInterno } from "../app/eventos/validacao.ts";
@@ -39,7 +40,7 @@ test("as situações chegam ao portal e arquivar retira o evento e os anexos do 
     ).json();
     const dados = {
       titulo: "Evento fictício do painel",
-      dataInicial: "2026-11-06",
+      dataInicial: `${anoVigente()}-11-06`,
       horarioInicial: "09:00",
       horarioFinal: "17:00",
       diaTodo: true,
