@@ -8,12 +8,7 @@ import {
   listarRepresentantes,
 } from "../../eventos/banco";
 import { dadosDoCorpo, ErroEventos } from "../../eventos/validacao";
-import {
-  lerObjeto,
-  prepararEscrita,
-  prepararLeitura,
-  responderErroEventos,
-} from "../eventos/apoio";
+import { prepararEscrita, prepararLeitura, responderErroEventos } from "../eventos/apoio";
 
 export async function GET(request: Request) {
   try {
@@ -34,10 +29,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const bloqueio = await prepararEscrita(request);
+  const { bloqueio, comando } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
-    const corpo = await lerObjeto(request);
+    const { corpo } = comando;
     return Response.json({ item: await criarRepresentante(dadosDoCorpo(corpo)) }, { status: 201 });
   } catch (erro) {
     return responderErroEventos(erro, "POST /api/representantes");
@@ -45,10 +40,10 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
-  const bloqueio = await prepararEscrita(request);
+  const { bloqueio, comando } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
-    const corpo = await lerObjeto(request);
+    const { corpo } = comando;
     if (corpo.acao === "destituir") {
       if (corpo.confirmado !== true)
         throw new ErroEventos("Confirme o encerramento do mandato antes de salvar.");
@@ -61,7 +56,7 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const bloqueio = await prepararEscrita(request);
+  const { bloqueio } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
     const parametros = new URL(request.url).searchParams;

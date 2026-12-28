@@ -15,7 +15,6 @@ import {
 import { dadosDoCorpo, ErroEventos } from "../../eventos/validacao";
 import {
   guardarArea,
-  lerObjeto,
   prepararEscrita,
   prepararLeitura,
   responderErroEventos,
@@ -42,16 +41,16 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const bloqueio = await prepararEscrita(request);
+  const { bloqueio, comando } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
-    const corpo = await lerObjeto(request);
-    if (corpo.acao === "duplicar") {
+    const { acao, entidade, paiId, corpo } = comando;
+    if (acao === "duplicar") {
       throw new ErroEventos("Eventos internos não podem ser duplicados.");
     }
-    if (corpo.entidade === "documentos") {
+    if (entidade === "documentos") {
       const dados = dadosDoCorpo(corpo);
-      const item = await criarDocumentoEvento(corpo.eventoId ?? corpo.id, dados);
+      const item = await criarDocumentoEvento(paiId, dados);
       await sincronizarVisibilidadeArquivo(item);
       return Response.json({ item }, { status: 201 });
     }
@@ -65,23 +64,23 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
-  const bloqueio = await prepararEscrita(request);
+  const { bloqueio, comando } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
-    const corpo = await lerObjeto(request);
-    if (corpo.entidade === "documentos") {
+    const { acao, entidade, registroId, corpo } = comando;
+    if (entidade === "documentos") {
       const dados = dadosDoCorpo(corpo);
-      const anterior = await obterDocumentoParaSincronizacao("evento", corpo.id);
-      const item = await atualizarDocumentoEvento(corpo.id, dados);
+      const anterior = await obterDocumentoParaSincronizacao("evento", registroId);
+      const item = await atualizarDocumentoEvento(registroId, dados);
       await sincronizarVisibilidadeArquivo(anterior);
       await sincronizarVisibilidadeArquivo(item);
       return Response.json({ item });
     }
-    if (corpo.acao === "duplicar") {
+    if (acao === "duplicar") {
       throw new ErroEventos("Eventos internos não podem ser duplicados.");
     }
-    const anterior = await obterEvento(String(corpo.id ?? ""), true);
-    const item = await atualizarEvento(corpo.id, dadosDoCorpo(corpo));
+    const anterior = await obterEvento(registroId ?? 0, true);
+    const item = await atualizarEvento(registroId, dadosDoCorpo(corpo));
     await guardarArea(request, "eventos", item, corpo);
     await sincronizarArquivosDoEvento(anterior, item);
     return Response.json({ item });
@@ -91,23 +90,20 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const bloqueio = await prepararEscrita(request);
+  const { bloqueio, comando } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
-    const parametros = new URL(request.url).searchParams;
-    const id = parametros.get("id");
-    if (parametros.get("entidade") === "documentos") {
+    const { acao, entidade, registroId: id } = comando;
+    if (entidade === "documentos") {
       const anterior = await obterDocumentoParaSincronizacao("evento", id);
-      const resposta = await (parametros.get("acao") === "excluir"
+      const resposta = await (acao === "excluir"
         ? excluirRascunhoComplemento("documentos_eventos", id)
         : arquivarDocumentoEvento(id));
       await sincronizarVisibilidadeArquivo(anterior);
       return Response.json(resposta);
     }
-    const anterior = await obterEvento(String(id ?? ""), true);
-    const resposta = await (
-      parametros.get("acao") === "excluir" ? excluirRascunhoEvento : arquivarEvento
-    )(id);
+    const anterior = await obterEvento(id ?? 0, true);
+    const resposta = await (acao === "excluir" ? excluirRascunhoEvento : arquivarEvento)(id);
     await sincronizarArquivosDoEvento(anterior);
     return Response.json(resposta);
   } catch (erro) {

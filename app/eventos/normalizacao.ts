@@ -13,6 +13,11 @@ export function normalizarSlugPublico(valor: unknown) {
   return normalizarSlugBase(valor).replaceAll("_", "-").slice(0, 100);
 }
 
+// evita que um endereço novo seja confundido com o número de um registro
+export function prefixarSlugNumerico(slug: string, prefixo: string) {
+  return slug && !Number.isNaN(Number(slug)) ? `${prefixo}-${slug}` : slug;
+}
+
 // mantém a forma canônica que faz 3º j, 3° j, 3 j e 3j coincidirem
 export function normalizarTurma(valor: unknown) {
   return normalizarTextoBuscaBase(valor);

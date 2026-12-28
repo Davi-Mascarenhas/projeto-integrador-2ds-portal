@@ -23,7 +23,6 @@ import { dadosDoCorpo, ErroEventos, objetoRecebido } from "../../eventos/validac
 import {
   conferirArquivosAnexados,
   guardarArea,
-  lerObjeto,
   prepararEscrita,
   prepararLeitura,
   responderErroEventos,
@@ -44,38 +43,32 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const bloqueio = await prepararEscrita(request);
+  const { bloqueio, comando } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
-    const corpo = await lerObjeto(request);
-    if (corpo.acao === "duplicar") {
+    const { acao, entidade, paiId, corpo } = comando;
+    if (acao === "duplicar") {
       throw new ErroEventos("Reuniões não podem ser duplicadas.", 400);
     }
-    const entidade = String(corpo.entidade ?? "");
-    const reuniaoId = corpo.reuniaoId ?? corpo.id;
     if (entidade === "itens")
-      return Response.json(
-        { item: await criarItemReuniao(reuniaoId, corpo.dados) },
-        { status: 201 },
-      );
+      return Response.json({ item: await criarItemReuniao(paiId, corpo.dados) }, { status: 201 });
     if (entidade === "documentos") {
       const dados = objetoRecebido(corpo.dados);
       await conferirArquivosAnexados([dados]);
-      const item = await criarDocumentoReuniao(reuniaoId, dados);
+      const item = await criarDocumentoReuniao(paiId, dados);
       await sincronizarVisibilidadeArquivo(item);
       return Response.json({ item }, { status: 201 });
     }
     if (entidade === "votacoes")
       return Response.json(
-        { item: await criarVotacaoReuniao(reuniaoId, corpo.dados) },
+        { item: await criarVotacaoReuniao(paiId, corpo.dados) },
         { status: 201 },
       );
     if (entidade === "presencas")
       return Response.json(
-        { item: await criarPresencaReuniao(reuniaoId, corpo.dados) },
+        { item: await criarPresencaReuniao(paiId, corpo.dados) },
         { status: 201 },
       );
-    if (entidade) throw new ErroEventos("Escolha uma área válida da reunião.");
     const dados = dadosDoCorpo(corpo);
     await conferirArquivosAnexados(dados.documentosNovos);
     const item = await criarReuniao(dados);
@@ -89,43 +82,41 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
-  const bloqueio = await prepararEscrita(request);
+  const { bloqueio, comando } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
-    const corpo = await lerObjeto(request);
-    if (corpo.acao === "gerar_presencas") {
-      return Response.json(await gerarPresencasDeRepresentantes(corpo.id, corpo.filtros));
+    const { acao, entidade, registroId, corpo } = comando;
+    if (acao === "gerar_presencas") {
+      return Response.json(await gerarPresencasDeRepresentantes(registroId, corpo.filtros));
     }
-    if (corpo.acao === "publicacao_presencas")
-      return Response.json(await publicarPresencasEmMassa(corpo.id, corpo.ids, corpo.publicado));
-    if (corpo.acao === "status_presencas") {
+    if (acao === "publicacao_presencas")
+      return Response.json(await publicarPresencasEmMassa(registroId, corpo.ids, corpo.publicado));
+    if (acao === "status_presencas") {
       return Response.json(
-        await atualizarStatusPresencasEmMassa(corpo.id, corpo.situacao, corpo.ids, corpo.filtros),
+        await atualizarStatusPresencasEmMassa(registroId, corpo.situacao, corpo.ids, corpo.filtros),
       );
     }
-    const entidade = String(corpo.entidade ?? "");
     if (entidade === "itens")
-      return Response.json({ item: await atualizarItemReuniao(corpo.id, corpo.dados) });
+      return Response.json({ item: await atualizarItemReuniao(registroId, corpo.dados) });
     if (entidade === "documentos") {
       const dados = objetoRecebido(corpo.dados);
-      const anterior = await obterDocumentoParaSincronizacao("reuniao", corpo.id);
+      const anterior = await obterDocumentoParaSincronizacao("reuniao", registroId);
       await conferirArquivosAnexados([{ ...anterior, ...dados }]);
-      const item = await atualizarDocumentoReuniao(corpo.id, dados);
+      const item = await atualizarDocumentoReuniao(registroId, dados);
       await sincronizarVisibilidadeArquivo(anterior);
       await sincronizarVisibilidadeArquivo(item);
       return Response.json({ item });
     }
     if (entidade === "votacoes")
-      return Response.json({ item: await atualizarVotacaoReuniao(corpo.id, corpo.dados) });
+      return Response.json({ item: await atualizarVotacaoReuniao(registroId, corpo.dados) });
     if (entidade === "presencas")
-      return Response.json({ item: await atualizarPresencaReuniao(corpo.id, corpo.dados) });
-    if (entidade) throw new ErroEventos("Escolha uma área editável válida da reunião.");
-    const anterior = await obterReuniao(String(corpo.id ?? ""), true);
+      return Response.json({ item: await atualizarPresencaReuniao(registroId, corpo.dados) });
+    const anterior = await obterReuniao(registroId ?? 0, true);
     const dados = dadosDoCorpo(corpo);
     await conferirArquivosAnexados(dados.documentosNovos);
-    const item = await atualizarReuniao(corpo.id, dados);
+    const item = await atualizarReuniao(registroId, dados);
     await guardarArea(request, "reunioes", item, corpo);
-    const atual = await obterReuniao(String(corpo.id ?? ""), true);
+    const atual = await obterReuniao(registroId ?? 0, true);
     await sincronizarArquivosDoEvento(
       { documentos: anterior.documentos },
       { documentos: atual.documentos },
@@ -137,12 +128,10 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const bloqueio = await prepararEscrita(request);
+  const { bloqueio, comando } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
-    const parametros = new URL(request.url).searchParams;
-    const id = parametros.get("id");
-    const entidade = parametros.get("entidade");
+    const { acao, entidade, registroId: id } = comando;
     if (
       entidade === "itens" ||
       entidade === "documentos" ||
@@ -151,19 +140,12 @@ export async function DELETE(request: Request) {
     ) {
       const anterior =
         entidade === "documentos" ? await obterDocumentoParaSincronizacao("reuniao", id) : null;
-      const resposta = await arquivarSubentidadeReuniao(
-        entidade,
-        id,
-        parametros.get("acao") === "excluir",
-      );
+      const resposta = await arquivarSubentidadeReuniao(entidade, id, acao === "excluir");
       if (anterior) await sincronizarVisibilidadeArquivo(anterior);
       return Response.json(resposta);
     }
-    if (entidade) throw new ErroEventos("Escolha uma área válida da reunião.");
-    const anterior = await obterReuniao(String(id ?? ""), true);
-    const resposta = await (
-      parametros.get("acao") === "excluir" ? excluirRascunhoReuniao : arquivarReuniao
-    )(id);
+    const anterior = await obterReuniao(id ?? 0, true);
+    const resposta = await (acao === "excluir" ? excluirRascunhoReuniao : arquivarReuniao)(id);
     await sincronizarArquivosDoEvento({ documentos: anterior.documentos });
     return Response.json(resposta);
   } catch (erro) {

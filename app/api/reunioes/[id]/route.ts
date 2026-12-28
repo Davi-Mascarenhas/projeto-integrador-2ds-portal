@@ -4,12 +4,12 @@ import { identificadorDaRota, prepararLeitura, responderErroEventos } from "../.
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const { todos, bloqueio, parametros } = await prepararLeitura(request);
-    if (bloqueio) return bloqueio;
     const { id } = await params;
+    const { todos, bloqueio, parametros, registroId } = await prepararLeitura(request, id);
+    if (bloqueio) return bloqueio;
     if (todos && parametros.get("arquivo") === "1")
-      return await lerArquivoPublicacao("reunioes", id);
-    return Response.json(await obterReuniao(identificadorDaRota(id), todos), {
+      return await lerArquivoPublicacao("reunioes", String(registroId ?? id));
+    return Response.json(await obterReuniao(registroId ?? identificadorDaRota(id), todos), {
       headers: { "cache-control": todos ? "private, no-store" : "public, max-age=30" },
     });
   } catch (erro) {

@@ -27,6 +27,7 @@ import {
   normalizarTextoBusca,
   normalizarTurma,
   normalizarTurno,
+  prefixarSlugNumerico,
 } from "./normalizacao";
 import { normalizarNomeTurma, padraoTurmaInterclasse } from "./interclasse-utilitarios";
 
@@ -68,7 +69,7 @@ export function limiteValido(parametros: URLSearchParams, maximo = 100) {
   return inteiroIntervalo(parametros.get("limite"), 20, 1, maximo, "limite");
 }
 
-export function validarEventoInterno(valor: unknown) {
+export function validarEventoInterno(valor: unknown, slugSalvo = "") {
   const dados = objetoRecebido(valor);
   const titulo = textoObrigatorio(dados.titulo, 180, "título");
   const dataInicial = data(dados.dataInicial, "data inicial");
@@ -94,7 +95,7 @@ export function validarEventoInterno(valor: unknown) {
   ) as SituacaoEvento;
   const turno = turnoOpcional(dados.turno);
   return {
-    slug: normalizarSlugPublico(dados.slug || titulo),
+    slug: enderecoDoRegistro(dados.slug || titulo, "evento", slugSalvo),
     titulo,
     subtitulo: texto(dados.subtitulo, 240),
     descricaoCurta: textoLongo(dados.descricaoCurta, 600),
@@ -121,6 +122,12 @@ export function validarEventoInterno(valor: unknown) {
     documentos: listaLinks(dados.documentos, "documentos"),
     imagens: listaLinks(dados.imagens, "imagens"),
   };
+}
+
+// conserva o endereço já salvo para o link publicado continuar abrindo
+function enderecoDoRegistro(valor: unknown, prefixo: string, slugSalvo: string) {
+  const slug = normalizarSlugPublico(valor);
+  return slug === slugSalvo ? slug : prefixarSlugNumerico(slug, prefixo);
 }
 
 export function validarDocumento(valor: unknown) {
@@ -375,7 +382,7 @@ function validarContatosRepresentante(valor: unknown): ContatoRepresentante[] {
   });
 }
 
-export function validarReuniao(valor: unknown) {
+export function validarReuniao(valor: unknown, slugSalvo = "") {
   const dados = objetoRecebido(valor);
   const titulo = textoObrigatorio(dados.titulo, 180, "título da reunião");
   const horarioInicial = horario(dados.horarioInicial ?? dados.horario, "horário inicial");
@@ -383,7 +390,7 @@ export function validarReuniao(valor: unknown) {
   const turno = turnoOpcional(dados.turno);
   const niveis = listaTextos(dados.niveisEnsino ?? dados.nivelEnsino, 120, 20);
   return {
-    slug: normalizarSlugPublico(dados.slug || titulo),
+    slug: enderecoDoRegistro(dados.slug || titulo, "reuniao", slugSalvo),
     titulo,
     tipo: enumValor(dados.tipo, tiposReuniao, "tipo de reunião") as TipoReuniao,
     data: data(dados.data, "data da reunião"),

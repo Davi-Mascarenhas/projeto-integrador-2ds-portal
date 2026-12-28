@@ -31,7 +31,6 @@ import {
 } from "../../eventos/banco";
 import { booleano, dadosDoCorpo, ErroEventos, objetoRecebido } from "../../eventos/validacao";
 import {
-  lerObjeto,
   prepararEscrita,
   prepararLeitura,
   responderErroEventos,
@@ -52,10 +51,10 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const bloqueio = await prepararEscrita(request);
+  const { bloqueio, comando } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
-    const corpo = await lerObjeto(request);
+    const { corpo } = comando;
     if (corpo.acao === "adicionar_turmas")
       return Response.json(await adicionarTurmasCampeonato(corpo.id, corpo.turmas), {
         status: 201,
@@ -99,10 +98,10 @@ export async function POST(request: Request) {
 }
 
 export async function PUT(request: Request) {
-  const bloqueio = await prepararEscrita(request);
+  const { bloqueio, comando } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
-    const corpo = await lerObjeto(request);
+    const { corpo } = comando;
     if (corpo.acao === "trocar_turmas")
       return Response.json(await trocarTurmasChave(corpo.id, corpo.origem, corpo.destino));
     if (corpo.acao === "gerar_chave") {
@@ -203,7 +202,7 @@ export async function PUT(request: Request) {
 }
 
 export async function DELETE(request: Request) {
-  const bloqueio = await prepararEscrita(request);
+  const { bloqueio } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
     const parametros = new URL(request.url).searchParams;

@@ -197,7 +197,7 @@ export async function atualizarEvento(idRecebido: unknown, valor: unknown) {
   const existente = (await obterEvento(id, true)) as EventoInternoAdministrativo;
   const recebido = valor as Record<string, unknown>;
   const estado = visibilidadeAoSalvar(existente, recebido);
-  const dados = validarEventoInterno({ ...existente, ...recebido, ...estado });
+  const dados = validarEventoInterno({ ...existente, ...recebido, ...estado }, existente.slug);
   try {
     const d1 = getD1();
     const comandos: D1PreparedStatement[] = [
@@ -989,10 +989,23 @@ async function buscarPorIdOuSlug(
 ) {
   const recebido = String(identificador);
   const id = /^\d+$/.test(recebido) ? Number(recebido) : 0;
-  return getD1()
-    .prepare(`SELECT * FROM ${tabela} WHERE (${id ? "id = ?" : "slug = ?"}) AND ${filtro}`)
-    .bind(id || recebido)
-    .first<Linha>();
+  const buscar = (coluna: "id" | "slug", valor: string | number) =>
+    getD1()
+      .prepare(`SELECT * FROM ${tabela} WHERE ${coluna} = ? AND ${filtro}`)
+      .bind(valor)
+      .first<Linha>();
+  if (typeof identificador === "number") return buscar("id", identificador);
+  const linha = id ? await buscar("id", id) : null;
+  if (linha || (id && tabela === "campeonatos")) return linha;
+  // abre também os endereços antigos formados só por números
+  return buscar("slug", recebido);
+}
+
+// descobre o número real do registro aberto por número ou endereço
+export async function resolverRegistro(recurso: "eventos" | "reunioes", identificador: string) {
+  const tabela = recurso === "eventos" ? "eventos_internos" : "reunioes";
+  const linha = await buscarPorIdOuSlug(tabela, identificador, "1 = 1");
+  return linha ? Number(linha.id) : null;
 }
 
 async function exigirExistente(tabela: string, id: number, mensagem: string) {
@@ -2878,7 +2891,7 @@ export async function atualizarReuniao(idRecebido: unknown, valor: unknown) {
   const existente = (await obterReuniao(id, true)).item as ReuniaoAdministrativa;
   const recebido = valor as Record<string, unknown>;
   const estado = visibilidadeAoSalvar(existente, recebido);
-  const dados = validarReuniao({ ...existente, ...recebido, ...estado });
+  const dados = validarReuniao({ ...existente, ...recebido, ...estado }, existente.slug);
   const membros = await prepararMembrosGecep(
     recebido.membrosGecepPresentes,
     existente.membrosGecepPresentes,

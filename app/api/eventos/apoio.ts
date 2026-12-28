@@ -9,97 +9,80 @@ import { possuiReferenciaPublica } from "../../arquivos/publicacao";
 import { obterAmbiente } from "../../../worker/ambiente";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
 import { ErroEventos, objetoRecebido, validarDocumento } from "../../eventos/validacao";
+import { resolverRegistro } from "../../eventos/banco";
+import { interpretarComando, type ComandoEscrita } from "./comando";
 
 // prepara as tabelas e protege consultas que incluem rascunhos e dados internos
-export async function prepararLeitura(request: Request) {
+export async function prepararLeitura(request: Request, identificador?: string) {
   await garantirBanco();
   const parametros = new URL(request.url).searchParams;
   const todos = parametros.get("todos") === "1";
+  let registroId: number | null = null;
   if (todos) {
     const recurso = recursoDaChamada(request);
     const { acesso, resposta } = await exigirAdministradorApi(recurso, false);
-    if (resposta) return { parametros, todos, bloqueio: resposta };
+    if (resposta) return { parametros, todos, registroId, bloqueio: resposta };
     const area = areaRestrita(acesso.usuario!.cargo);
     parametros.delete("areaResponsavel");
-    if (area && ["eventos", "reunioes"].includes(recurso)) {
-      parametros.set("areaResponsavel", area);
-      const id = new URL(request.url).pathname.split("/")[3];
-      if (id && !(await registroDaArea(recurso, id, area)))
-        return {
-          parametros,
-          todos,
-          bloqueio: Response.json(
-            { erro: "Registro de outra área ou não encontrado." },
-            { status: 403 },
-          ),
-        };
+    if (recurso === "eventos" || recurso === "reunioes") {
+      // descobre o registro uma vez e devolve o número que a rota deve abrir
+      if (identificador !== undefined)
+        registroId = await resolverRegistro(recurso, identificadorDaRota(identificador));
+      if (area) {
+        parametros.set("areaResponsavel", area);
+        if (identificador !== undefined && !(await registroDaArea(recurso, registroId, area)))
+          return { parametros, todos, registroId, bloqueio: respostaOutraArea() };
+      }
     }
   }
-  return { parametros, todos, bloqueio: null };
+  return { parametros, todos, registroId, bloqueio: null };
 }
 
 // aplica a proteção comum a toda mutação do novo domínio
-export async function prepararEscrita(request: Request) {
-  if (!origemValida(request)) return Response.json({ erro: "Origem inválida." }, { status: 403 });
+export async function prepararEscrita(
+  request: Request,
+): Promise<{ bloqueio: Response | null; comando: ComandoEscrita }> {
+  let comando: ComandoEscrita = {
+    acao: "",
+    entidade: "",
+    registroId: null,
+    paiId: null,
+    corpo: {},
+  };
+  if (!origemValida(request))
+    return { bloqueio: Response.json({ erro: "Origem inválida." }, { status: 403 }), comando };
   const recurso = recursoDaChamada(request);
   const { acesso, resposta } = await exigirAdministradorApi(recurso);
-  if (resposta) return resposta;
+  if (resposta) return { bloqueio: resposta, comando };
   await garantirBanco();
-  const area = areaRestrita(acesso.usuario!.cargo);
-  if (area && ["eventos", "reunioes"].includes(recurso)) {
-    let corpo: Record<string, unknown> = {};
-    if (request.method !== "DELETE") {
-      try {
-        corpo = await request.clone().json();
-      } catch {
-        return Response.json({ erro: "Envie um corpo JSON válido." }, { status: 400 });
-      }
-    }
-    if (!corpo || typeof corpo !== "object" || Array.isArray(corpo))
-      return Response.json({ erro: "Envie um objeto JSON válido." }, { status: 400 });
-    const parametros = new URL(request.url).searchParams;
-    const entidade = String(corpo.entidade || parametros.get("entidade") || "");
-    let id: unknown = corpo.id ?? parametros.get("id");
-    if (request.method === "POST" && entidade) id = corpo.eventoId ?? corpo.reuniaoId ?? corpo.id;
-    else if (entidade) {
-      const tabelas =
-        recurso === "eventos"
-          ? { documentos: "documentos_eventos" }
-          : {
-              documentos: "documentos_reuniao",
-              itens: "itens_reuniao",
-              presencas: "presencas_reuniao",
-              votacoes: "votacoes_reuniao",
-            };
-      const tabela = (tabelas as Record<string, string>)[entidade];
-      if (!tabela) return Response.json({ erro: "Área de edição inválida." }, { status: 400 });
-      const pai = await getD1()
-        .prepare(
-          `SELECT ${recurso === "eventos" ? "evento_id" : "reuniao_id"} AS id FROM ${tabela} WHERE id = ?`,
-        )
-        .bind(Number(id) || 0)
-        .first<{ id: number }>();
-      id = pai?.id || 0;
-    }
-    if (
-      (request.method !== "POST" || corpo.acao || entidade) &&
-      !(await registroDaArea(recurso, String(id || ""), area))
-    )
-      return Response.json({ erro: "Registro de outra área ou não encontrado." }, { status: 403 });
+  const usuario = acesso.usuario!;
+  try {
+    const corpo = request.method === "DELETE" ? {} : await lerObjeto(request);
+    if (recurso === "eventos" || recurso === "reunioes") {
+      comando = await interpretarComando(request, recurso, corpo);
+      const area = areaRestrita(usuario.cargo);
+      const { acao, entidade, registroId, paiId } = comando;
+      if (
+        area &&
+        (request.method !== "POST" || acao || entidade) &&
+        !(await registroDaArea(recurso, entidade ? paiId : registroId, area))
+      )
+        return { bloqueio: respostaOutraArea(), comando };
+    } else comando = { ...comando, corpo };
+    await validarArquivosDoCargo(corpo, usuario);
+    return { bloqueio: null, comando };
+  } catch (erro) {
+    const falha = erro instanceof ErroJsonInvalido ? new ErroEventos(erro.message, 403) : erro;
+    return { bloqueio: responderErroEventos(falha, `${request.method} /api/${recurso}`), comando };
   }
-  return null;
 }
 
 // lê json como objeto e converte corpos quebrados em um erro de cliente claro
-export async function lerObjeto(request: Request) {
+async function lerObjeto(request: Request) {
   try {
-    const corpo = objetoRecebido(await request.json());
-    const usuario = await obterUsuarioPainel();
-    if (usuario) await validarArquivosDoCargo(corpo, usuario);
-    return corpo;
+    return objetoRecebido(await request.json());
   } catch (erro) {
     if (erro instanceof ErroEventos) throw erro;
-    if (erro instanceof ErroJsonInvalido) throw new ErroEventos(erro.message, 403);
     throw new ErroEventos("Envie um corpo JSON válido.");
   }
 }
@@ -241,16 +224,17 @@ function recursoDaChamada(request: Request): RecursoPainel {
     )[new URL(request.url).pathname.split("/")[2]] || "geral"
   );
 }
-async function registroDaArea(recurso: string, id: string, area: string) {
+async function registroDaArea(recurso: "eventos" | "reunioes", id: number | null, area: string) {
   const tabela = recurso === "eventos" ? "eventos_internos" : "reunioes";
   return Boolean(
     await getD1()
-      .prepare(
-        `SELECT id FROM ${tabela} WHERE (CAST(id AS TEXT) = ? OR slug = ?) AND area_responsavel = ?`,
-      )
-      .bind(id, id, area)
+      .prepare(`SELECT id FROM ${tabela} WHERE id = ? AND area_responsavel = ?`)
+      .bind(id ?? 0, area)
       .first(),
   );
+}
+function respostaOutraArea() {
+  return Response.json({ erro: "Registro de outra área ou não encontrado." }, { status: 403 });
 }
 // atribui a área ao salvar sem confiar no cargo informado pelo formulário
 export async function guardarArea(
