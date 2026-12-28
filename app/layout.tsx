@@ -21,6 +21,18 @@ export const metadata: Metadata = {
   },
 };
 
+// uma falha no banco não impede a página de abrir e mostrar o próprio aviso
+async function lerModulos() {
+  if (!obterAmbiente().DB) return modulosPadrao;
+  try {
+    return await obterModulos();
+  } catch (erro) {
+    console.error("Não foi possível ler as páginas ativas.", erro);
+    // sem a configuração as páginas que a gestão pode desligar ficam fora do menu
+    return { ...modulosPadrao, calendario: false, cantina: false };
+  }
+}
+
 // monta a estrutura usada em todas as páginas
 export default async function RootLayout({
   children,
@@ -31,11 +43,7 @@ export default async function RootLayout({
     <html lang="pt-BR">
       <body>
         {/* envolve a página com o cabeçalho e o rodapé */}
-        <EstruturaPortal
-          modulosIniciais={obterAmbiente().DB ? await obterModulos() : modulosPadrao}
-        >
-          {children}
-        </EstruturaPortal>
+        <EstruturaPortal modulosIniciais={await lerModulos()}>{children}</EstruturaPortal>
       </body>
     </html>
   );

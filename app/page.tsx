@@ -3,6 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import AgendaInicio from "./componentes/AgendaInicio";
 import NoticiasInicio from "./componentes/NoticiasInicio";
+import { lerDestaquesIniciais } from "./conteudo/consulta-publica";
 
 // define os dados da tela inicial
 export const metadata: Metadata = {
@@ -79,8 +80,13 @@ const areasPortal = [
   },
 ];
 
+// lê o banco a cada visita para mostrar logo o que mudou no painel
+export const dynamic = "force-dynamic";
+
 // monta a tela inicial
-export default function Home() {
+export default async function Home() {
+  const noticias = await lerDestaquesIniciais();
+
   return (
     <main id="conteudo">
       {/* apresentação */}
@@ -184,7 +190,7 @@ export default function Home() {
       </section>
 
       {/* notícias em destaque */}
-      <NoticiasInicio />
+      <NoticiasInicio iniciais={noticias} />
 
       {/* agenda resumida */}
       <AgendaInicio />

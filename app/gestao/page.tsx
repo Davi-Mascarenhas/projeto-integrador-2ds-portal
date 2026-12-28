@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import CabecalhoPagina from "../componentes/CabecalhoPagina";
 import EquipeGecep from "../componentes/EquipeGecep";
+import { lerConteudoInicial } from "../conteudo/consulta-publica";
 
 // define os dados da página da gestão
 export const metadata: Metadata = {
@@ -25,8 +26,16 @@ const areas = [
   ],
 ];
 
+// lê o banco a cada visita para mostrar logo o que mudou no painel
+export const dynamic = "force-dynamic";
+
 // monta a página da gestão
-export default function PaginaGestao() {
+export default async function PaginaGestao() {
+  const [membros, chapas] = await Promise.all([
+    lerConteudoInicial("membros"),
+    lerConteudoInicial("chapas"),
+  ]);
+
   return (
     <main id="conteudo">
       {/* cabeçalho da página */}
@@ -47,7 +56,7 @@ export default function PaginaGestao() {
             </p>
           </div>
         </div>
-        <EquipeGecep />
+        <EquipeGecep membrosIniciais={membros} chapasIniciais={chapas} />
 
         <div className="cabecalho-secao cabecalho-com-margem">
           <div>

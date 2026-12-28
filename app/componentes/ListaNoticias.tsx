@@ -2,24 +2,45 @@
 
 import { useState } from "react";
 import CartaoNoticia from "./CartaoNoticia";
-import { noticias } from "../dados";
+import { EstadoCarregando, EstadoErro } from "./EstadoConsultaPublica";
 import { useConteudoPublico } from "../conteudo/useConteudoPublico";
 import SeletorAno from "./SeletorAno";
-import { anoInicial, pertenceAoAno } from "../conteudo/periodos";
+import { anoInicial } from "../conteudo/periodos";
+import { filtrarNoticias, noticiasNaAbertura } from "../conteudo/noticias-publicas";
+import type { NoticiaGecep } from "../conteudo/tipos";
 
 // mostra e filtra todas as notícias
-export default function ListaNoticias({ buscaInicial = "" }: { buscaInicial?: string }) {
+export default function ListaNoticias({
+  iniciais,
+  buscaInicial = "",
+}: {
+  iniciais: NoticiaGecep[] | null;
+  buscaInicial?: string;
+}) {
   // começa com a busca que veio do cabeçalho
   const [busca, setBusca] = useState(buscaInicial);
   const [ano, setAno] = useState(() => anoInicial());
-  // busca as notícias publicadas
-  const { dados: noticiasPublicadas, carregando } = useConteudoPublico("noticias", noticias);
+  // usa as notícias publicadas que vieram com a página
+  const {
+    dados: noticiasPublicadas,
+    carregando,
+    erro,
+    recarregar,
+  } = useConteudoPublico("noticias", iniciais);
 
-  // filtra as notícias pelo texto digitado
-  const filtradas = noticiasPublicadas.filter((noticia) => {
-    const texto = `${noticia.titulo} ${noticia.resumo} ${noticia.categoria}`.toLowerCase();
-    return pertenceAoAno(noticia.data, ano) && texto.includes(busca.trim().toLowerCase());
+  // guarda a consulta de abertura para saber se o servidor já trouxe tudo dela
+  const [abertura] = useState({
+    ano,
+    busca,
+    completa: iniciais !== null && iniciais.length < noticiasNaAbertura,
   });
+
+  // filtra as notícias pelo ano e pelo texto digitado
+  const filtradas = filtrarNoticias(noticiasPublicadas, ano, busca);
+  // só conta os resultados quando a lista está inteira
+  const completa =
+    (!carregando && !erro) ||
+    (abertura.completa && ano === abertura.ano && busca === abertura.busca);
 
   return (
     <>
@@ -44,21 +65,27 @@ export default function ListaNoticias({ buscaInicial = "" }: { buscaInicial?: st
             Limpar
           </button>
         </div>
-        {busca && (
+        {busca && completa && (
           <p>
             {filtradas.length} resultado(s) para “{busca}”
           </p>
         )}
-        {carregando && <p>Atualizando notícias...</p>}
+        {carregando && !erro && <p>Atualizando notícias...</p>}
       </div>
+      {erro &&
+        (carregando ? (
+          <EstadoCarregando />
+        ) : (
+          <EstadoErro mensagem={erro} tentarNovamente={recarregar} />
+        ))}
       {/* resultado da busca */}
       <div className="grade-noticias grade-noticias-completa">
         {filtradas.map((noticia) => (
-          <CartaoNoticia noticia={noticia} key={noticia.titulo} />
+          <CartaoNoticia noticia={noticia} key={noticia.id ?? noticia.titulo} />
         ))}
       </div>
       {/* aviso de busca sem resultado */}
-      {filtradas.length === 0 && (
+      {filtradas.length === 0 && !erro && completa && (
         <p className="sem-resultados">Nenhuma notícia corresponde a essa busca.</p>
       )}
     </>

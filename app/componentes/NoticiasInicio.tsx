@@ -1,21 +1,18 @@
 "use client";
 
 import Link from "next/link";
-import { noticias } from "../dados";
 import { useConteudoPublico } from "../conteudo/useConteudoPublico";
 import CartaoNoticia from "./CartaoNoticia";
-// escolhe as notícias do ano em andamento
-import { anoDoPortal, pertenceAoAno, destaqueValido } from "../conteudo/periodos";
+import { EstadoCarregando, EstadoErro } from "./EstadoConsultaPublica";
+import { escolherDestaques } from "../conteudo/noticias-publicas";
+import type { NoticiaGecep } from "../conteudo/tipos";
 
 // mostra as notícias na tela inicial
-export default function NoticiasInicio() {
-  // busca as notícias publicadas
-  const { dados } = useConteudoPublico("noticias", noticias);
-  // separa as notícias em destaque
-  const desteAno = dados.filter((noticia) => pertenceAoAno(noticia.data, String(anoDoPortal())));
-  const destaques = desteAno.filter((noticia) => destaqueValido(noticia)).slice(0, 3);
-  // mantém apenas os destaques que ainda estão no prazo
-  const exibidas = destaques;
+export default function NoticiasInicio({ iniciais }: { iniciais: NoticiaGecep[] | null }) {
+  // só busca de novo depois de uma falha
+  const { dados, carregando, erro, recarregar } = useConteudoPublico("noticias", iniciais, false);
+  // o servidor já escolheu os destaques que vieram com a página
+  const exibidas = dados === iniciais ? dados : escolherDestaques(dados);
 
   return (
     <section className="limite secao-inicial-noticias">
@@ -27,6 +24,12 @@ export default function NoticiasInicio() {
         </div>
         <Link prefetch={false} href="/noticias">Ver todas as notícias ››</Link>
       </div>
+      {erro &&
+        (carregando ? (
+          <EstadoCarregando />
+        ) : (
+          <EstadoErro mensagem={erro} tentarNovamente={recarregar} />
+        ))}
       {/* cartões das notícias em destaque */}
       {exibidas.length ? (
         <div className="grade-noticias">
@@ -35,7 +38,7 @@ export default function NoticiasInicio() {
           ))}
         </div>
       ) : (
-        <p className="sem-resultados">Nenhuma notícia em destaque no momento.</p>
+        !erro && <p className="sem-resultados">Nenhuma notícia em destaque no momento.</p>
       )}
     </section>
   );

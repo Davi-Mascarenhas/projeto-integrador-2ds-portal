@@ -5,9 +5,9 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import SeletorAno from "./SeletorAno";
 import FotoEquipe from "./FotoEquipe";
 import BannerChapa from "./BannerChapa";
+import { EstadoCarregando, EstadoErro } from "./EstadoConsultaPublica";
 import { anoDoPortal } from "../conteudo/periodos";
 import { anoDoRegistro } from "../conteudo/ciclos";
-import { membros } from "../dados";
 import { useConteudoPublico } from "../conteudo/useConteudoPublico";
 // mostra a vaga e o turno que acompanham cada integrante publicado
 import {
@@ -19,7 +19,7 @@ import {
   vagasDoCargo,
 } from "../lib/equipe";
 import { cargosPainel } from "../lib/cargos";
-import type { MembroGecep } from "../conteudo/tipos";
+import type { ChapaGecep, MembroGecep } from "../conteudo/tipos";
 import {
   contatosDoMembro,
   enderecoContatoEquipe,
@@ -35,10 +35,18 @@ type FichaAberta = {
 };
 
 // reúne as pessoas publicadas no ano e segue a ordem dos cargos do estatuto
-export default function EquipeGecep() {
-  const { dados, carregando, erro } = useConteudoPublico("membros", membros);
+export default function EquipeGecep({
+  membrosIniciais,
+  chapasIniciais,
+}: {
+  membrosIniciais: MembroGecep[] | null;
+  chapasIniciais: ChapaGecep[] | null;
+}) {
+  const membros = useConteudoPublico("membros", membrosIniciais);
+  const dados = membros.dados;
   const [ficha, setFicha] = useState<FichaAberta | null>(null);
-  const { dados: chapas, carregando: carregandoChapas } = useConteudoPublico("chapas", []);
+  const consultaChapas = useConteudoPublico("chapas", chapasIniciais);
+  const chapas = consultaChapas.dados;
   const [ano, setAno] = useState(String(anoDoPortal()));
   const publicados = dados.filter((item) => item.publicado !== false);
   const chapasDoAno = chapas.filter(
@@ -64,6 +72,11 @@ export default function EquipeGecep() {
         a.integrante.nome.localeCompare(b.integrante.nome, "pt-BR"),
     );
 
+  // uma falha em qualquer das duas leituras usa o mesmo aviso
+  const falhas = [membros, consultaChapas].filter((consulta) => consulta.erro);
+  // os outros anos chegam depois da abertura da página
+  const aguardandoAno = membros.carregando && ano !== String(anoDoPortal());
+
   return (
     <>
       <SeletorAno
@@ -74,13 +87,22 @@ export default function EquipeGecep() {
         )}
         alterar={setAno}
       />
-      {!carregandoChapas &&
-        chapasDoAno.map((chapa) => (
-          <BannerChapa key={chapa.id} chapa={chapa} ano={Number(chapa.ano)} />
+      {falhas.length > 0 &&
+        (falhas.some((consulta) => consulta.carregando) ? (
+          <EstadoCarregando />
+        ) : (
+          <EstadoErro
+            mensagem={falhas[0].erro}
+            tentarNovamente={() => falhas.forEach((consulta) => consulta.recarregar())}
+          />
         ))}
-      {carregando || erro ? (
-        <p role="status">{erro || "Carregando integrantes…"}</p>
+      {chapasDoAno.map((chapa) => (
+        <BannerChapa key={chapa.id} chapa={chapa} ano={Number(chapa.ano)} />
+      ))}
+      {aguardandoAno && !membros.erro ? (
+        <p role="status">Carregando integrantes…</p>
       ) : (
+        (!membros.erro || integrantes.length > 0) &&
         gruposEquipe.map((grupo) => {
           const pessoas = integrantes.filter((item) => item.grupo === grupo.chave);
           if ((grupo.chave === "outros" || grupo.chave === "coe") && !pessoas.length) return null;

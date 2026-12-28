@@ -3,25 +3,34 @@
 import { useState } from "react";
 import SeletorAno from "./SeletorAno";
 import { anoDoPortal, pertenceAoAno } from "../conteudo/periodos";
-
+import type { DocumentoGecep } from "../conteudo/tipos";
 import { useConteudoPublico } from "../conteudo/useConteudoPublico";
+import { EstadoCarregando, EstadoErro } from "./EstadoConsultaPublica";
 
 // mostra a grade de documentos
-export default function GradeDocumentos() {
-  // busca os documentos publicados
-  const { dados, carregando } = useConteudoPublico("documentos", []);
+export default function GradeDocumentos({ iniciais }: { iniciais: DocumentoGecep[] | null }) {
+  // usa os documentos publicados que vieram com a página
+  const { dados, carregando, erro, recarregar } = useConteudoPublico("documentos", iniciais);
   const [ano, setAno] = useState(() => String(anoDoPortal()));
   const filtrados = dados.filter(
     (documento) => documento.documentoOficial || pertenceAoAno(documento.dataDocumento, ano),
   );
 
+  // os outros anos chegam depois da abertura da página
+  const aguardandoAno = carregando && ano !== String(anoDoPortal());
+
   // mostra o aviso quando não há documentos
-  if (carregando) return <p role="status">Carregando documentos…</p>;
-  if (!dados.length)
+  if (!dados.length && !erro)
     return <p className="sem-resultados">Nenhum documento publicado no momento.</p>;
 
   return (
     <>
+      {erro &&
+        (carregando ? (
+          <EstadoCarregando />
+        ) : (
+          <EstadoErro mensagem={erro} tentarNovamente={recarregar} />
+        ))}
       <SeletorAno
         id="ano-documentos"
         ano={ano}
@@ -33,7 +42,10 @@ export default function GradeDocumentos() {
           Estatuto e Regimento mostram sempre a última versão disponível.
         </p>
       )}
-      {!filtrados.length && <p className="sem-resultados">Nenhum documento publicado neste ano.</p>}
+      {aguardandoAno && !erro && <p role="status">Carregando documentos…</p>}
+      {!filtrados.length && !erro && !aguardandoAno && (
+        <p className="sem-resultados">Nenhum documento publicado neste ano.</p>
+      )}
       <div className="grade-documentos grade-documentos-completa">
         {/* cartões dos documentos */}
         {filtrados.map((documento) => {

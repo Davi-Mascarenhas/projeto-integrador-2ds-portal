@@ -4,13 +4,14 @@ import { useEffect, useRef, useState } from "react";
 import SeletorAno from "./SeletorAno";
 import { anoDoPortal } from "../conteudo/periodos";
 import { anoDoRegistro } from "../conteudo/ciclos";
-import { projetos } from "../dados";
+import type { ProjetoGecep } from "../conteudo/tipos";
 import { useConteudoPublico } from "../conteudo/useConteudoPublico";
+import { EstadoCarregando, EstadoErro } from "./EstadoConsultaPublica";
 
 // mostra a grade de projetos
-export default function GradeProjetos() {
-  // busca os projetos publicados
-  const { dados } = useConteudoPublico("projetos", projetos);
+export default function GradeProjetos({ iniciais }: { iniciais: ProjetoGecep[] | null }) {
+  // usa os projetos publicados que vieram com a página
+  const { dados, carregando, erro, recarregar } = useConteudoPublico("projetos", iniciais);
 
   const [ano, setAno] = useState(String(anoDoPortal()));
   const abriuDestino = useRef(false);
@@ -43,6 +44,9 @@ export default function GradeProjetos() {
     document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [ano, dados]);
 
+  // os outros anos chegam depois da abertura da página
+  const aguardandoAno = carregando && ano !== String(anoDoPortal());
+
   // mantém todos os anos disponíveis mesmo quando o ano atual está vazio
   return (
     <>
@@ -55,7 +59,15 @@ export default function GradeProjetos() {
         )}
         alterar={setAno}
       />
-      {!exibidos.length && <p className="sem-resultados">Nenhum projeto publicado neste ano.</p>}
+      {erro &&
+        (carregando ? (
+          <EstadoCarregando />
+        ) : (
+          <EstadoErro mensagem={erro} tentarNovamente={recarregar} />
+        ))}
+      {!exibidos.length && !erro && !aguardandoAno && (
+        <p className="sem-resultados">Nenhum projeto publicado neste ano.</p>
+      )}
       <div className="grade-projetos">
         {/* cartões dos projetos */}
         {exibidos.map((projeto, indice) => (

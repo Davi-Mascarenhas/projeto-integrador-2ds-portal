@@ -1,22 +1,31 @@
 "use client";
 
-import { useEffect, useState } from "react";
-import { ordenarConteudosMaisRecentes } from "./ordenacao";
+import { useCallback, useEffect, useState } from "react";
 import { tiposComAno } from "./ciclos";
+import { ordenarConteudosMaisRecentes } from "./ordenacao";
 import type { DadosPorTipo, TipoConteudo } from "./tipos";
 
-// carrega conteúdos públicos mantendo dados iniciais como apoio
+const avisoFalha = "Não foi possível atualizar os dados. Tente novamente em alguns instantes.";
+
+// começa com a lista do servidor e, quando ela não traz tudo, completa pela api
 export function useConteudoPublico<T extends TipoConteudo>(
   tipo: T,
-  dadosIniciais: DadosPorTipo[T][],
+  iniciais: DadosPorTipo[T][] | null,
+  completar = true,
 ) {
-  // guarda os dados ordenados e o estado de carregamento
-  const [dados, setDados] = useState(() => ordenarConteudosMaisRecentes(dadosIniciais));
-  const [carregando, setCarregando] = useState(true);
-  const [erro, setErro] = useState("");
+  // sem a lista do servidor a página já abre com o aviso
+  const [dados, setDados] = useState<DadosPorTipo[T][]>(iniciais ?? []);
+  const [carregando, setCarregando] = useState(iniciais !== null && completar);
+  const [erro, setErro] = useState(iniciais ? "" : avisoFalha);
+  const [consulta, setConsulta] = useState(iniciais && completar ? 1 : 0);
 
-  // busca uma versão atualizada quando o tipo muda
+  const recarregar = useCallback(() => {
+    setCarregando(true);
+    setConsulta((numero) => numero + 1);
+  }, []);
+
   useEffect(() => {
+    if (!consulta) return;
     // permite cancelar a busca ao desmontar o componente
     const controle = new AbortController();
 
@@ -40,7 +49,6 @@ export function useConteudoPublico<T extends TipoConteudo>(
         }>;
       })
       .then((resultado) => {
-        setErro("");
         // junta os dados do item com os campos do registro
         setDados(
           ordenarConteudosMaisRecentes(
@@ -54,18 +62,19 @@ export function useConteudoPublico<T extends TipoConteudo>(
             })),
           ),
         );
+        setErro("");
+        setCarregando(false);
       })
-      .catch((erro) => {
-        if (erro instanceof Error && erro.name === "AbortError") return;
-        // mantém os dados do arquivo se o banco estiver fora do ar
-        setErro("Não foi possível atualizar os dados. Tente novamente em alguns instantes.");
-      })
-      .finally(() => setCarregando(false));
+      .catch((falha) => {
+        if (falha instanceof Error && falha.name === "AbortError") return;
+        setErro(avisoFalha);
+        setCarregando(false);
+      });
 
     // cancela a busca pendente ao sair
     return () => controle.abort();
-  }, [tipo]);
+  }, [tipo, consulta]);
 
   // devolve os dados e o estado da busca
-  return { dados, carregando, erro };
+  return { dados, carregando, erro, recarregar };
 }

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import CabecalhoPagina from "../componentes/CabecalhoPagina";
 import GradeProjetos from "../componentes/GradeProjetos";
+import { lerConteudoInicial } from "../conteudo/consulta-publica";
 
 // define os dados da página de projetos
 export const metadata: Metadata = {
@@ -9,8 +10,13 @@ export const metadata: Metadata = {
   description: "Projetos e ações do Grêmio Estudantil do CEP.",
 };
 
+// lê o banco a cada visita para mostrar logo o que mudou no painel
+export const dynamic = "force-dynamic";
+
 // monta a página de projetos
-export default function PaginaProjetos() {
+export default async function PaginaProjetos() {
+  const iniciais = await lerConteudoInicial("projetos");
+
   return (
     <main id="conteudo">
       {/* cabeçalho da página */}
@@ -27,7 +33,7 @@ export default function PaginaProjetos() {
             <p>Exemplos reais de atuação do GECEP registrados nos canais oficiais do colégio.</p>
           </div>
         </div>
-        <GradeProjetos />
+        <GradeProjetos iniciais={iniciais} />
       </section>
 
       {/* etapas para criar um projeto */}

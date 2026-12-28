@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import CabecalhoPagina from "../componentes/CabecalhoPagina";
 import GradeDocumentos from "../componentes/GradeDocumentos";
+import { lerDocumentosIniciais } from "../conteudo/consulta-publica";
 
 // define os dados da página de documentos
 export const metadata: Metadata = {
@@ -8,8 +9,13 @@ export const metadata: Metadata = {
   description: "Arquivo público de documentos do GECEP.",
 };
 
+// lê o banco a cada visita para mostrar logo o que mudou no painel
+export const dynamic = "force-dynamic";
+
 // monta a página de documentos
-export default function PaginaDocumentos() {
+export default async function PaginaDocumentos() {
+  const iniciais = await lerDocumentosIniciais();
+
   return (
     <main id="conteudo">
       {/* cabeçalho da página */}
@@ -29,7 +35,7 @@ export default function PaginaDocumentos() {
             </p>
           </div>
         </div>
-        <GradeDocumentos />
+        <GradeDocumentos iniciais={iniciais} />
       </section>
 
       {/* espaço das atas e decisões */}

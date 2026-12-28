@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import CabecalhoPagina from "../componentes/CabecalhoPagina";
 import CanaisContato from "../componentes/CanaisContato";
+import { lerConteudoInicial } from "../conteudo/consulta-publica";
 
 // define os dados da página de contato
 export const metadata: Metadata = {
@@ -8,8 +9,13 @@ export const metadata: Metadata = {
   description: "Canais de contato do Grêmio Estudantil do CEP.",
 };
 
+// lê o banco a cada visita para mostrar logo o que mudou no painel
+export const dynamic = "force-dynamic";
+
 // monta a página de contato
-export default function PaginaContato() {
+export default async function PaginaContato() {
+  const iniciais = await lerConteudoInicial("canais");
+
   return (
     <main id="conteudo">
       {/* cabeçalho da página */}
@@ -21,7 +27,7 @@ export default function PaginaContato() {
       {/* canais de contato com os destinos publicados pela gestão */}
       <section className="limite pagina-conteudo">
         {/* cartões dos canais de atendimento */}
-        <CanaisContato />
+        <CanaisContato iniciais={iniciais} />
       </section>
 
       {/* dúvidas comuns sobre o contato */}

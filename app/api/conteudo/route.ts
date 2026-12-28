@@ -3,17 +3,20 @@ import { tiposComAno, anoDoRegistro } from "../../conteudo/ciclos";
 import { anoDoPortal } from "../../conteudo/periodos";
 import { getD1 } from "../../../db";
 import { garantirBanco } from "../../../db/inicializar";
-import { gestaoAgendada, prepararAnoGestao, tiposDaGestao } from "../../conteudo/gestao-anual";
+import { prepararAnoGestao, tiposDaGestao } from "../../conteudo/gestao-anual";
 import { condicaoChapaLivre, validarChapa, validarMidiaChapa } from "../../conteudo/chapas";
+import {
+  colunaDoAno,
+  formatarLinha,
+  lerRegistrosPublicos,
+  ordemMaisRecente,
+  type LinhaConteudo,
+} from "../../conteudo/consulta-publica";
 import type { TipoConteudo } from "../../conteudo/tipos";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
 import { ErroJsonInvalido, lerObjetoJson } from "../../lib/corpo-json";
 // valida os botões e protege os documentos que têm uma versão central
-import {
-  paginasPublicadas,
-  caminhoInterno,
-  destinoDaCentralRemovida,
-} from "../../conteudo/paginas";
+import { paginasPublicadas, caminhoInterno } from "../../conteudo/paginas";
 
 import { consultarNoticiasPainel, prepararNoticia } from "../../conteudo/noticias-gestao";
 import { validarArquivosDoCargo } from "../../arquivos/acesso";
@@ -57,18 +60,6 @@ const camposObrigatorios: Record<TipoConteudo, string[]> = {
   canais: ["titulo", "descricao", "link"],
 };
 
-// define o formato de uma linha de conteúdo do banco
-type LinhaConteudo = {
-  id: number;
-  tipo: TipoConteudo;
-  titulo: string;
-  dados_json: string;
-  publicado: number;
-  ja_publicado: number;
-  criado_em: string;
-  atualizado_em: string;
-};
-
 // lista os conteúdos de um tipo
 export async function GET(request: Request) {
   try {
@@ -104,17 +95,7 @@ export async function GET(request: Request) {
       );
     }
 
-    // monta a consulta pública ou privada
-    const area =
-      mostrarTodos &&
-      ["noticias", "projetos", "documentos", "eventos", "agenda", "cardapios"].includes(tipo)
-        ? url.searchParams.get("areaResponsavel")
-        : null;
-    const filtro = mostrarTodos
-      ? "SELECT * FROM conteudos WHERE tipo = ?"
-      : "SELECT * FROM conteudos WHERE tipo = ? AND publicado = 1";
-    // executa a consulta com o tipo informado
-    const anoAtual = String(anoDoPortal());
+    // confere o ano pedido antes da consulta
     const anoPedido = url.searchParams.get("ano");
     const temAno = anoPedido && anoPedido !== "todos";
     const anoValido =
@@ -122,33 +103,15 @@ export async function GET(request: Request) {
         ? /^[0-9]{1,4}$/.test(anoPedido || "") && Number(anoPedido) > 0
         : /^(19|20|21)\d{2}$/.test(anoPedido || "");
     if (temAno && !anoValido) throw new ErroJsonInvalido("Informe um ano válido.");
-    const anoFinanceiro = temAno ? anoPedido.padStart(4, "0") : anoAtual;
-    // limita a transparência pública ao exercício atual
-    if (
-      tipo === "movimentos" &&
-      ((!mostrarTodos && anoFinanceiro !== anoAtual) || anoFinanceiro > anoAtual)
-    ) {
-      return Response.json({ itens: [] }, { headers: { "cache-control": "no-store" } });
+    if (mostrarTodos) {
+      const itens = await listarConteudoPainel(tipo, url.searchParams);
+      return Response.json({ itens }, { headers: { "cache-control": "no-store" } });
     }
-    const anoRecebido =
-      tipo === "movimentos"
-        ? anoFinanceiro
-        : anoPedido || (!mostrarTodos && tiposComAno.includes(tipo) ? anoAtual : null);
-    const ano = anoRecebido === "todos" ? null : anoRecebido;
-    // usa a data da publicação para consultar um ano sem apagar o histórico
-    const colunaAno = ["projetos", "membros", "chapas"].includes(tipo)
-      ? "CAST(COALESCE(json_extract(dados_json, '$.ano'), substr(criado_em, 1, 4)) AS TEXT)"
-      : "substr(COALESCE(NULLIF(json_extract(dados_json, '$.data'), ''), json_extract(dados_json, '$.dataDocumento')), 1, 4)";
-    const consulta = `${filtro}${area ? " AND json_extract(dados_json, '$.areaResponsavel') = ?" : ""}${ano ? ` AND ${colunaAno} = ?` : ""} ${ordemMaisRecente}`;
-    const resultado = await getD1()
-      .prepare(consulta)
-      .bind(tipo, ...(area ? [area] : []), ...(ano ? [ano] : []))
-      .all<LinhaConteudo>();
 
-    let itens = resultado.results.map(formatarLinha);
-    if (!mostrarTodos && tiposDaGestao.includes(tipo))
-      itens = itens.filter((item) => item.ano <= Number(anoAtual) || item.agendado);
-    if (!mostrarTodos && (tipo === "agenda" || tipo === "cardapios")) {
+    // a api pública usa a mesma leitura das páginas
+    const ano = temAno ? Number(anoPedido) : anoPedido === "todos" ? "todos" : undefined;
+    let itens = await lerRegistrosPublicos(tipo, ano);
+    if (tipo === "agenda" || tipo === "cardapios") {
       const modulos = await obterModulos();
       const modulo = tipo === "agenda" ? "calendario" : "cantina";
       if (!moduloAtivo(modulos, modulo))
@@ -172,6 +135,26 @@ export async function GET(request: Request) {
   } catch (erro) {
     return respostaErro(erro);
   }
+}
+
+// inclui os rascunhos e respeita a área e o ano escolhidos no painel
+async function listarConteudoPainel(tipo: TipoConteudo, busca: URLSearchParams) {
+  const area = ["noticias", "projetos", "documentos", "eventos", "agenda", "cardapios"].includes(
+    tipo,
+  )
+    ? busca.get("areaResponsavel")
+    : null;
+  const anoAtual = String(anoDoPortal());
+  const anoPedido = busca.get("ano") === "todos" ? null : busca.get("ano");
+  const ano = tipo === "movimentos" ? (anoPedido || anoAtual).padStart(4, "0") : anoPedido;
+  if (tipo === "movimentos" && ano! > anoAtual) return [];
+  const resultado = await getD1()
+    .prepare(
+      `SELECT * FROM conteudos WHERE tipo = ?${area ? " AND json_extract(dados_json, '$.areaResponsavel') = ?" : ""}${ano ? ` AND ${colunaDoAno(tipo)} = ?` : ""} ${ordemMaisRecente}`,
+    )
+    .bind(tipo, ...(area ? [area] : []), ...(ano ? [ano] : []))
+    .all<LinhaConteudo>();
+  return resultado.results.map(formatarLinha);
 }
 
 // cria um novo conteúdo
@@ -612,56 +595,6 @@ function obterTitulo(tipo: TipoConteudo, dados: Record<string, unknown>) {
   if (tipo === "movimentos") return String(dados.descricao ?? "").trim();
   return String(dados.titulo ?? "").trim();
 }
-
-// transforma uma linha do banco em resposta da api
-function formatarLinha(linha: LinhaConteudo) {
-  // tenta recuperar os dados guardados em json
-  let dados: Record<string, unknown> = {};
-  try {
-    dados = JSON.parse(linha.dados_json) as Record<string, unknown>;
-  } catch {
-    dados = {};
-  }
-  // retira apenas os atalhos antigos que levavam à central removida
-  if (linha.tipo === "noticias" && destinoDaCentralRemovida(dados.botaoInternoUrl)) {
-    dados.botaoInternoAtivo = false;
-    dados.botaoInternoUrl = "";
-  }
-  if (linha.tipo === "agenda" && destinoDaCentralRemovida(dados.paginaUrl)) dados.paginaUrl = "";
-  const ano =
-    linha.tipo === "movimentos"
-      ? Number(String(dados.data || "").slice(0, 4)) || anoDoRegistro(dados, linha.criado_em)
-      : anoDoRegistro(dados, linha.criado_em);
-  if (tiposComAno.includes(linha.tipo)) dados.ano = ano;
-  // retira a opção antiga também dos registros já existentes
-  if (linha.tipo === "movimentos") delete dados.exemplo;
-  const agendado = gestaoAgendada(linha.tipo, dados);
-  delete dados.anoGestaoAutorizado;
-  // muda os nomes dos campos para o formato do portal
-  return {
-    id: linha.id,
-    tipo: linha.tipo,
-    ano,
-    arquivadoAno:
-      (tiposComAno.includes(linha.tipo) || linha.tipo === "movimentos") &&
-      ano !== anoDoPortal() &&
-      !agendado,
-    agendado,
-    titulo: linha.titulo,
-    dados,
-    publicado: Boolean(linha.publicado),
-    jaPublicado: Boolean(linha.ja_publicado || linha.publicado),
-    criadoEm: linha.criado_em,
-    atualizadoEm: linha.atualizado_em,
-  };
-}
-
-// ordena pela data do conteúdo ou pela data de criação
-const ordemMaisRecente = `ORDER BY COALESCE(
-  NULLIF(json_extract(dados_json, '$.data'), ''),
-  NULLIF(json_extract(dados_json, '$.dataDocumento'), ''),
-  criado_em
-) DESC, criado_em DESC, id DESC`;
 
 // transforma erros em respostas da api
 function respostaErro(erro: unknown) {

@@ -1,12 +1,16 @@
 import type { Metadata } from "next";
 import CabecalhoPagina from "../componentes/CabecalhoPagina";
 import ListaNoticias from "../componentes/ListaNoticias";
+import { lerNoticiasIniciais } from "../conteudo/consulta-publica";
 
 // define os dados da página de notícias
 export const metadata: Metadata = {
   title: "Notícias | GECEP",
   description: "Notícias, campanhas e ações do Grêmio Estudantil do CEP.",
 };
+
+// lê o banco a cada visita para mostrar logo o que mudou no painel
+export const dynamic = "force-dynamic";
 
 // monta a página de notícias
 export default async function PaginaNoticias({
@@ -16,6 +20,7 @@ export default async function PaginaNoticias({
 }) {
   // recebe o texto de busca enviado pela url
   const parametros = await searchParams;
+  const iniciais = await lerNoticiasIniciais(parametros.busca);
 
   return (
     <main id="conteudo">
@@ -26,7 +31,7 @@ export default async function PaginaNoticias({
       />
       {/* lista filtrada de notícias */}
       <section className="limite pagina-conteudo">
-        <ListaNoticias buscaInicial={parametros.busca} />
+        <ListaNoticias iniciais={iniciais} buscaInicial={parametros.busca} />
       </section>
     </main>
   );
