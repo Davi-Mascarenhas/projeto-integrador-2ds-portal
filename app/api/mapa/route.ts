@@ -7,12 +7,17 @@ import {
   importarDadosMapa,
   obterDadosMapa,
   obterHistoricoTurma,
+  fotosParaConferir,
+  type SecaoMapa,
 } from "../../mapa/banco";
 import type { EntidadeMapa } from "../../mapa/tipos";
 import type { DadosMapa, DadosMapaPublico } from "../../mapa/tipos";
 import { normalizarTurno } from "../../mapa/normalizacao";
 import { ErroMapa, objetoRecebido } from "../../mapa/validacao";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
+import { ErroJsonInvalido } from "../../lib/corpo-json";
+import type { UsuarioPainel } from "../../lib/sessao";
+import { chaveDoEndereco, ErroArquivoPrivado, validarArquivosDoCargo } from "../../arquivos/acesso";
 
 // lista as entidades aceitas pela api
 const entidades: EntidadeMapa[] = ["categorias", "locais", "turmas", "ensalamentos"];
@@ -30,18 +35,21 @@ export async function GET(request: Request) {
       if (resposta) return resposta;
       return respostaJson(await obterHistoricoTurma(parametros.get("historico")), 200, true);
     }
+    let secaoPermitida: SecaoMapa | null = null;
     // exige administrador para dados privados ou exportação
     if (todos || exportar) {
       const secao = parametros.get("secao");
       if (secao && !["turmas", "locais"].includes(secao))
         throw new ErroMapa("Escolha uma seção válida do mapa.");
-      let { resposta } = await exigirAdministradorApi(
-        secao === "turmas" ? "turmas" : "mapa",
-        false,
-      );
-      if (resposta?.status === 403 && !secao)
-        ({ resposta } = await exigirAdministradorApi("turmas", false));
-      if (resposta) return resposta;
+      const [salas, turmas] = await conferirPermissoes(false);
+      // a exportação leva as duas seções e exige as duas permissões
+      const bloqueio = exportar
+        ? salas.resposta || turmas.resposta
+        : secao
+          ? (secao === "turmas" ? turmas : salas).resposta
+          : salas.resposta && turmas.resposta;
+      if (bloqueio) return bloqueio;
+      secaoPermitida = salas.resposta ? "turmas" : turmas.resposta ? "locais" : null;
     }
     // valida o turno recebido
     const turnoRecebido = parametros.get("turno")?.slice(0, 20);
@@ -57,6 +65,7 @@ export async function GET(request: Request) {
       busca: parametros.get("busca")?.slice(0, 120),
       turno: turnoRecebido,
       tipo: parametros.get("tipo")?.slice(0, 80),
+      secao: secaoPermitida,
     });
     // esconde os campos internos da resposta pública
     return respostaJson(todos ? dados : dadosPublicos(dados), 200, todos);
@@ -67,25 +76,19 @@ export async function GET(request: Request) {
 
 // cria um registro ou importa uma cópia do mapa
 export async function POST(request: Request) {
-  // exige uma chamada válida de administrador
-  const bloqueio = await autorizarEscrita(request);
-  if (bloqueio) return bloqueio;
-
   try {
-    // prepara o banco e valida o corpo recebido
-    await garantirBanco();
-    const corpo = objetoRecebido(await request.json());
+    const { bloqueio, comando } = await prepararEscrita(request);
+    if (bloqueio) return bloqueio;
     // executa a importação quando solicitada
-    if (corpo.acao === "importar") {
-      if (corpo.confirmar !== true) {
+    if (comando.acao === "importar") {
+      if (comando.corpo.confirmar !== true) {
         throw new ErroMapa("Confirme a importação antes de alterar os dados.");
       }
-      return Response.json(await importarDadosMapa(corpo.dados));
+      return Response.json(await importarDadosMapa(comando.corpo.dados));
     }
 
     // cria um registro na entidade informada
-    const entidade = validarEntidade(corpo.entidade);
-    const item = await criarRegistroMapa(entidade, corpo.dados);
+    const item = await criarRegistroMapa(validarEntidade(comando.entidade), comando.corpo.dados);
     if (!item) throw new Error("O banco não devolveu o registro criado.");
     return Response.json({ item }, { status: 201 });
   } catch (erro) {
@@ -95,17 +98,12 @@ export async function POST(request: Request) {
 
 // atualiza um registro do mapa
 export async function PUT(request: Request) {
-  // exige uma chamada válida de administrador
-  const bloqueio = await autorizarEscrita(request);
-  if (bloqueio) return bloqueio;
-
   try {
-    // prepara o banco e valida o corpo recebido
-    await garantirBanco();
-    const corpo = objetoRecebido(await request.json());
+    const { bloqueio, comando } = await prepararEscrita(request);
+    if (bloqueio) return bloqueio;
     // atualiza o registro na entidade informada
-    const entidade = validarEntidade(corpo.entidade);
-    const item = await atualizarRegistroMapa(entidade, corpo.id, corpo.dados);
+    const entidade = validarEntidade(comando.entidade);
+    const item = await atualizarRegistroMapa(entidade, comando.id, comando.corpo.dados);
     if (!item) throw new Error("O banco não devolveu o registro atualizado.");
     return Response.json({ item });
   } catch (erro) {
@@ -115,51 +113,105 @@ export async function PUT(request: Request) {
 
 // exclui um registro do mapa
 export async function DELETE(request: Request) {
-  // exige uma chamada válida de administrador
-  const bloqueio = await autorizarEscrita(request);
-  if (bloqueio) return bloqueio;
-
   try {
-    // prepara o banco e lê os parâmetros
-    await garantirBanco();
-    const parametros = new URL(request.url).searchParams;
-    const entidadeUrl = parametros.get("entidade");
-    const idUrl = parametros.get("id");
-    // aceita o identificador enviado no endereço
-    if (entidadeUrl || idUrl) {
-      const entidade = validarEntidade(entidadeUrl);
-      return Response.json(await excluirRegistroMapa(entidade, idUrl));
-    }
-
-    // aceita também o identificador enviado no corpo
-    const corpo = objetoRecebido(await request.json());
-    const entidade = validarEntidade(corpo.entidade);
-    return Response.json(await excluirRegistroMapa(entidade, corpo.id));
+    const { bloqueio, comando } = await prepararEscrita(request);
+    if (bloqueio) return bloqueio;
+    return Response.json(await excluirRegistroMapa(validarEntidade(comando.entidade), comando.id));
   } catch (erro) {
     return responderErro(erro);
   }
 }
 
+type ComandoMapa = {
+  acao: string;
+  entidade: unknown;
+  id: unknown;
+  corpo: Record<string, unknown>;
+};
+
+// confere as permissões de salas e de turmas separadamente
+async function conferirPermissoes(escrita: boolean) {
+  return [
+    await exigirAdministradorApi("mapa", escrita),
+    await exigirAdministradorApi("turmas", escrita),
+  ];
+}
+
+// lê o pedido uma única vez para a permissão e a gravação usarem os mesmos dados
+async function interpretarComando(request: Request): Promise<ComandoMapa> {
+  const parametros = new URL(request.url).searchParams;
+  const exclusao = request.method === "DELETE";
+  // só a exclusão recebe o registro pelo endereço, e nesse caso sem corpo
+  const peloEndereco = Boolean(parametros.get("entidade") || parametros.get("id"));
+  const texto = await request.text();
+  const corpo = exclusao && peloEndereco && !texto ? {} : objetoRecebido(JSON.parse(texto));
+  // recusa objetos onde a api espera um texto ou um número
+  for (const valor of [corpo.acao, corpo.entidade])
+    if (valor && typeof valor !== "string")
+      throw new ErroMapa("Escolha uma operação válida do mapa.");
+  if (corpo.id && typeof corpo.id === "object" && !Array.isArray(corpo.id))
+    throw new ErroMapa("Escolha um registro válido.");
+  const acao = exclusao ? "" : String(corpo.acao || "");
+  const misturado = exclusao
+    ? peloEndereco && Boolean(corpo.entidade || corpo.id)
+    : parametros.has("entidade") || Boolean(acao && corpo.entidade);
+  if (misturado) throw new ErroMapa("O pedido mistura operações diferentes. Envie uma por vez.");
+  return exclusao && peloEndereco
+    ? { acao, entidade: parametros.get("entidade"), id: parametros.get("id"), corpo }
+    : { acao, entidade: corpo.entidade, id: corpo.id, corpo };
+}
+
 // protege as operações de escrita
-async function autorizarEscrita(request: Request) {
+async function prepararEscrita(
+  request: Request,
+): Promise<{ bloqueio: Response; comando?: undefined } | { bloqueio: null; comando: ComandoMapa }> {
   // bloqueia chamadas de outra origem
   if (!origemValida(request)) {
-    return Response.json({ erro: "Origem inválida." }, { status: 403 });
+    return { bloqueio: Response.json({ erro: "Origem inválida." }, { status: 403 }) };
   }
-  // separa a edição das turmas da edição das salas físicas
-  let corpo: Record<string, unknown> = {};
+  const [salas, turmas] = await conferirPermissoes(true);
+  if (salas.resposta && turmas.resposta) return { bloqueio: salas.resposta };
+  await garantirBanco();
+  const comando = await interpretarComando(request);
+  // importar, mudar categorias e vincular uma turma pela sala alteram as duas seções
+  const dados = comando.corpo.dados as Record<string, unknown> | null | undefined;
+  const vinculaTurma = comando.entidade === "locais" && dados?.turmaId !== undefined;
+  const bloqueio =
+    comando.acao === "importar" || comando.entidade === "categorias" || vinculaTurma
+      ? salas.resposta || turmas.resposta
+      : ["turmas", "ensalamentos"].includes(String(comando.entidade))
+        ? turmas.resposta
+        : salas.resposta;
+  if (bloqueio) return { bloqueio };
+  await conferirFotos(comando, request.method, salas.acesso.usuario!);
+  return { bloqueio: null, comando };
+}
+
+// confere as fotos novas e as que a operação deixaria visíveis ao público
+async function conferirFotos(comando: ComandoMapa, metodo: string, usuario: UsuarioPainel) {
+  if (metodo === "DELETE") return;
+  const editar = metodo === "PUT";
+  let recebidos: unknown = [];
+  if (comando.acao === "importar") {
+    if (comando.corpo.confirmar !== true) return;
+    recebidos = (comando.corpo.dados as Record<string, unknown> | null)?.locais;
+  } else if (comando.entidade === "locais")
+    recebidos = [{ ...objetoRecebido(comando.corpo.dados), id: editar ? comando.id : null }];
+  if (!Array.isArray(recebidos) || !recebidos.length) return;
   try {
-    corpo = await request.clone().json();
-  } catch {}
-  const entidade = new URL(request.url).searchParams.get("entidade") || corpo?.entidade;
-  const recurso = ["turmas", "ensalamentos"].includes(String(entidade)) ? "turmas" : "mapa";
-  const { resposta } = await exigirAdministradorApi(recurso, true);
-  if (resposta) return resposta;
-  if (corpo?.acao === "importar" || entidade === "categorias") {
-    const adicional = await exigirAdministradorApi("turmas", true);
-    if (adicional.resposta) return adicional.resposta;
+    const fotos = await fotosParaConferir(recebidos, editar);
+    fotos.forEach(chaveDoEndereco);
+    await validarArquivosDoCargo(fotos, usuario);
+  } catch (erro) {
+    if (erro instanceof ErroArquivoPrivado)
+      throw new ErroMapa(
+        "A foto da sala é privada de outra área do grêmio. Troque a foto ou peça ajuda à área que a enviou.",
+        403,
+      );
+    if (erro instanceof ErroJsonInvalido)
+      throw new ErroMapa("Informe um endereço válido para a foto da sala.");
+    throw erro;
   }
-  return resposta;
 }
 
 // confirma se a entidade existe

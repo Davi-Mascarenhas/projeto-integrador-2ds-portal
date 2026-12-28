@@ -4,6 +4,9 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFile, readdir } from "node:fs/promises";
 import { cargosPainel, obterCargo } from "../app/lib/cargos.ts";
+import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
+import { entrarNoTeste } from "./apoio/aprovacoes.mjs";
+import { anoDoPortal, dataDoPortal } from "../app/conteudo/periodos.ts";
 
 test("a administração gerencia cargos sem transferir seus privilégios e a consulta não permite mudanças", async () => {
   const sqlite = new DatabaseSync(":memory:");
@@ -530,4 +533,635 @@ test("a administração gerencia cargos sem transferir seus privilégios e a con
   } finally {
     sqlite.close();
   }
+});
+
+const json = async (resposta) => (await resposta).json();
+const reservado = "Anotação reservada da outra seção";
+const dadosSala = {
+  nome: "Sala do mapa",
+  tipo: "sala_aula",
+  ala: "Par",
+  publicado: true,
+};
+const dadosTurma = {
+  nome: "Turma do mapa",
+  ano: anoDoPortal(),
+  tipo: "aula_regular",
+  turno: "manha",
+  nivelEnsino: "medio",
+  publicado: true,
+};
+
+// abre um portal com contas que recebem somente as permissões pedidas
+async function prepararMapa(t) {
+  const portal = await abrirPortalMemoria();
+  t.after(() => portal.fechar());
+  const { chamar, sqlite, objetos, senhaAdmin, cookies } = portal;
+  async function abrirConta(cargo, permissoes) {
+    if (permissoes)
+      await chamar("/api/cargos", {
+        method: "PUT",
+        corpo: {
+          cargo,
+          editar: [],
+          consultar: [],
+          ...permissoes,
+          senhaAtual: senhaAdmin,
+          confirmado: true,
+        },
+      });
+    const { login, senha } = await json(
+      chamar("/api/acessos", {
+        method: "POST",
+        esperado: 201,
+        corpo: {
+          cargo,
+          login: cargo.replaceAll("-", ""),
+          nome: "Pessoa do teste",
+          senhaAtual: senhaAdmin,
+          confirmado: true,
+        },
+      }),
+    );
+    return entrarNoTeste(chamar, login, senha);
+  }
+  const pedir = (jar, method, corpo, esperado = 200) =>
+    json(chamar("/api/mapa", { jar, method, corpo, esperado }));
+  const criar = async (entidade, dados, jar = cookies) =>
+    (await pedir(jar, "POST", { entidade, dados }, 201)).item;
+  const tabelas = sqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
+    .all()
+    .map((linha) => linha.name);
+  const fotografar = () =>
+    JSON.stringify([
+      tabelas.map((nome) => sqlite.prepare(`SELECT * FROM "${nome}"`).all()),
+      [...objetos].map(([chave, { bytes, ...dados }]) => [chave, [...bytes], dados]),
+    ]);
+  // a recusa só vale se o banco e os arquivos continuarem iguais
+  async function recusar(caminho, opcoes, esperado) {
+    const antes = fotografar();
+    const texto = await (await chamar(caminho, { ...opcoes, esperado })).text();
+    assert.ok(!texto.includes(reservado));
+    assert.equal(fotografar(), antes, `${opcoes.method || "GET"} ${caminho} alterou os dados`);
+    return texto;
+  }
+  async function enviar(tipo, jar = cookies) {
+    const pdf = tipo === "pdf";
+    const formulario = new FormData();
+    formulario.set(
+      "arquivo",
+      new File(
+        [pdf ? "%PDF-1.4\n%%EOF" : new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13])],
+        pdf ? "reservado.pdf" : "reservada.png",
+        { type: pdf ? "application/pdf" : "image/png" },
+      ),
+    );
+    return json(
+      chamar("/api/arquivos", {
+        jar,
+        method: "POST",
+        arquivo: formulario,
+        esperado: 201,
+      }),
+    );
+  }
+  return { ...portal, abrirConta, pedir, criar, recusar, enviar };
+}
+
+test("quem edita só uma seção do mapa não grava na outra", async (t) => {
+  const { chamar, cookies, abrirConta, criar, recusar, pedir } = await prepararMapa(t);
+  const sala = await criar("locais", dadosSala);
+  const turma = await criar("turmas", { ...dadosTurma, publicado: false });
+  const { categorias } = await json(chamar("/api/mapa?todos=1"));
+  const categoria = categorias.find((item) => item.grupo === "local");
+  const copia = await json(chamar("/api/mapa?todos=1&exportar=1"));
+  copia.locais.find((item) => item.id === sala.id).nome = "Sala trocada pela cópia";
+  const registros = {
+    locais: { id: sala.id, dados: { ...dadosSala, nome: "Sala tomada" } },
+    turmas: { id: turma.id, dados: { ...dadosTurma, nome: "Turma tomada" } },
+    categorias: {
+      id: categoria.id,
+      dados: { ...categoria, nome: "Categoria tomada" },
+    },
+  };
+  const contas = [
+    {
+      jar: await abrirConta("apoio", { editar: ["turmas"] }),
+      propria: "turmas",
+      bloqueadas: ["locais", "categorias"],
+    },
+    {
+      jar: await abrirConta("social", { editar: ["mapa"] }),
+      propria: "locais",
+      bloqueadas: ["turmas", "categorias"],
+    },
+  ];
+  for (const { jar, propria, bloqueadas } of contas) {
+    for (const entidade of bloqueadas) {
+      const { id, dados } = registros[entidade];
+      for (const method of ["POST", "PUT"]) {
+        const corpo = { entidade, id, dados };
+        await recusar("/api/mapa", { jar, method, corpo }, 403);
+        // o endereço não escolhe a permissão nem para quem pode tudo
+        for (const sessao of [jar, cookies])
+          await recusar(`/api/mapa?entidade=${propria}`, { jar: sessao, method, corpo }, 400);
+      }
+      const rota = `/api/mapa?entidade=${entidade}&id=${id}`;
+      await recusar(rota, { jar, method: "DELETE" }, 403);
+      await recusar("/api/mapa", { jar, method: "DELETE", corpo: { entidade, id } }, 403);
+      await recusar(
+        `/api/mapa?entidade=${propria}&id=${registros[propria].id}`,
+        { jar, method: "DELETE", corpo: { entidade, id } },
+        400,
+      );
+    }
+    // importar mexe nas duas seções e não pode ser reduzido a uma delas
+    const importar = { acao: "importar", confirmar: true, dados: copia };
+    await recusar("/api/mapa", { jar, method: "POST", corpo: importar }, 403);
+    for (const sessao of [jar, cookies]) {
+      const opcoes = { jar: sessao, method: "POST" };
+      await recusar(`/api/mapa?entidade=${propria}`, { ...opcoes, corpo: importar }, 400);
+      await recusar("/api/mapa", { ...opcoes, corpo: { ...importar, entidade: propria } }, 400);
+    }
+  }
+  await recusar("/api/mapa", { jar: new Map(), method: "POST", corpo: {} }, 401);
+  await pedir(cookies, "POST", {
+    acao: "importar",
+    confirmar: true,
+    dados: copia,
+  });
+  const { locais } = await json(chamar("/api/mapa?todos=1"));
+  assert.equal(locais.find((item) => item.id === sala.id).nome, "Sala trocada pela cópia");
+});
+
+test("a leitura parcial do mapa mostra a seção permitida e o que a tela usa da outra", async (t) => {
+  const { chamar, criar, recusar, abrirConta } = await prepararMapa(t);
+  const interno = {
+    descricao: reservado,
+    observacoes: reservado,
+    publicado: false,
+  };
+  const salaPublica = await criar("locais", dadosSala);
+  const salaRascunho = await criar("locais", {
+    ...dadosSala,
+    ...interno,
+    nome: "Sala oculta",
+  });
+  const salaRetirada = await criar("locais", {
+    ...dadosSala,
+    nome: "Sala retirada",
+  });
+  // uma sala pode ter só o número
+  const salaNumerada = await criar("locais", {
+    ...dadosSala,
+    nome: "",
+    numero: "Z9",
+    publicado: false,
+  });
+  const turmaPublica = await criar("turmas", {
+    ...dadosTurma,
+    salaId: salaRetirada.id,
+  });
+  const turmaRascunho = await criar("turmas", {
+    ...dadosTurma,
+    ...interno,
+    nome: "Turma oculta",
+    salaId: salaPublica.id,
+  });
+  for (const grupo of ["local", "atividade"])
+    await criar("categorias", {
+      grupo,
+      nome: `Categoria oculta ${grupo}`,
+      ativo: false,
+    });
+  // retira a sala depois do vínculo para conferir o nome mostrado na turma
+  await chamar("/api/mapa", {
+    method: "PUT",
+    corpo: {
+      entidade: "locais",
+      id: salaRetirada.id,
+      dados: { ...interno },
+    },
+  });
+  await criar("ensalamentos", {
+    turmaAtividadeId: turmaPublica.id,
+    localId: salaNumerada.id,
+    turno: "manha",
+    tipo: "aula_regular",
+  });
+  const completo = await json(chamar("/api/mapa?todos=1"));
+  const ids = (lista) => lista.map((item) => item.id);
+  const semSecao = "/api/mapa?todos=1";
+
+  for (const modo of ["editar", "consultar"]) {
+    const cargos = modo === "editar" ? ["apoio", "social"] : ["saude", "cultura"];
+    const jarTurmas = await abrirConta(cargos[0], { [modo]: ["turmas"] });
+    const jarMapa = await abrirConta(cargos[1], { [modo]: ["mapa"] });
+
+    for (const caminho of [semSecao, `${semSecao}&secao=turmas`]) {
+      const dados = await json(chamar(caminho, { jar: jarTurmas }));
+      assert.deepEqual(dados.turmas, completo.turmas);
+      assert.deepEqual(dados.ensalamentos, completo.ensalamentos);
+      assert.ok(!JSON.stringify([dados.locais, dados.categorias]).includes(reservado));
+      assert.ok(!ids(dados.locais).includes(salaRascunho.id));
+      const publica = dados.locais.find((item) => item.id === salaPublica.id);
+      assert.ok(publica.ativo && publica.publicado);
+      const retirada = dados.locais.find((item) => item.id === salaRetirada.id);
+      assert.deepEqual(retirada, {
+        id: salaRetirada.id,
+        nome: "Sala retirada",
+        numero: "",
+        ativo: true,
+        publicado: false,
+      });
+      const numerada = dados.locais.find((item) => item.id === salaNumerada.id);
+      assert.equal(numerada.numero, "Z9");
+      assert.ok(dados.categorias.some((item) => item.nome === "Categoria oculta atividade"));
+      assert.ok(!dados.categorias.some((item) => item.nome === "Categoria oculta local"));
+    }
+    for (const caminho of [semSecao, `${semSecao}&secao=locais`]) {
+      const dados = await json(chamar(caminho, { jar: jarMapa }));
+      assert.deepEqual(dados.locais, completo.locais);
+      const resto = JSON.stringify([dados.turmas, dados.ensalamentos, dados.categorias]);
+      assert.ok(!resto.includes(reservado) && !resto.includes("Turma oculta"));
+      const publica = dados.turmas.find((item) => item.id === turmaPublica.id);
+      assert.ok(publica.ativo && publica.publicado);
+      assert.ok(!ids(dados.turmas).includes(turmaRascunho.id));
+      // a lista de salas continua sabendo quais estão ocupadas
+      const uso = dados.ensalamentos.find((item) => item.localId === salaPublica.id);
+      assert.deepEqual(Object.keys(uso).sort(), ["ativo", "id", "localId", "turmaAtividadeId"]);
+      assert.ok(dados.categorias.some((item) => item.nome === "Categoria oculta local"));
+      assert.ok(!dados.categorias.some((item) => item.nome === "Categoria oculta atividade"));
+    }
+    // a busca não revela qual registro da outra seção contém o texto reservado
+    const busca = `${semSecao}&busca=${encodeURIComponent(reservado)}`;
+    const dasTurmas = await json(chamar(busca, { jar: jarTurmas }));
+    assert.deepEqual(ids(dasTurmas.turmas), [turmaRascunho.id]);
+    const dasSalas = await json(chamar(busca, { jar: jarMapa }));
+    assert.deepEqual(ids(dasSalas.locais).sort(), [salaRascunho.id, salaRetirada.id].sort());
+
+    await recusar(`${semSecao}&secao=locais`, { jar: jarTurmas }, 403);
+    await recusar(`${semSecao}&secao=turmas`, { jar: jarMapa }, 403);
+    for (const jar of [jarTurmas, jarMapa])
+      for (const secao of ["", "&secao=turmas", "&secao=locais"])
+        await recusar(`/api/mapa?exportar=1${secao}`, { jar }, 403);
+  }
+  await recusar(semSecao, { jar: new Map() }, 401);
+  await recusar("/api/mapa?exportar=1", { jar: new Map() }, 401);
+});
+
+test("um arquivo privado de outra área não é usado em nenhuma publicação", async (t) => {
+  const portal = await prepararMapa(t);
+  const { chamar, cookies, abrirConta, criar, pedir, recusar, enviar } = portal;
+  const jar = await abrirConta("social", {
+    editar: ["eventos", "interclasses", "mapa", "turmas", "oficiais", "arquivos"],
+  });
+  const pdf = await enviar("pdf");
+  const imagem = await enviar("imagem");
+  const dadosEvento = {
+    titulo: "Evento da área social",
+    categoria: "Social",
+    dataInicial: dataDoPortal(),
+    publicado: true,
+  };
+  const dadosCampeonato = {
+    nome: "Campeonato do teste",
+    modalidade: "Futsal",
+    ano: anoDoPortal(),
+    dataInicial: dataDoPortal(),
+    publicado: true,
+  };
+  const pais = {
+    "/api/eventos": ["eventoId", dadosEvento],
+    "/api/interclasses": ["campeonatoId", dadosCampeonato],
+  };
+  for (const [rota, [campoPai, dados]] of Object.entries(pais)) {
+    const pai = (await json(chamar(rota, { jar, method: "POST", corpo: { dados }, esperado: 201 })))
+      .item.id;
+    const corpo = (anexo) => ({
+      entidade: "documentos",
+      [campoPai]: pai,
+      dados: {
+        titulo: "Anexo do teste",
+        tipo: "documento",
+        linkExterno: "https://example.org/a.pdf",
+        publicado: true,
+        ...anexo,
+      },
+    });
+    const anexos = [
+      { arquivoChave: pdf.chave },
+      { chave: pdf.chave },
+      { chave: ` ${pdf.chave} ` },
+      { arquivoUrl: pdf.url },
+      { arquivoUrl: ` ${pdf.url}` },
+    ];
+    for (const anexo of anexos)
+      await recusar(rota, { jar, method: "POST", corpo: corpo(anexo) }, 403);
+    const { item } = await json(
+      chamar(rota, { jar, method: "POST", corpo: corpo({}), esperado: 201 }),
+    );
+    for (const anexo of anexos)
+      await recusar(rota, { jar, method: "PUT", corpo: { ...corpo(anexo), id: item.id } }, 403);
+    // o arquivo da própria área continua aceito pelos dois nomes
+    const proprio = await enviar("pdf", jar);
+    for (const campo of ["chave", "arquivoChave"])
+      await chamar(rota, {
+        jar,
+        method: "POST",
+        corpo: corpo({ [campo]: proprio.chave }),
+        esperado: 201,
+      });
+  }
+
+  const sala = await criar("locais", { ...dadosSala, publicado: false });
+  const ligada = await criar("locais", {
+    ...dadosSala,
+    nome: "Sala com imagem",
+    imagemUrl: imagem.url,
+    publicado: false,
+  });
+  const outra = await enviar("imagem");
+  for (const url of [outra.url, ` ${outra.url} `, imagem.url]) {
+    const dados = { ...dadosSala, imagemUrl: url };
+    await recusar("/api/mapa", { jar, method: "POST", corpo: { entidade: "locais", dados } }, 403);
+    // o número enviado em um cadastro novo não vale como registro já ligado
+    await recusar(
+      "/api/mapa",
+      {
+        jar,
+        method: "POST",
+        corpo: { entidade: "locais", id: ligada.id, dados },
+      },
+      403,
+    );
+    await recusar(
+      "/api/mapa",
+      { jar, method: "PUT", corpo: { entidade: "locais", id: sala.id, dados } },
+      403,
+    );
+    const importar = {
+      acao: "importar",
+      confirmar: true,
+      dados: { locais: [ligada, { ...sala, ...dados }] },
+    };
+    await recusar("/api/mapa", { jar, method: "POST", corpo: importar }, 403);
+  }
+  const oficial = (arquivoUrl) => ({
+    chave: "estatuto",
+    arquivoUrl,
+    versao: "Teste",
+  });
+  const rotaOficial = "/api/documentos-oficiais";
+  await recusar(rotaOficial, { jar, method: "PUT", corpo: oficial(pdf.url) }, 403);
+  for (const { url } of [pdf, imagem, outra]) await chamar(url, { jar: new Map(), esperado: 401 });
+
+  // salvar a sala sem trocar a imagem e devolver a própria cópia continuam funcionando
+  await pedir(jar, "PUT", {
+    entidade: "locais",
+    id: ligada.id,
+    dados: { ...ligada, andar: "2º" },
+  });
+  const copia = await json(chamar("/api/mapa?todos=1&exportar=1", { jar }));
+  await pedir(jar, "POST", { acao: "importar", confirmar: true, dados: copia });
+  // a área usa os próprios arquivos e a gestão geral usa todos
+  const minha = await enviar("imagem", jar);
+  await criar("locais", { ...dadosSala, nome: "Sala da área", imagemUrl: minha.url }, jar);
+  await criar("locais", { ...dadosSala, nome: "Sala geral", imagemUrl: outra.url }, cookies);
+  await chamar(rotaOficial, {
+    jar,
+    method: "PUT",
+    corpo: oficial((await enviar("pdf", jar)).url),
+  });
+  await chamar(rotaOficial, { method: "PUT", corpo: oficial(pdf.url) });
+  // trocar só a identificação mantém o pdf atual, mesmo enviado por outra área
+  await chamar(rotaOficial, {
+    jar,
+    method: "PUT",
+    corpo: { ...oficial(pdf.url), versao: "Outra identificação" },
+  });
+});
+
+test("os pedidos das telas de salas e turmas continuam aceitos em cada cargo", async (t) => {
+  const { chamar, cookies, abrirConta, criar, pedir, responder } = await prepararMapa(t);
+  const contas = [
+    { jar: cookies, editar: ["mapa", "turmas"] },
+    { jar: await abrirConta("presidente"), editar: ["mapa", "turmas"] },
+    {
+      jar: await abrirConta("primeiro-secretario"),
+      editar: ["mapa", "turmas"],
+    },
+    { jar: await abrirConta("social", { editar: ["mapa"] }), editar: ["mapa"] },
+    {
+      jar: await abrirConta("apoio", { editar: ["turmas"] }),
+      editar: ["turmas"],
+    },
+    { jar: await abrirConta("esportes"), editar: [] },
+  ];
+  // a tela exclui avisando que o corpo é json, mas sem enviar corpo
+  const excluir = async (jar, entidade, id) => {
+    const resposta = await responder(
+      new Request(`http://localhost/api/mapa?entidade=${entidade}&id=${id}`, {
+        method: "DELETE",
+        headers: {
+          origin: "http://localhost",
+          "content-type": "application/json",
+          cookie: [...jar].map(([nome, valor]) => `${nome}=${valor}`).join("; "),
+        },
+      }),
+    );
+    assert.equal(resposta.status, 200, await resposta.clone().text());
+  };
+  for (const { jar, editar } of contas) {
+    const sala = await criar("locais", {
+      ...dadosSala,
+      nome: "Sala vinculada",
+    });
+    const turma = await criar("turmas", {
+      ...dadosTurma,
+      nome: "Turma vinculada",
+    });
+    if (!editar.length)
+      for (const consulta of ["todos=1", "todos=1&secao=turmas&ano=2026", "todos=1&secao=locais"])
+        await chamar(`/api/mapa?${consulta}`, { jar });
+    if (editar.includes("mapa")) {
+      const nova = await criar("locais", { ...dadosSala, nome: "Sala nova" }, jar);
+      const { locais } = await json(chamar("/api/mapa?todos=1", { jar }));
+      const local = locais.find((item) => item.id === nova.id);
+      await pedir(jar, "PUT", {
+        entidade: "locais",
+        id: nova.id,
+        dados: { ...local, andar: "2º" },
+      });
+      // vincular grava também nos ensalamentos e pede as duas permissões
+      await pedir(
+        jar,
+        "PUT",
+        {
+          entidade: "locais",
+          id: nova.id,
+          dados: { ...local, turmaId: turma.id, substituirOcupacoes: [] },
+        },
+        editar.includes("turmas") ? 200 : 403,
+      );
+      const rascunho = await criar("locais", { ...dadosSala, publicado: false }, jar);
+      await excluir(jar, "locais", rascunho.id);
+    }
+    if (editar.includes("turmas")) {
+      const nova = await criar(
+        "turmas",
+        { ...dadosTurma, salaId: sala.id, substituirOcupacoes: [] },
+        jar,
+      );
+      const { turmas } = await json(chamar("/api/mapa?todos=1", { jar }));
+      const item = turmas.find((registro) => registro.id === nova.id);
+      for (const dados of [
+        { ...item, desvincularSala: true, substituirOcupacoes: [] },
+        { ...item, ativo: false, publicado: false },
+        { ...item, ativo: true, publicado: false },
+      ])
+        await pedir(jar, "PUT", { entidade: "turmas", id: nova.id, dados });
+      await chamar(`/api/mapa?historico=${nova.id}`, { jar });
+      const rascunho = await criar("turmas", { ...dadosTurma, publicado: false }, jar);
+      await excluir(jar, "turmas", rascunho.id);
+    }
+    if (editar.length === 2) {
+      const copia = await json(chamar("/api/mapa?todos=1&exportar=1", { jar }));
+      await pedir(jar, "POST", { acao: "importar", dados: copia }, 400);
+      await pedir(jar, "POST", {
+        acao: "importar",
+        confirmar: true,
+        dados: copia,
+      });
+      const categoria = await criar("categorias", { grupo: "local", nome: "Categoria nova" }, jar);
+      const corpo = { entidade: "categorias", id: categoria.id };
+      await pedir(jar, "PUT", { ...corpo, dados: { ...categoria, ordem: 9 } });
+      // a exclusão enviada só pelo corpo também continua valendo
+      await pedir(jar, "DELETE", corpo);
+    }
+  }
+});
+
+test("a foto privada que já estava na sala não é publicada por outra área", async (t) => {
+  const { chamar, abrirConta, criar, pedir, recusar, enviar } = await prepararMapa(t);
+  const jar = await abrirConta("esportes", { editar: ["mapa", "turmas", "arquivos"] });
+  const foto = await enviar("imagem");
+  const importar = (locais) => ({ acao: "importar", confirmar: true, dados: { locais } });
+  const editar = (id, dados) => ({ entidade: "locais", id, dados });
+  const privada = () => chamar(foto.url, { jar: new Map(), esperado: 401 });
+  for (const estado of [
+    { ativo: true, publicado: false },
+    { ativo: false, publicado: true },
+    { ativo: false, publicado: false },
+  ]) {
+    const sala = await criar("locais", { ...dadosSala, ...estado, imagemUrl: foto.url });
+    const publicar = { ativo: true, publicado: true };
+    const mudanca = Object.fromEntries(
+      Object.entries(publicar).filter(([campo, valor]) => estado[campo] !== valor),
+    );
+    for (const [method, corpo] of [
+      ["PUT", editar(sala.id, mudanca)],
+      ["PUT", editar(String(sala.id), { ...sala, ...publicar })],
+      ["PUT", editar(sala.id, { ...publicar, imagemUrl: ` ${foto.url} ` })],
+      ["POST", importar([{ ...sala, ...publicar }])],
+    ]) {
+      const { erro } = JSON.parse(await recusar("/api/mapa", { jar, method, corpo }, 403));
+      assert.match(erro, /Troque a foto ou peça ajuda à área que a enviou/);
+      await privada();
+    }
+    // editar ou importar sem publicar continua valendo e a foto segue privada
+    await pedir(jar, "PUT", editar(sala.id, { andar: "1º" }));
+    await pedir(jar, "PUT", editar(sala.id, { ...sala, andar: "2º" }));
+    await pedir(jar, "POST", importar([sala]));
+    await privada();
+    // trocar ou retirar a foto libera a publicação
+    const minha = await enviar("imagem", jar);
+    await pedir(jar, "PUT", editar(sala.id, { ...publicar, imagemUrl: minha.url }));
+    const outra = await criar("locais", { ...dadosSala, ...estado, imagemUrl: foto.url });
+    await pedir(jar, "PUT", editar(outra.id, { ...publicar, imagemUrl: "" }));
+    await privada();
+  }
+  // uma sala que já está pública continua podendo ser salva
+  const publica = await criar("locais", { ...dadosSala, imagemUrl: foto.url });
+  await pedir(jar, "PUT", editar(publica.id, { andar: "1º" }));
+  await pedir(jar, "PUT", editar(publica.id, publica));
+  await pedir(jar, "POST", importar([publica]));
+  await chamar(foto.url, { jar: new Map() });
+});
+
+test("dados malformados do mapa e dos documentos oficiais são recusados com 400", async (t) => {
+  const { cookies, abrirConta, criar, recusar } = await prepararMapa(t);
+  const jar = await abrirConta("social", { editar: ["mapa", "turmas", "oficiais"] });
+  const sala = await criar("locais", { ...dadosSala, publicado: false });
+  const objetos = [{ toString: "locais" }, { a: 1 }, ["locais"], 5, true];
+  const tortos = ["/api/arquivos/%E0%A4%A", "/api/arquivos/%", `/api/arquivos/${"a".repeat(600)}`];
+  for (const sessao of [jar, cookies]) {
+    const mapa = (method, corpo) => recusar("/api/mapa", { jar: sessao, method, corpo }, 400);
+    for (const valor of objetos) {
+      for (const method of ["POST", "PUT", "DELETE"])
+        await mapa(method, { entidade: valor, id: sala.id, dados: dadosSala });
+      await mapa("POST", { acao: valor, confirmar: true, dados: { locais: [sala] } });
+    }
+    for (const id of [{ toString: "1" }, { a: 1 }])
+      for (const method of ["PUT", "DELETE"])
+        await mapa(method, { entidade: "locais", id, dados: dadosSala });
+    for (const imagemUrl of [...tortos, { toString: "x" }, { a: 1 }, [sala.imagemUrl]]) {
+      const dados = { ...dadosSala, imagemUrl };
+      await mapa("POST", { entidade: "locais", dados });
+      await mapa("PUT", { entidade: "locais", id: sala.id, dados });
+      await mapa("POST", {
+        acao: "importar",
+        confirmar: true,
+        dados: { locais: [{ ...sala, imagemUrl }] },
+      });
+    }
+    for (const dados of [null, "texto", 5, []]) await mapa("POST", { entidade: "locais", dados });
+    await mapa("POST", { acao: "importar", confirmar: true, dados: { locais: [null] } });
+    const oficial = (corpo) =>
+      recusar(
+        "/api/documentos-oficiais",
+        { jar: sessao, method: "PUT", corpo: { chave: "estatuto", versao: "1", ...corpo } },
+        400,
+      );
+    for (const arquivoUrl of [...tortos, { toString: "x" }, ["/api/arquivos/a"], 5])
+      await oficial({ arquivoUrl });
+    for (const chave of [{ toString: "x" }, ["estatuto"], 5]) await oficial({ chave });
+    await oficial({ arquivoUrl: "/api/arquivos/a", versao: { toString: "x" } });
+  }
+});
+
+test("vincular uma turma pela sala exige também a permissão de turmas", async (t) => {
+  const { chamar, cookies, abrirConta, criar, pedir, recusar } = await prepararMapa(t);
+  const jar = await abrirConta("social", { editar: ["mapa"], consultar: ["turmas"] });
+  const sala = await criar("locais", dadosSala);
+  const outra = await criar("locais", { ...dadosSala, nome: "Outra sala" });
+  const turma = await criar("turmas", { ...dadosTurma, salaId: sala.id });
+  const vinculos = async () =>
+    (await json(chamar("/api/mapa?todos=1"))).ensalamentos.filter(
+      (item) => item.turmaAtividadeId === turma.id,
+    );
+  const antes = await vinculos();
+  for (const turmaId of [turma.id, String(turma.id), null]) {
+    const dados = { ...outra, turmaId, substituirOcupacoes: [antes[0].id] };
+    await recusar("/api/mapa", { jar, method: "POST", corpo: { entidade: "locais", dados } }, 403);
+    await recusar(
+      "/api/mapa",
+      { jar, method: "PUT", corpo: { entidade: "locais", id: outra.id, dados } },
+      403,
+    );
+  }
+  // salvar a sala sem mexer no vínculo não falha nem desocupa a turma
+  for (const dados of [{ andar: "3º" }, { ...sala, andar: "4º" }])
+    await pedir(jar, "PUT", { entidade: "locais", id: sala.id, dados });
+  assert.deepEqual(await vinculos(), antes);
+  // nenhum cargo padrão perde o vínculo pela tela de salas
+  for (const cargo of cargosPainel)
+    assert.equal(cargo.editar.includes("mapa"), cargo.editar.includes("turmas"), cargo.chave);
+  await pedir(cookies, "PUT", {
+    entidade: "locais",
+    id: outra.id,
+    dados: { ...outra, turmaId: turma.id },
+  });
+  assert.equal((await vinculos()).find((item) => item.ativo).localId, outra.id);
 });

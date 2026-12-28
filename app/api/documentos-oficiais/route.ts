@@ -4,6 +4,7 @@ import { obterAmbiente } from "../../../worker/ambiente";
 import { getD1 } from "../../../db";
 import { garantirBanco } from "../../../db/inicializar";
 import { lerObjetoJson, ErroJsonInvalido } from "../../lib/corpo-json";
+import { chaveDoEndereco, podeUsarArquivo } from "../../arquivos/acesso";
 
 // mostra apenas os documentos oficiais já em uso no site
 export async function GET(request: Request) {
@@ -21,17 +22,24 @@ export async function GET(request: Request) {
 // troca o pdf e atualiza o catálogo público no mesmo lote
 export async function PUT(request: Request) {
   if (!origemValida(request)) return Response.json({ erro: "Origem inválida." }, { status: 403 });
-  const { resposta } = await exigirAdministradorApi("oficiais");
+  const { acesso, resposta } = await exigirAdministradorApi("oficiais");
   if (resposta) return resposta;
   try {
     await garantirBanco();
     const corpo = await lerObjetoJson(request);
+    // só texto e número são aceitos para não converter objetos recebidos
+    if ([corpo.chave, corpo.arquivoUrl, corpo.versao].some((valor) => Object(valor) === valor))
+      throw new ErroJsonInvalido("Há um campo com formato inválido.");
     if (!["estatuto", "regimento"].includes(String(corpo.chave)))
       throw new ErroJsonInvalido("Escolha Estatuto ou Regimento.");
     const endereco = String(corpo.arquivoUrl || "");
-    const correspondencia = endereco.match(/^\/api\/arquivos\/([^/?#]+)$/);
-    if (!correspondencia) throw new ErroJsonInvalido("Escolha um PDF enviado à biblioteca.");
-    const chave = decodeURIComponent(correspondencia[1]);
+    const chave = /^\/api\/arquivos\/[^/?#]+$/.test(endereco) ? chaveDoEndereco(endereco) : null;
+    if (!chave) throw new ErroJsonInvalido("Escolha um PDF enviado à biblioteca.");
+    if (!(await podeUsarArquivo(chave, acesso.usuario!)))
+      return Response.json(
+        { erro: "Este arquivo é privado de outra área do grêmio." },
+        { status: 403 },
+      );
     const arquivo = await obterAmbiente().BUCKET?.get(chave);
     if (!arquivo || arquivo.httpMetadata?.contentType !== "application/pdf")
       throw new ErroJsonInvalido("Este espaço aceita apenas arquivos PDF.");

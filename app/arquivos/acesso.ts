@@ -16,30 +16,41 @@ export async function podeUsarArquivo(
   return dados?.areaResponsavel === area || (await possuiReferenciaPublica(chave));
 }
 
+// separa a recusa por área de um endereço escrito errado
+export class ErroArquivoPrivado extends ErroJsonInvalido {}
+
+// lê a chave de um arquivo da biblioteca e recusa endereços malformados
+export function chaveDoEndereco(endereco: string) {
+  const caminho = endereco.trim().match(/^\/api\/arquivos\/([^/?#]+)(?:[?#].*)?$/);
+  if (!caminho) return null;
+  try {
+    const chave = decodeURIComponent(caminho[1]);
+    if (chave.length <= 500) return chave;
+  } catch {
+    // a mensagem abaixo também cobre endereços longos demais
+  }
+  throw new ErroJsonInvalido("Arquivo inválido.");
+}
+
 // confere também os arquivos escolhidos por uma chamada direta à api
 export async function validarArquivosDoCargo(valor: unknown, usuario: UsuarioPainel) {
   if (!areaRestrita(usuario.cargo)) return;
   const chaves = new Set<string>();
   function visitar(item: unknown) {
     if (typeof item === "string") {
-      const caminho = item.match(/^\/api\/arquivos\/([^/?#]+)(?:[?#].*)?$/);
-      if (caminho) {
-        try {
-          chaves.add(decodeURIComponent(caminho[1]));
-        } catch {
-          throw new ErroJsonInvalido("Arquivo inválido.");
-        }
-      }
+      const chave = chaveDoEndereco(item);
+      if (chave) chaves.add(chave);
     } else if (Array.isArray(item)) item.forEach(visitar);
     else if (item && typeof item === "object") {
       const objeto = item as Record<string, unknown>;
-      if (typeof objeto.arquivoChave === "string" && objeto.arquivoChave.trim())
-        chaves.add(objeto.arquivoChave.trim());
+      // os documentos aceitam os dois nomes para a chave do arquivo
+      for (const chave of [objeto.arquivoChave, objeto.chave])
+        if (typeof chave === "string" && chave.trim()) chaves.add(chave.trim());
       Object.values(item).forEach(visitar);
     }
   }
   visitar(valor);
   for (const chave of chaves)
     if (!(await podeUsarArquivo(chave, usuario)))
-      throw new ErroJsonInvalido("Este arquivo é privado de outra área do grêmio.");
+      throw new ErroArquivoPrivado("Este arquivo é privado de outra área do grêmio.");
 }

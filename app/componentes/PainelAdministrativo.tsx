@@ -996,7 +996,10 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
         ) : secaoEventos === "turmas" ? (
           <PainelTurmas aoMudarEstadoSujo={setPainelFilhoSujo} />
         ) : mapaAberto ? (
-          <PainelMapaColegio aoMudarEstadoSujo={setPainelFilhoSujo} />
+          <PainelMapaColegio
+            aoMudarEstadoSujo={setPainelFilhoSujo}
+            podeVincularTurma={pode("turmas", true)}
+          />
         ) : tipo === "movimentos" && arquivoMovimentos ? (
           <ArquivoMovimentos voltar={() => setArquivoMovimentos(false)} />
         ) : (

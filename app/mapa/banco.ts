@@ -123,7 +123,10 @@ type OpcoesListagem = {
   busca?: string;
   turno?: string;
   tipo?: string;
+  // indica a única seção que a pessoa pode ler por inteiro
+  secao?: SecaoMapa | null;
 };
+export type SecaoMapa = "locais" | "turmas";
 
 // busca os dados completos do mapa
 export async function obterDadosMapa(opcoes: OpcoesListagem = {}): Promise<DadosMapa> {
@@ -189,8 +192,63 @@ export async function obterDadosMapa(opcoes: OpcoesListagem = {}): Promise<Dados
     ensalamentos: (ensalamentos.results as LinhaEnsalamento[]).map(formatarEnsalamento),
   };
 
+  // reduz a outra seção antes dos filtros para a busca não revelar rascunhos
+  const permitidos =
+    todos && opcoes.secao ? limitarSecao(dados, await obterDadosMapa(), opcoes.secao) : dados;
   // aplica os filtros de texto turno e tipo
-  return filtrarDados(dados, opcoes);
+  return filtrarDados(permitidos, opcoes);
+}
+
+// mantém da outra seção só o que já é público e o que identifica os vínculos
+function limitarSecao(dados: DadosMapa, publicos: DadosMapa, secao: SecaoMapa): DadosMapa {
+  const grupo = secao === "locais" ? "local" : "atividade";
+  const categorias = dados.categorias.filter((item) => item.grupo === grupo || item.ativo);
+  if (secao === "locais")
+    return {
+      categorias,
+      locais: dados.locais,
+      turmas: publicos.turmas.map((turma) => ({ ...turma, criadoEm: "" })),
+      // mostra que a sala está ocupada sem os detalhes da turma
+      ensalamentos: dados.ensalamentos
+        .filter((item) => item.ativo)
+        .map(
+          ({ id, turmaAtividadeId, localId, ativo }) =>
+            ({ id, turmaAtividadeId, localId, ativo }) as EnsalamentoMapa,
+        ),
+    };
+  const publicas = new Set(publicos.locais.map((local) => local.id));
+  const vinculadas = new Set(
+    dados.ensalamentos.filter((item) => item.ativo).map((item) => item.localId),
+  );
+  return {
+    ...dados,
+    categorias,
+    locais: dados.locais.flatMap((local) => {
+      if (publicas.has(local.id)) return [{ ...local, criadoEm: "" }];
+      if (!vinculadas.has(local.id)) return [];
+      // a sala fora do público aparece só com nome e número na turma que a ocupa
+      const { id, nome, numero, ativo, publicado } = local;
+      return [{ id, nome, numero, ativo, publicado } as LocalMapa];
+    }),
+  };
+}
+
+// separa as fotos que a operação liga a uma sala ou torna públicas
+export async function fotosParaConferir(locais: unknown[], completar: boolean) {
+  const { results } = await getD1().prepare("SELECT * FROM locais_colegio").all<LinhaLocal>();
+  const salvos = new Map(results.map((linha) => [linha.id, formatarLocal(linha)]));
+  return locais.flatMap((item) => {
+    const recebido = objetoRecebido(item);
+    const salvo = salvos.get(Number(recebido.id));
+    // a edição de uma sala que não existe é recusada na gravação
+    if (completar && !salvo) return [];
+    // usa o resultado final porque a edição pode enviar só alguns campos
+    const final = validarLocalMapa(completar ? { ...salvo, ...recebido } : recebido);
+    const continuaIgual =
+      salvo?.imagemUrl === final.imagemUrl &&
+      ((salvo.ativo && salvo.publicado) || !final.ativo || !final.publicado);
+    return final.imagemUrl && !continuaIgual ? [final.imagemUrl] : [];
+  });
 }
 
 // cria uma cópia completa dos dados do mapa

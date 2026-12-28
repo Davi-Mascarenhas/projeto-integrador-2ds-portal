@@ -23,7 +23,11 @@ const alas = alasMapa.map((ala) => ({ valor: ala, nome: ala }));
 // reúne as salas e os campos de localização usados no portal
 export default function PainelMapaColegio({
   aoMudarEstadoSujo,
-}: { aoMudarEstadoSujo?: AoMudarEstadoSujo } = {}) {
+  podeVincularTurma,
+}: {
+  aoMudarEstadoSujo?: AoMudarEstadoSujo;
+  podeVincularTurma: boolean;
+}) {
   const [dados, setDados] = useState<DadosMapa>(dadosVazios);
   const [formulario, setFormulario] = useState<FormularioMapa | null>(null);
   const [idEditando, setIdEditando] = useState<number | null>(null);
@@ -308,52 +312,54 @@ export default function PainelMapaColegio({
               enviarImagem={enviarImagem}
             />
           </div>
-          {/* vincula uma turma existente sem criar um segundo cadastro */}
-          <details className="salas-vinculo">
-            <summary>Vincular turma (opcional)</summary>
-            <label>
-              <CheckboxComAjuda
-                checked={vincularTurma}
-                onChange={(evento) => {
-                  setVincularTurma(evento.target.checked);
-                  setMudou(true);
-                }}
-                explicacao="Marcado: vincula uma turma já publicada e confere os horários da sala. Desmarcado: salva a sala sem adicionar ou trocar vínculos de turma."
-                aria-label="Escolher uma turma existente"
-              />
-              Escolher uma turma existente
-            </label>
-            {vincularTurma && (
-              <div className="grade-campos-painel">
-                <label>
-                  <span>Turma publicada</span>
-                  <select
-                    required
-                    value={turmaId}
-                    onChange={(evento) => {
-                      setTurmaId(evento.target.value);
-                      setMudou(true);
-                    }}
-                  >
-                    <option value="">Selecione a turma</option>
-                    {turmasDisponiveis.map((item) => (
-                      <option key={item.id} value={item.id}>
-                        {item.nome} · {nomesTurnos[item.turno]}
-                        {item.turnoParcial
-                          ? ` · ${rotuloDiasDeAula(item.diasSemana, true)} · ${item.horarioInicial}–${item.horarioFinal}`
-                          : ""}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-              </div>
-            )}
-            <p>
-              O vínculo considera o turno, os dias de aula, o horário e a validade da turma. Se ela
-              já tiver uma sala, você poderá confirmar a transferência. Para criar uma turma nova,
-              use o menu Turmas.
-            </p>
-          </details>
+          {/* vincula uma turma existente para quem também edita as turmas */}
+          {podeVincularTurma && (
+            <details className="salas-vinculo">
+              <summary>Vincular turma (opcional)</summary>
+              <label>
+                <CheckboxComAjuda
+                  checked={vincularTurma}
+                  onChange={(evento) => {
+                    setVincularTurma(evento.target.checked);
+                    setMudou(true);
+                  }}
+                  explicacao="Marcado: vincula uma turma já publicada e confere os horários da sala. Desmarcado: salva a sala sem adicionar ou trocar vínculos de turma."
+                  aria-label="Escolher uma turma existente"
+                />
+                Escolher uma turma existente
+              </label>
+              {vincularTurma && (
+                <div className="grade-campos-painel">
+                  <label>
+                    <span>Turma publicada</span>
+                    <select
+                      required
+                      value={turmaId}
+                      onChange={(evento) => {
+                        setTurmaId(evento.target.value);
+                        setMudou(true);
+                      }}
+                    >
+                      <option value="">Selecione a turma</option>
+                      {turmasDisponiveis.map((item) => (
+                        <option key={item.id} value={item.id}>
+                          {item.nome} · {nomesTurnos[item.turno]}
+                          {item.turnoParcial
+                            ? ` · ${rotuloDiasDeAula(item.diasSemana, true)} · ${item.horarioInicial}–${item.horarioFinal}`
+                            : ""}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                </div>
+              )}
+              <p>
+                O vínculo considera o turno, os dias de aula, o horário e a validade da turma. Se
+                ela já tiver uma sala, você poderá confirmar a transferência. Para criar uma turma
+                nova, use o menu Turmas.
+              </p>
+            </details>
+          )}
           <div className="acoes-formulario-painel">
             <button type="button" onClick={fecharFormulario}>
               Cancelar
