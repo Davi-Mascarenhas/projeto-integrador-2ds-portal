@@ -1,6 +1,9 @@
 // verifica o servidor real com um banco isolado e senhas usadas apenas neste teste
 import test from "node:test";
-import { cadastrarTitulares, autorizar } from "./apoio/aprovacoes.mjs";
+import crypto from "node:crypto";
+import { syncBuiltinESMExports } from "node:module";
+import { cadastrarTitulares, autorizar, entrarNoTeste } from "./apoio/aprovacoes.mjs";
+import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
 import { anoVigente } from "./apoio/relogio.mjs";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -1063,4 +1066,236 @@ test("o painel protege os cargos, as vagas e as sessões em todo o ciclo de senh
   } finally {
     sqlite.close();
   }
+});
+
+// conta os cálculos e recusa o que a hospedagem também recusaria
+function observarCalculos(t, { teto = Infinity, aoCalcular = () => {} } = {}) {
+  const original = crypto.pbkdf2;
+  const pedidos = [];
+  t.mock.method(crypto, "pbkdf2", (senha, sal, iteracoes, ...resto) => {
+    pedidos.push(iteracoes);
+    if (iteracoes > teto) throw new Error(`iteration counts above ${teto} are not supported`);
+    aoCalcular();
+    return original(senha, sal, iteracoes, ...resto);
+  });
+  syncBuiltinESMExports();
+  t.after(() => {
+    t.mock.restoreAll();
+    syncBuiltinESMExports();
+  });
+  return pedidos;
+}
+
+// grava a mesma senha como as versões anteriores do portal gravavam
+const formatosAnteriores = {
+  "100 mil": (senha, sal) => crypto.pbkdf2Sync(senha, sal, 100000, 32, "sha256").toString("hex"),
+  "600 mil": (senha, sal) =>
+    "pbkdf2-sha256$600000$" + crypto.pbkdf2Sync(senha, sal, 600000, 32, "sha256").toString("hex"),
+};
+function gravarFormatoAnterior(sqlite, formato, senha, login = "admin") {
+  const sal = "sal-anterior-" + login;
+  const resumo = formatosAnteriores[formato](senha, sal);
+  sqlite.prepare("UPDATE acessos_painel SET resumo=?, sal=? WHERE login=?").run(resumo, sal, login);
+  return resumo;
+}
+const lerAcesso = (sqlite, login = "admin") =>
+  sqlite.prepare("SELECT * FROM acessos_painel WHERE login=?").get(login);
+
+async function tentarEntrar(chamar, login, senha, geral = true) {
+  const jar = new Map();
+  const resposta = await chamar("/api/login", {
+    jar,
+    method: "POST",
+    formulario: { login, senha, geral: geral ? "1" : "0" },
+    esperado: 303,
+  });
+  return { jar, destino: resposta.headers.get("location") };
+}
+
+test("em produção o primeiro acesso, o login e a troca respeitam o teto da hospedagem", async (t) => {
+  const pedidos = observarCalculos(t, { teto: 100000 });
+  const portal = await abrirPortalMemoria({ variaveis: { AMBIENTE: "producao" } });
+  t.after(() => portal.fechar());
+  const { chamar, cookies, senhaAdmin, sqlite } = portal;
+  assert.match(lerAcesso(sqlite).resumo, /^pbkdf2-sha256-6x100000\$[a-f0-9]{64}$/);
+  await entrarNoTeste(chamar, "admin", senhaAdmin, true);
+  // cria, confirma e troca as senhas dos três titulares
+  const [titular] = await cadastrarTitulares(chamar, cookies, senhaAdmin);
+  assert.match(
+    (await tentarEntrar(chamar, titular.login, titular.provisoria, false)).destino,
+    /erro=1/,
+  );
+  await chamar("/api/acessos", {
+    method: "POST",
+    esperado: 403,
+    corpo: {
+      cargo: "apoio",
+      nome: "Apoio",
+      login: "apoio",
+      senhaAtual: "errada",
+      confirmado: true,
+    },
+  });
+  assert.deepEqual([...new Set(pedidos)], [100000]);
+});
+
+test("o resumo encadeia seis cálculos e muda o sal em cada rodada", async () => {
+  await ambienteDaRequisicao.run(
+    { SESSION_SECRET: "segredo isolado do teste de hashes" },
+    async () => {
+      const senha = "sénha*do.encadeamento";
+      const { sal, resumo } = await prepararSenha(senha);
+      let valor = senha;
+      for (let rodada = 1; rodada <= 6; rodada++)
+        valor = crypto.pbkdf2Sync(valor, `${sal}:${rodada}`, 100000, 32, "sha256");
+      assert.equal(resumo, "pbkdf2-sha256-6x100000$" + valor.toString("hex"));
+    },
+  );
+});
+
+test("as senhas dos formatos anteriores entram e são regravadas sem mudar a conta", async (t) => {
+  const portal = await abrirPortalMemoria();
+  t.after(() => portal.fechar());
+  const { chamar, cookies, senhaAdmin, sqlite } = portal;
+  const provisorio = await (
+    await chamar("/api/acessos", {
+      method: "POST",
+      esperado: 201,
+      corpo: {
+        cargo: "presidente",
+        nome: "Titular",
+        login: "titular",
+        senhaAtual: senhaAdmin,
+        confirmado: true,
+      },
+    })
+  ).json();
+  for (const formato of Object.keys(formatosAnteriores)) {
+    for (const [login, senha, geral] of [
+      ["admin", senhaAdmin, true],
+      ["titular", provisorio.senha, false],
+    ]) {
+      const anterior = gravarFormatoAnterior(sqlite, formato, senha, login);
+      const antes = lerAcesso(sqlite, login);
+      assert.match((await tentarEntrar(chamar, login, "senha.errada", geral)).destino, /erro=1/);
+      assert.equal(lerAcesso(sqlite, login).resumo, anterior);
+      const jar = await entrarNoTeste(chamar, login, senha, geral);
+      const { resumo, sal, ...depois } = lerAcesso(sqlite, login);
+      assert.match(resumo, /^pbkdf2-sha256-6x100000\$/);
+      assert.notEqual(sal, antes.sal);
+      assert.deepEqual({ ...depois, resumo: anterior, sal: antes.sal }, { ...antes });
+      // a senha provisória continua servindo só para criar a pessoal
+      await chamar(geral ? "/api/acessos" : "/api/senha-geral", {
+        jar,
+        esperado: geral ? 200 : 403,
+      });
+      await entrarNoTeste(chamar, login, senha, geral);
+    }
+    // quem já estava conectado continua no painel
+    await chamar("/api/acessos", { jar: cookies });
+  }
+});
+
+test("em produção a senha de 100 mil entra e a de 600 mil é recusada sem erro", async (t) => {
+  const pedidos = observarCalculos(t, { teto: 100000 });
+  const portal = await abrirPortalMemoria({ variaveis: { AMBIENTE: "producao" } });
+  t.after(() => portal.fechar());
+  const { chamar, senhaAdmin, sqlite } = portal;
+  gravarFormatoAnterior(sqlite, "100 mil", senhaAdmin);
+  await entrarNoTeste(chamar, "admin", senhaAdmin, true);
+  assert.match(lerAcesso(sqlite).resumo, /^pbkdf2-sha256-6x100000\$/);
+  const anterior = gravarFormatoAnterior(sqlite, "600 mil", senhaAdmin);
+  assert.match((await tentarEntrar(chamar, "admin", senhaAdmin)).destino, /erro=1/);
+  assert.equal(lerAcesso(sqlite).resumo, anterior);
+  assert.equal(Math.max(...pedidos), 100000);
+});
+
+test("uma falha ao regravar não impede a entrada nem estraga a senha salva", async (t) => {
+  const portal = await abrirPortalMemoria();
+  t.after(() => portal.fechar());
+  const { chamar, senhaAdmin, sqlite } = portal;
+  const avisos = t.mock.method(console, "error", () => {});
+  const anterior = gravarFormatoAnterior(sqlite, "100 mil", senhaAdmin);
+  sqlite.exec(`CREATE TRIGGER falhar_regravacao AFTER UPDATE OF resumo ON acessos_painel
+    BEGIN SELECT RAISE(ABORT, 'falha simulada'); END`);
+  const jar = await entrarNoTeste(chamar, "admin", senhaAdmin, true);
+  await chamar("/api/acessos", { jar });
+  assert.equal(lerAcesso(sqlite).resumo, anterior);
+  assert.equal(avisos.mock.callCount(), 1);
+  assert.equal(JSON.stringify(avisos.mock.calls[0].arguments).includes(senhaAdmin), false);
+  sqlite.exec("DROP TRIGGER falhar_regravacao");
+  await entrarNoTeste(chamar, "admin", senhaAdmin, true);
+  assert.match(lerAcesso(sqlite).resumo, /^pbkdf2-sha256-6x100000\$/);
+});
+
+test("dois logins ao mesmo tempo regravam a senha e mantêm as duas sessões", async (t) => {
+  const portal = await abrirPortalMemoria();
+  t.after(() => portal.fechar());
+  const { chamar, senhaAdmin, sqlite } = portal;
+  gravarFormatoAnterior(sqlite, "100 mil", senhaAdmin);
+  const sessoes = await Promise.all(
+    [1, 2].map(() => entrarNoTeste(chamar, "admin", senhaAdmin, true)),
+  );
+  for (const jar of sessoes) await chamar("/api/acessos", { jar });
+  assert.equal(lerAcesso(sqlite).versao, 1);
+  await entrarNoTeste(chamar, "admin", senhaAdmin, true);
+});
+
+test("a regravação não desfaz uma troca de senha feita durante o login", async (t) => {
+  const portal = await abrirPortalMemoria();
+  t.after(() => portal.fechar());
+  const { chamar, senhaAdmin, sqlite } = portal;
+  gravarFormatoAnterior(sqlite, "100 mil", senhaAdmin);
+  let trocou = false;
+  observarCalculos(t, {
+    aoCalcular() {
+      if (!trocou)
+        sqlite.exec(
+          "UPDATE acessos_painel SET resumo='outra', versao=versao+1 WHERE login='admin'",
+        );
+      trocou = true;
+    },
+  });
+  assert.match((await tentarEntrar(chamar, "admin", senhaAdmin)).destino, /erro=1/);
+  assert.equal(lerAcesso(sqlite).resumo, "outra");
+});
+
+test("trocar a chave de sessão mantém as senhas salvas", async (t) => {
+  const portal = await abrirPortalMemoria();
+  t.after(() => portal.fechar());
+  const { d1, senhaAdmin, sqlite } = portal;
+  const antes = lerAcesso(sqlite);
+  const ambiente = {
+    DB: d1,
+    ADMIN_LOGIN: "admin",
+    ADMIN_PASSWORD: senhaAdmin,
+    SESSION_SECRET: "outra chave de sessão usada só neste teste",
+  };
+  await ambienteDaRequisicao.run(ambiente, async () => {
+    assert.equal((await autenticarSenha("admin", senhaAdmin, true)).id, antes.id);
+    assert.equal((await autenticarSenha("admin", senhaAdmin, true)).id, antes.id);
+    assert.equal(await autenticarSenha("admin", "senha.errada", true), null);
+  });
+  const depois = lerAcesso(sqlite);
+  assert.notEqual(depois.busca, antes.busca);
+  assert.equal(depois.resumo, antes.resumo);
+});
+
+test("login inexistente, modo errado e senha errada fazem os mesmos cálculos", async (t) => {
+  const portal = await abrirPortalMemoria();
+  t.after(() => portal.fechar());
+  const { chamar, senhaAdmin, sqlite } = portal;
+  const pedidos = observarCalculos(t);
+  const medir = async (login, senha, geral = true) => {
+    pedidos.length = 0;
+    const { destino } = await tentarEntrar(chamar, login, senha, geral);
+    assert.match(destino, /erro=1/);
+    return [...pedidos];
+  };
+  const esperado = Array(6).fill(100000);
+  assert.deepEqual(await medir("admin", "senha.errada"), esperado);
+  assert.deepEqual(await medir("inexistente", "senha.errada"), esperado);
+  assert.deepEqual(await medir("admin", senhaAdmin, false), esperado);
+  gravarFormatoAnterior(sqlite, "100 mil", senhaAdmin);
+  assert.deepEqual(await medir("admin", "senha.errada"), esperado);
 });

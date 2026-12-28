@@ -298,11 +298,10 @@ test("o formato de senha anterior é atualizado só depois de entrar com a mesma
   const acessos = sqlite.prepare("SELECT resumo, sal, versao FROM acessos_painel").all();
   assert.equal(acessos.length, 1);
   assert.notEqual(acessos[0].sal, sal);
-  assert.equal(
-    acessos[0].resumo,
-    "pbkdf2-sha256$600000$" +
-      pbkdf2Sync(senhaAdmin, acessos[0].sal, 600000, 32, "sha256").toString("hex"),
-  );
+  let reforcado = senhaAdmin;
+  for (let rodada = 1; rodada <= 6; rodada++)
+    reforcado = pbkdf2Sync(reforcado, `${acessos[0].sal}:${rodada}`, 100000, 32, "sha256");
+  assert.equal(acessos[0].resumo, "pbkdf2-sha256-6x100000$" + reforcado.toString("hex"));
   assert.equal(acessos[0].versao, 1);
   await entrarNoTeste(chamar, principal.login, senhaAdmin, true);
 });

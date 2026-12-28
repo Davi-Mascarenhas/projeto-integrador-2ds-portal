@@ -58,24 +58,48 @@ export async function buscaSenha(senha: string) {
   );
   return hex(await crypto.subtle.sign("HMAC", chave, texto.encode(`senha-painel:${senha}`)));
 }
-// usa o formato antigo só para conferir as senhas que já existiam
-const prefixo = "pbkdf2-sha256$600000$";
-async function resumoSenha(senha: string, sal: string, antigo = false) {
-  return new Promise<string>((resolver, recusar) => {
-    pbkdf2(senha, sal, antigo ? 100000 : 600000, 32, "sha256", (erro, bytes) => {
+// a hospedagem aceita no máximo 100 mil iterações em cada chamada
+const iteracoes = 100000;
+const rodadas = 6;
+const prefixo = "pbkdf2-sha256-6x100000$";
+const prefixoAnterior = "pbkdf2-sha256$600000$";
+function calcular(senha: string | Uint8Array, sal: string, total = iteracoes) {
+  return new Promise<Uint8Array>((resolver, recusar) => {
+    pbkdf2(senha, sal, total, 32, "sha256", (erro, bytes) => {
       if (erro) recusar(erro);
-      else resolver((antigo ? "" : prefixo) + hex(bytes));
+      else resolver(bytes);
     });
   });
+}
+// o resultado de cada rodada vira a senha da seguinte
+async function encadear(senha: string | Uint8Array, sal: string, primeira = 1) {
+  let valor = senha;
+  for (let rodada = primeira; rodada <= rodadas; rodada++)
+    valor = await calcular(valor, `${sal}:${rodada}`);
+  return valor as Uint8Array;
+}
+export async function resumoSenha(senha: string, sal: string) {
+  return prefixo + hex(await encadear(senha, sal));
 }
 export async function prepararSenha(senha: string) {
   const sal = hex(crypto.getRandomValues(new Uint8Array(24)));
   return { sal, resumo: await resumoSenha(senha, sal), busca: await buscaSenha(senha) };
 }
-export async function conferirSenha(senha: string, acesso: AcessoSalvo) {
-  const antigo = /^[a-f0-9]{64}$/.test(acesso.resumo);
-  if (!antigo && !acesso.resumo.startsWith(prefixo)) return false;
-  return comparar(await resumoSenha(senha, acesso.sal, antigo), acesso.resumo);
+export async function conferirSenha(senha: string, acesso: AcessoSalvo | null) {
+  const salvo = acesso?.resumo ?? "";
+  // os formatos anteriores só servem para conferir senhas que já existiam
+  if (acesso && /^[a-f0-9]{64}$/.test(salvo)) {
+    const calculado = await calcular(senha, acesso.sal);
+    if (comparar(hex(calculado), salvo)) return true;
+    // completa as rodadas para o erro ter sempre o mesmo custo
+    await encadear(calculado, acesso.sal, 2);
+    return false;
+  }
+  if (acesso && salvo.startsWith(prefixoAnterior) && obterAmbiente().AMBIENTE !== "producao")
+    return comparar(prefixoAnterior + hex(await calcular(senha, acesso.sal, 600000)), salvo);
+  // sem conta também calcula, para a demora não revelar quais logins existem
+  const calculado = await resumoSenha(senha, acesso?.sal ?? "sem-conta");
+  return Boolean(acesso) && comparar(calculado, salvo);
 }
 export function gerarSenhaPainel() {
   return hex(crypto.getRandomValues(new Uint8Array(15)));
@@ -208,27 +232,28 @@ export async function autenticarSenha(loginRecebido: string, senha: string, gera
     .prepare("SELECT * FROM acessos_painel WHERE login = ?")
     .bind(login)
     .first<AcessoSalvo>();
-  if (
-    !acesso ||
-    !obterCargo(acesso.cargo) ||
-    (acesso.cargo === "geral") !== geral ||
-    !(await conferirSenha(senha, acesso))
-  )
-    return null;
+  const permitido =
+    acesso && obterCargo(acesso.cargo) && (acesso.cargo === "geral") === geral ? acesso : null;
+  if (!(await conferirSenha(senha, permitido)) || !permitido) return null;
   // reforça os registros antigos depois de conferir a senha correta
   const busca = await buscaSenha(senha);
-  if (busca !== acesso.busca || !acesso.resumo.startsWith(prefixo)) {
-    const atual = acesso.resumo.startsWith(prefixo) ? acesso : await prepararSenha(senha);
-    const salvo = await getD1()
-      .prepare(
-        `UPDATE acessos_painel SET resumo = ?, sal = ?, busca = ?
-         WHERE id = ? AND versao = ? RETURNING id`,
-      )
-      .bind(atual.resumo, atual.sal, busca, acesso.id, acesso.versao)
-      .first();
-    if (!salvo) return null;
+  if (busca !== permitido.busca || !permitido.resumo.startsWith(prefixo)) {
+    try {
+      const atual = permitido.resumo.startsWith(prefixo) ? permitido : await prepararSenha(senha);
+      const salvo = await getD1()
+        .prepare(
+          `UPDATE acessos_painel SET resumo = ?, sal = ?, busca = ?
+           WHERE id = ? AND versao = ? RETURNING id`,
+        )
+        .bind(atual.resumo, atual.sal, busca, permitido.id, permitido.versao)
+        .first();
+      if (!salvo) return null;
+    } catch (erro) {
+      // a senha já foi conferida e a regravação fica para a próxima entrada
+      console.error("Falha ao atualizar o formato da senha", erro);
+    }
   }
-  return acesso;
+  return permitido;
 }
 
 // confirma a senha do próprio acesso que está conectado
