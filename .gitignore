@@ -4,6 +4,7 @@
 # arquivos gerados pela compilação
 /dist/
 /.next/
+/.vinext/
 next-env.d.ts
 *.tsbuildinfo
 

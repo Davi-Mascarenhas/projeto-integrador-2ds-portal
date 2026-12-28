@@ -1,3 +1,4 @@
+import ImagemPortal from "../componentes/ImagemPortal";
 import type { Metadata } from "next";
 import Link from "next/link";
 import CabecalhoPagina from "../componentes/CabecalhoPagina";
@@ -43,8 +44,9 @@ export default function PaginaGecep() {
           </div>
         </div>
         <div className="quadro-logo-interno">
-          <img
-            src="/logo-gecep-com-texto.png"
+          <ImagemPortal
+            loading="eager"
+            src="/logo-gecep-com-texto.webp"
             alt="GECEP — Grêmio Estudantil do Colégio Estadual do Paraná"
           />
           <small>Representação oficial do corpo discente do CEP</small>

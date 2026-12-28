@@ -1,5 +1,6 @@
 "use client";
 
+import ImagemPortal from "./ImagemPortal";
 import { anoDoPortal } from "../conteudo/periodos";
 
 import Link from "next/link";
@@ -60,7 +61,7 @@ export function CartaoEventoInterno({ evento }: { evento: EventoPublico }) {
     : "";
   const conteudo = (
     <>
-      {imagem && <img className="capa-cartao-evento" src={imagem} alt="" />}
+      {imagem && <ImagemPortal className="capa-cartao-evento" src={imagem} alt="" />}
       <div className="conteudo-cartao-evento">
         <div className="linha-selos-evento">
           <SeloSituacao situacao={evento.arquivado ? "arquivado" : evento.situacao} />
@@ -670,7 +671,7 @@ export function DetalheEventoInterno({ slug }: { slug: string }) {
               <span className="categoria-publica">{evento.categoria}</span>
             )}
           </div>
-          {imagem && <img src={imagem} alt="" />}
+          {imagem && <ImagemPortal loading="eager" src={imagem} alt="" />}
         </div>
         <ListaDefinicoes
           itens={[

@@ -56,7 +56,12 @@ export async function POST(request: Request) {
       { erro: "O armazenamento de arquivos não está configurado." },
       { status: 503 },
     );
-  const formulario = await request.formData();
+  let formulario: FormData;
+  try {
+    formulario = await request.formData();
+  } catch {
+    return Response.json({ erro: "Envio de arquivo inválido." }, { status: 400 });
+  }
   const arquivo = formulario.get("arquivo");
   if (!(arquivo instanceof File))
     return Response.json({ erro: "Escolha um arquivo." }, { status: 400 });

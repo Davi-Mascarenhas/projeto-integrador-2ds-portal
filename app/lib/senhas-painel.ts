@@ -20,8 +20,21 @@ export type AcessoSalvo = {
   versao: number;
 };
 const texto = new TextEncoder();
+export class ConfiguracaoPainelInvalida extends Error {}
+
 export function segredoSessao() {
-  return obterAmbiente().SESSION_SECRET ?? process.env.SESSION_SECRET ?? "";
+  const ambiente = obterAmbiente();
+  const segredo = ambiente.SESSION_SECRET ?? process.env.SESSION_SECRET ?? "";
+  // a chave que assina os acessos precisa ser independente da senha
+  if (
+    segredo.length < 32 ||
+    segredo === "troque-por-uma-frase-longa-e-unica" ||
+    segredo === (ambiente.ADMIN_PASSWORD ?? process.env.ADMIN_PASSWORD)
+  )
+    throw new ConfiguracaoPainelInvalida(
+      "Defina uma chave SESSION_SECRET exclusiva com pelo menos 32 caracteres.",
+    );
+  return segredo;
 }
 function hex(bytes: ArrayBuffer | Uint8Array) {
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -36,7 +49,6 @@ function comparar(a: string, b: string) {
 // usa uma chave do servidor para procurar a senha sem testar todos os resumos
 export async function buscaSenha(senha: string) {
   const segredo = segredoSessao();
-  if (!segredo) throw new Error("Defina SESSION_SECRET antes de usar o painel.");
   const chave = await crypto.subtle.importKey(
     "raw",
     texto.encode(segredo),
@@ -73,23 +85,34 @@ export function gerarSenhaPainel() {
 export function loginGeralAmbiente() {
   const login = normalizarLogin(obterAmbiente().ADMIN_LOGIN ?? process.env.ADMIN_LOGIN ?? "admin");
   if (!loginValido(login))
-    throw new Error("ADMIN_LOGIN deve conter somente letras minúsculas, sem espaços ou números.");
+    throw new ConfiguracaoPainelInvalida(
+      "ADMIN_LOGIN deve conter somente letras minúsculas, sem espaços ou números.",
+    );
   return login;
 }
+
+// lembra só a configuração inicial do banco sem guardar senhas ou permissões
+const loginsPreparados = new WeakMap<D1Database, string>();
 
 export async function garantirAcessos() {
   await garantirBanco();
   const banco = getD1();
   const login = loginGeralAmbiente();
+  if (loginsPreparados.get(banco) === login) return;
   if (
     !(await banco
       .prepare("SELECT chave FROM cargas_iniciais WHERE chave = 'acessos-painel-v1'")
       .first())
   ) {
     const senha = obterAmbiente().ADMIN_PASSWORD ?? process.env.ADMIN_PASSWORD ?? "";
-    if (!senhaPermitida(senha))
-      throw new Error(
+    // só um banco novo precisa da senha inicial
+    if (!senhaPermitida(senha) || senha === "troque-esta-senha")
+      throw new ConfiguracaoPainelInvalida(
         "Defina ADMIN_PASSWORD sem espaços ou underline para criar o primeiro acesso geral.",
+      );
+    if (obterAmbiente().AMBIENTE === "producao" && senha.length < 12)
+      throw new ConfiguracaoPainelInvalida(
+        "A primeira senha de produção precisa ter pelo menos 12 caracteres.",
       );
     const protegido = await prepararSenha(senha);
     await banco.batch([
@@ -105,6 +128,7 @@ export async function garantirAcessos() {
     ]);
   }
   await prepararLoginsExistentes(login);
+  loginsPreparados.set(banco, login);
 }
 
 // acrescenta logins aos acessos antigos sem trocar suas senhas
@@ -191,6 +215,19 @@ export async function autenticarSenha(loginRecebido: string, senha: string, gera
     !(await conferirSenha(senha, acesso))
   )
     return null;
+  // reforça os registros antigos depois de conferir a senha correta
+  const busca = await buscaSenha(senha);
+  if (busca !== acesso.busca || !acesso.resumo.startsWith(prefixo)) {
+    const atual = acesso.resumo.startsWith(prefixo) ? acesso : await prepararSenha(senha);
+    const salvo = await getD1()
+      .prepare(
+        `UPDATE acessos_painel SET resumo = ?, sal = ?, busca = ?
+         WHERE id = ? AND versao = ? RETURNING id`,
+      )
+      .bind(atual.resumo, atual.sal, busca, acesso.id, acesso.versao)
+      .first();
+    if (!salvo) return null;
+  }
   return acesso;
 }
 

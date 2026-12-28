@@ -1,8 +1,10 @@
 import { NextResponse } from "next/server";
 import { criarTokenSessao, caminhoSeguro, NOME_COOKIE_SESSAO } from "../../lib/sessao";
 import { registrarEntradaPainel } from "../../lib/historico-painel";
-import { autenticarSenha } from "../../lib/senhas-painel";
+import { autenticarSenha, ConfiguracaoPainelInvalida } from "../../lib/senhas-painel";
 import { origemValida } from "../../lib/autorizacao";
+import { obterAmbiente } from "../../../worker/ambiente";
+import { normalizarLogin, loginValido } from "../../lib/regras-acesso";
 import {
   consumirTentativa,
   guardarNavegador,
@@ -16,8 +18,13 @@ export async function POST(request: Request) {
   if (!origemValida(request)) return new Response("Origem inválida.", { status: 403 });
 
   // lê o login a senha e o destino recebidos
-  const formulario = await request.formData();
-  const login = String(formulario.get("login") ?? "");
+  let formulario: FormData;
+  try {
+    formulario = await request.formData();
+  } catch {
+    return Response.json({ erro: "Formulário de entrada inválido." }, { status: 400 });
+  }
+  const login = normalizarLogin(String(formulario.get("login") ?? ""));
   const senha = String(formulario.get("senha") ?? "");
   const retorno = caminhoSeguro(String(formulario.get("returnTo") ?? "/painel"));
 
@@ -26,9 +33,20 @@ export async function POST(request: Request) {
   const tentativa = await consumirTentativa("login", navegador);
   if (!tentativa.permitido) return voltarAoLogin("limite");
 
+  // protege a mesma conta quando as tentativas vêm de vários navegadores
+  const limite = obterAmbiente().LIMITE_LOGIN;
+  if (limite && loginValido(login) && !(await limite.limit({ key: login })).success)
+    return voltarAoLogin("aguarde");
+
   // devolve ao login quando a senha está errada
   const geral = formulario.get("geral") === "1";
-  const acesso = await autenticarSenha(login, senha, geral);
+  const acesso = await autenticarSenha(login, senha, geral).catch((erro) => {
+    if (!(erro instanceof ConfiguracaoPainelInvalida)) throw erro;
+    // só quem cuida do servidor recebe o detalhe da configuração
+    console.error(erro.message);
+    return voltarAoLogin("configuracao");
+  });
+  if (acesso instanceof Response) return acesso;
   if (!acesso) {
     return voltarAoLogin(tentativa.limite.bloqueado ? "limite" : "1");
   }
@@ -53,6 +71,7 @@ export async function POST(request: Request) {
     if (formulario.get("geral") === "1") destino.searchParams.set("geral", "1");
     destino.searchParams.set("returnTo", retorno);
     const resposta = NextResponse.redirect(destino, 303);
+    if (erro === "aguarde") resposta.headers.set("retry-after", "60");
     if (tentativa.limite.bloqueado)
       resposta.headers.set("retry-after", String(tentativa.limite.tentarEm));
     return guardarNavegador(resposta, request, navegador);

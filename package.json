@@ -3,46 +3,57 @@
   "version": "0.1.0",
   "private": true,
   "engines": {
-    "node": ">=22.13.0"
+    "node": ">=22.19.0"
   },
   "scripts": {
     "dev": "node scripts/comando-local.mjs vite",
-    "build": "node scripts/comando-local.mjs vinext build",
+    "build": "node scripts/comando-local.mjs vite build",
+    "build:producao": "node scripts/comando-local.mjs vite build --mode producao",
     "start": "node scripts/comando-local.mjs start",
     "test": "npm run build && node --import ./scripts/registrar-typescript-testes.mjs --test tests/*.test.mjs",
     "test:local": "node scripts/testar-servidor.mjs",
     "test:start": "npm run build && node scripts/testar-servidor.mjs --start",
-    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .wrangler",
+    "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .wrangler --max-warnings=0",
     "typecheck": "tsc --noEmit",
+    "verificar": "npm run lint && npm run typecheck && npm test && npm run test:local && node scripts/testar-servidor.mjs --start && npm audit",
     "db:generate": "node scripts/comando-local.mjs drizzle-kit generate",
     "db:migrate:local": "node scripts/migrar-banco-local.mjs",
-    "db:migrate:remote": "node scripts/comando-local.mjs wrangler d1 migrations apply portal-gecep-local --remote",
-    "deploy": "npm run build && node scripts/comando-local.mjs wrangler deploy"
+    "db:migrate:remote": "node scripts/comando-local.mjs wrangler d1 migrations apply DB --config wrangler.jsonc --env producao --remote",
+    "deploy:verificar": "npm run build:producao && node scripts/comando-local.mjs wrangler deploy --dry-run",
+    "deploy": "npm run build:producao && node scripts/comando-local.mjs wrangler deploy"
   },
   "dependencies": {
-    "drizzle-orm": "0.45.2",
-    "next": "16.2.6",
-    "react": "19.2.6",
-    "react-dom": "19.2.6"
+    "drizzle-orm": "0.45.4",
+    "next": "16.5.3",
+    "react": "19.3.1",
+    "react-dom": "19.3.1"
   },
   "devDependencies": {
-    "@cloudflare/vite-plugin": "1.37.1",
-    "@tailwindcss/postcss": "4.3.1",
-    "@types/node": "22.19.19",
-    "@types/react": "19.2.14",
-    "@types/react-dom": "19.2.3",
-    "@vitejs/plugin-react": "6.0.2",
-    "@vitejs/plugin-rsc": "0.5.26",
-    "drizzle-kit": "0.31.10",
+    "@cloudflare/vite-plugin": "1.72.3",
+    "@tailwindcss/postcss": "4.3.5",
+    "@types/node": "22.20.8",
+    "@types/react": "19.3.4",
+    "@types/react-dom": "19.3.0",
+    "@vitejs/plugin-react": "6.3.1",
+    "@vitejs/plugin-rsc": "0.5.41",
+    "drizzle-kit": "0.31.11",
     "eslint": "9.39.4",
-    "eslint-config-next": "16.2.6",
-    "react-server-dom-webpack": "19.2.6",
-    "tailwindcss": "4.3.1",
+    "eslint-config-next": "16.5.3",
+    "react-server-dom-webpack": "19.3.1",
+    "tailwindcss": "4.3.5",
     "typescript": "5.9.3",
-    "vinext": "0.0.50",
-    "vite": "8.0.13",
-    "wrangler": "4.92.0"
+    "vinext": "1.4.9",
+    "vite": "8.4.4",
+    "wrangler": "4.175.0"
   },
   "type": "module",
-  "displayName": "GECEP — Grêmio Estudantil do CEP"
+  "displayName": "GECEP — Grêmio Estudantil do CEP",
+  "overrides": {
+    "satori": {
+      "fflate": "0.7.5"
+    },
+    "@esbuild-kit/core-utils": {
+      "esbuild": "0.28.2"
+    }
+  }
 }

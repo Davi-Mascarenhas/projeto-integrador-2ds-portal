@@ -1,6 +1,7 @@
 "use client";
 
 // reúne a merenda por dia e os cardápios de compra dos setores habilitados
+import ImagemPortal from "./ImagemPortal";
 import { useState } from "react";
 import { useConteudoPublico } from "../conteudo/useConteudoPublico";
 import {
@@ -173,7 +174,7 @@ export default function CantinaPublica({ modulos }: { modulos: ModulosPortal }) 
 function ProdutoCantina({ item }: { item: ItemCardapio }) {
   return (
     <div className="produto-cantina">
-      {item.imagemUrl && <img src={item.imagemUrl} alt={item.titulo} loading="lazy" />}
+      {item.imagemUrl && <ImagemPortal src={item.imagemUrl} alt={item.titulo} loading="lazy" />}
       <small>
         {item.turno === "todos"
           ? "Todos os turnos"

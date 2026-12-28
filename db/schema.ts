@@ -1037,6 +1037,7 @@ export const entradasPainel = sqliteTable(
     entradaEm: text("entrada_em")
       .notNull()
       .default(sql`CURRENT_TIMESTAMP`),
+    encerradaEm: text("encerrada_em"),
   },
   (tabela) => [index("entradas_painel_data_idx").on(tabela.entradaEm, tabela.id)],
 );

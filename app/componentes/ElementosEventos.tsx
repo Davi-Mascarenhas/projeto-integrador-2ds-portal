@@ -1,3 +1,4 @@
+import ImagemPortal from "./ImagemPortal";
 import Link from "next/link";
 import type { DocumentoPublico, ImagemPublica } from "../eventos/modelo-publico";
 import { formatarData, temTexto, textos, urlPublica } from "../eventos/modelo-publico";
@@ -81,7 +82,7 @@ export function GaleriaPublica({ imagens }: { imagens?: ImagemPublica[] }) {
       <div className="galeria-evento">
         {itens.map(({ imagem, url }, indice) => (
           <figure key={imagem.id ?? `${url}-${indice}`}>
-            <img
+            <ImagemPortal
               src={url}
               alt={
                 imagem.textoAlternativo ||

@@ -1,5 +1,6 @@
 "use client";
 
+import ImagemPortal from "./ImagemPortal";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 
@@ -133,7 +134,7 @@ export function ListaBiblioteca({
         {filtrados.map((item) => (
           <article key={item.chave}>
             {item.tipo.startsWith("image/") ? (
-              <img src={item.url} alt="" loading="lazy" />
+              <ImagemPortal src={item.url} alt="" loading="lazy" />
             ) : (
               <span className="biblioteca-formato">
                 {item.nome.split(".").pop()?.toUpperCase()}

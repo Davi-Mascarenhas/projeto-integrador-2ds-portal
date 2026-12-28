@@ -58,8 +58,8 @@ export async function PUT(request: Request, { params }: { params: Promise<{ chav
   const bucket = obterAmbiente().BUCKET;
   if (!bucket) return Response.json({ erro: "Armazenamento indisponível." }, { status: 503 });
 
-  const corpo = (await request.json()) as { visibilidade?: unknown };
-  if (corpo.visibilidade !== "publica" && corpo.visibilidade !== "privada") {
+  const corpo = (await request.json().catch(() => null)) as { visibilidade?: unknown } | null;
+  if (!corpo || (corpo.visibilidade !== "publica" && corpo.visibilidade !== "privada")) {
     return Response.json({ erro: "Escolha visibilidade pública ou privada." }, { status: 400 });
   }
   const { chave } = await params;

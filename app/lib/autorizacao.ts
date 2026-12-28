@@ -36,6 +36,8 @@ export async function exigirAdministradorApi(recurso: RecursoPainel = "geral", e
 
 // confirma se a chamada veio do mesmo endereço do portal
 export function origemValida(request: Request) {
+  const site = request.headers.get("sec-fetch-site");
+  if (site === "cross-site" || site === "same-site") return false;
   const origem = request.headers.get("origin");
   if (!origem) return true;
   return origem === new URL(request.url).origin;

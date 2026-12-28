@@ -1,3 +1,4 @@
+import ImagemPortal from "./componentes/ImagemPortal";
 import type { Metadata } from "next";
 import Link from "next/link";
 import AgendaInicio from "./componentes/AgendaInicio";
@@ -93,10 +94,10 @@ export default function Home() {
               do colégio e manter o diálogo entre estudantes e representação.
             </p>
             <div className="botoes-inicio">
-              <Link className="botao-primario" href="/o-gecep">
+              <Link prefetch={false} className="botao-primario" href="/o-gecep">
                 Conheça o GECEP
               </Link>
-              <Link className="botao-secundario" href="/sugestoes">
+              <Link prefetch={false} className="botao-secundario" href="/sugestoes">
                 Envie uma ideia
               </Link>
             </div>
@@ -105,7 +106,7 @@ export default function Home() {
           <div className="inicio-marca" aria-hidden="true">
             <span className="orbita orbita-um" />
             <span className="orbita orbita-dois" />
-            <img src="/logo-gecep.png" alt="" />
+            <ImagemPortal loading="eager" src="/logo-gecep.webp" alt="" />
             <small>Desde 1951</small>
           </div>
         </div>
@@ -121,7 +122,12 @@ export default function Home() {
         <div className="limite grade-servicos">
           {/* cria um cartão para cada atalho */}
           {atalhosPrincipais.map((atalho) => (
-            <Link className="cartao-servico" href={atalho.destino} key={atalho.titulo}>
+            <Link
+              prefetch={false}
+              className="cartao-servico"
+              href={atalho.destino}
+              key={atalho.titulo}
+            >
               <span className="icone-servico" aria-hidden="true">
                 {atalho.icone}
               </span>
@@ -149,7 +155,7 @@ export default function Home() {
             Fundado em 1951, reúne estudantes para defender interesses coletivos, fortalecer a
             participação e construir projetos para a comunidade escolar.
           </p>
-          <Link href="/o-gecep">Conheça nossa história e funcionamento ›</Link>
+          <Link prefetch={false} href="/o-gecep">Conheça nossa história e funcionamento ›</Link>
         </div>
       </section>
 
@@ -166,7 +172,7 @@ export default function Home() {
           <div className="grade-areas-portal">
             {/* cria um cartão para cada área */}
             {areasPortal.map((area) => (
-              <Link href={area.destino} className="cartao-area" key={area.titulo}>
+              <Link prefetch={false} href={area.destino} className="cartao-area" key={area.titulo}>
                 <span>{area.numero}</span>
                 <h3>{area.titulo}</h3>
                 <p>{area.texto}</p>
@@ -185,8 +191,8 @@ export default function Home() {
 
       {/* convite final */}
       <section className="limite convite-participacao">
-        <img
-          src="/logo-gecep-com-texto.png"
+        <ImagemPortal
+          src="/logo-gecep-com-texto.webp"
           alt="GECEP — Grêmio Estudantil do Colégio Estadual do Paraná"
         />
         <div>
@@ -197,7 +203,7 @@ export default function Home() {
             colégio.
           </p>
         </div>
-        <Link className="botao-primario" href="/sugestoes">
+        <Link prefetch={false} className="botao-primario" href="/sugestoes">
           Quero participar
         </Link>
       </section>
@@ -207,10 +213,10 @@ export default function Home() {
         <div className="limite">
           <h2 id="titulo-acesso-rapido">Acesso Rápido</h2>
           <div className="links-acesso-rapido">
-            <Link href="/estatuto">§ Estatuto do GECEP</Link>
-            <Link href="/transparencia">ⓘ Transparência</Link>
-            <Link href="/crt">◎ Representação de turma</Link>
-            <Link href="/contato">✉ Fale com o GECEP</Link>
+            <Link prefetch={false} href="/estatuto">§ Estatuto do GECEP</Link>
+            <Link prefetch={false} href="/transparencia">ⓘ Transparência</Link>
+            <Link prefetch={false} href="/crt">◎ Representação de turma</Link>
+            <Link prefetch={false} href="/contato">✉ Fale com o GECEP</Link>
           </div>
         </div>
       </section>

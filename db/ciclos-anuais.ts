@@ -63,7 +63,11 @@ export async function prepararDetalhesEscolares(d1 = getD1()) {
 }
 
 // executa a virada também no primeiro acesso do novo ano sem depender de um agendador
-export async function arquivarCiclosEscolares(ano = anoDoPortal(), d1 = getD1()) {
+export async function arquivarCiclosEscolares(
+  ano = anoDoPortal(),
+  d1 = getD1(),
+  hoje = dataDoPortal(),
+) {
   await d1.batch([
     d1
       .prepare(
@@ -79,6 +83,6 @@ export async function arquivarCiclosEscolares(ano = anoDoPortal(), d1 = getD1())
       WHERE (ativo = 1 OR publicado = 1) AND (ano <> ? OR (fim_mandato <> '' AND fim_mandato < ?)
       OR EXISTS (SELECT 1 FROM turmas_atividades t WHERE t.id = turma_atividade_id AND (t.ativo = 0 OR t.ano <> representantes.ano)))`,
       )
-      .bind(ano, dataDoPortal()),
+      .bind(ano, hoje),
   ]);
 }

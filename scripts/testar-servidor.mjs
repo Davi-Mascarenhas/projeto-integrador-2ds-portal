@@ -1,17 +1,62 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
+import { cp, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, resolve } from "node:path";
+import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
 
 // guarda o endereço usado pelos testes
 const testarStart = process.argv.includes("--start");
 const portaTeste = process.env.GECEP_TEST_PORT || (testarStart ? "4173" : "5173");
 const endereco = `http://127.0.0.1:${portaTeste}`;
+// usa uma cópia pequena e descartável sem os dados nem as senhas do site
+const pasta = await mkdtemp(join(tmpdir(), "gecep-teste-"));
+const loginTeste = "gestaoteste";
+const senhaTeste = randomBytes(24).toString("hex");
+try {
+  const itens = [
+    "app",
+    "db",
+    "drizzle",
+    "public",
+    "scripts",
+    "worker",
+    "package.json",
+    "vite.config.ts",
+    "next.config.ts",
+    "postcss.config.mjs",
+    "tsconfig.json",
+    "wrangler.jsonc",
+  ];
+  if (testarStart) itens.push("dist", ".wrangler/deploy/config.json");
+  for (const item of itens) await cp(item, join(pasta, item), { recursive: true });
+  await symlink(resolve("node_modules"), join(pasta, "node_modules"), "junction");
+  await writeFile(
+    join(pasta, ".dev.vars"),
+    [
+      `ADMIN_LOGIN=${loginTeste}`,
+      `ADMIN_PASSWORD=${senhaTeste}`,
+      `SESSION_SECRET=${randomBytes(32).toString("hex")}`,
+    ].join("\n"),
+    { mode: 0o600 },
+  );
+} catch (erro) {
+  await rm(pasta, { recursive: true, force: true });
+  throw erro;
+}
+
 // inicia o servidor local
 const servidor = spawn(
   process.execPath,
-  ["scripts/comando-local.mjs", testarStart ? "start" : "vite", "--port", portaTeste],
+  [
+    "scripts/comando-local.mjs",
+    testarStart ? "start" : "vite",
+    "--port",
+    portaTeste,
+    "--strictPort",
+  ],
   {
-    cwd: process.cwd(),
+    cwd: pasta,
     env: process.env,
     stdio: ["ignore", "pipe", "pipe"],
   },
@@ -64,10 +109,10 @@ try {
   // verifica as novas áreas públicas e suas proteções antes da entrada
   await testarSistemaEventosSemLogin();
 
-  // entra no painel com a senha local
-  const senha = await lerSenhaLocal();
+  // entra no painel com a senha temporária
+  const senha = senhaTeste;
   const formulario = new URLSearchParams({
-    login: await lerLoginLocal(),
+    login: loginTeste,
     senha,
     geral: "1",
     returnTo: "/painel",
@@ -113,6 +158,7 @@ try {
 } finally {
   // encerra o servidor mesmo após uma falha
   await encerrarServidor();
+  await rm(pasta, { recursive: true, force: true });
 }
 
 // testa os bloqueios reais das apis sem esperar os prazos no relógio
@@ -185,7 +231,7 @@ async function testarLimitesNavegador(cookieAdministrador, senha) {
       redirect: "manual",
       headers: { cookie: navegadorLogin },
       body: new URLSearchParams({
-        login: await lerLoginLocal(),
+        login: loginTeste,
         senha: `${senha}-incorreta`,
         geral: "1",
         returnTo: "/painel",
@@ -199,7 +245,7 @@ async function testarLimitesNavegador(cookieAdministrador, senha) {
     redirect: "manual",
     headers: { cookie: navegadorLogin },
     body: new URLSearchParams({
-      login: await lerLoginLocal(),
+      login: loginTeste,
       senha,
       geral: "1",
       returnTo: "/painel",
@@ -216,6 +262,11 @@ async function esperarServidor() {
     // encerra quando o processo já falhou
     if (servidor.exitCode !== null) throw new Error("O servidor foi encerrado antes de iniciar.");
     try {
+      // espera a porta do nosso processo para nunca usar outro site que já esteja aberto
+      if (!registro.includes("Local:")) {
+        await new Promise((resolver) => setTimeout(resolver, 250));
+        continue;
+      }
       const resposta = await fetch(`${endereco}/`, { signal: AbortSignal.timeout(600) });
       if (resposta.ok) return;
     } catch {
@@ -225,25 +276,6 @@ async function esperarServidor() {
     await new Promise((resolver) => setTimeout(resolver, 250));
   }
   throw new Error("O servidor local não respondeu dentro do tempo esperado.");
-}
-
-// lê a senha usada no teste local
-async function lerSenhaLocal() {
-  // procura a senha no arquivo privado
-  const texto = await readFile(".dev.vars", "utf8");
-  // encontra a linha que guarda a senha
-  const linha = texto.split(/\r?\n/).find((item) => item.startsWith("ADMIN_PASSWORD="));
-  // separa somente o valor da senha
-  const senha = linha?.slice("ADMIN_PASSWORD=".length).trim();
-  // exige uma senha configurada
-  if (!senha) throw new Error("Defina ADMIN_PASSWORD em .dev.vars antes do teste.");
-  return senha;
-}
-
-// lê o login principal sem mostrar a configuração privada
-async function lerLoginLocal() {
-  const texto = await readFile(".dev.vars", "utf8");
-  return texto.match(/^ADMIN_LOGIN\s*=\s*["']?([^\r\n"']+)/m)?.[1] || "admin";
 }
 
 // encerra o servidor iniciado pelo teste
@@ -1102,7 +1134,7 @@ async function requisicaoDominio(cookie, caminho, method = "GET", body, statusEs
     body === undefined &&
     statusEsperado === 200
   )
-    body = { senha: await lerSenhaLocal() };
+    body = { senha: senhaTeste };
   const resposta = await fetch(`${endereco}${caminho}`, {
     method,
     headers: {

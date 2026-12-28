@@ -1,3 +1,4 @@
+import ImagemPortal from "./ImagemPortal";
 import { enquadramentoDaFoto, type EnquadramentoFoto } from "../conteudo/foto-equipe";
 
 // usa o mesmo recorte no cadastro e no cartão e abre a foto inteira na ficha
@@ -20,11 +21,11 @@ export default function FotoEquipe({
 }) {
   const { x, y, zoom } = enquadramentoDaFoto(ajuste);
   const imagem = (
-    <img
+    <ImagemPortal
       src={foto}
       alt={descricao}
       draggable={false}
-      loading={carregamento}
+      loading={carregamento ?? "eager"}
       onLoad={
         aoCarregar &&
         ((evento) => {

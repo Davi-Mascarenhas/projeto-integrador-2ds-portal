@@ -43,6 +43,16 @@ export default function FormularioLogin({
           Login, senha ou modo de acesso incorreto. Para um acesso geral, marque Acesso geral.
         </p>
       )}
+      {erro === "aguarde" && !limite?.bloqueado && (
+        <p className="erro-login" role="alert">
+          Houve muitas tentativas com este login. Aguarde um minuto e tente novamente.
+        </p>
+      )}
+      {erro === "configuracao" && (
+        <p className="erro-login" role="alert">
+          O painel está temporariamente indisponível. Avise a administração do site.
+        </p>
+      )}
       {/* envia a senha apenas quando o navegador está liberado */}
       <form
         action="/api/login"

@@ -162,6 +162,13 @@
       "when": 1797602253924,
       "tag": "0022_troca_senha_geral",
       "breakpoints": true
+    },
+    {
+      "idx": 23,
+      "version": "6",
+      "when": 1797630142890,
+      "tag": "0023_encerrar_sessao",
+      "breakpoints": true
     }
   ]
 }

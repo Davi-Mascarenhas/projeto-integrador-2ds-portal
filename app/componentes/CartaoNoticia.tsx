@@ -1,3 +1,4 @@
+import ImagemPortal from "./ImagemPortal";
 import type { NoticiaGecep } from "../conteudo/tipos";
 
 // mostra os dados de uma notícia
@@ -19,8 +20,8 @@ export default function CartaoNoticia({ noticia }: { noticia: NoticiaGecep }) {
           target={externo ? "_blank" : undefined}
           rel={externo ? "noreferrer" : undefined}
         >
-          <img
-            src={noticia.imagemUrl || "/logo-gecep.png"}
+          <ImagemPortal
+            src={noticia.imagemUrl || "/logo-gecep.webp"}
             alt={noticia.imagemAlt || ""}
             loading="lazy"
           />

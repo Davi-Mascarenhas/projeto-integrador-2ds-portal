@@ -23,7 +23,7 @@ export default function AgendaInicio() {
             A central reúne atividades, interclasses, partidas, reuniões e atas publicadas pela
             gestão.
           </p>
-          <Link className="botao-claro" href="/eventos">
+          <Link prefetch={false} className="botao-claro" href="/eventos">
             Abrir central de eventos
           </Link>
         </div>
@@ -41,6 +41,7 @@ export default function AgendaInicio() {
               const [, mes = "", dia = ""] = evento.dataInicial.split("-");
               return (
                 <Link
+                  prefetch={false}
                   href={`/eventos/internos/${encodeURIComponent(evento.slug)}`}
                   className="evento-inicial"
                   key={evento.id}

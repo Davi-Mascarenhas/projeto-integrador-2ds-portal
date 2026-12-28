@@ -346,3 +346,70 @@ test("a margem vira dias completos e aulas parciais seguindo apenas dias letivos
   novo.inicioTerceiroTrimestre = "2027-01-01";
   assert.throws(() => validarCalendario(novo), /trimestre/);
 });
+
+// confere a virada uma vez por dia mesmo quando duas páginas abrem juntas
+test("a consulta diária preserva mandatos encerrados e atualiza o arquivo à meia-noite do paraná", async (t) => {
+  t.mock.timers.enable({ apis: ["Date"], now: new Date("2026-12-31T02:59:00Z") });
+  const portal = await abrirPortalMemoria();
+  t.after(() => portal.fechar());
+  const { d1, chamar, sqlite } = portal;
+  const turma = sqlite
+    .prepare(
+      "SELECT id, nome, turno FROM turmas_atividades WHERE publicado = 1 AND ativo = 1 AND ano = 2026 LIMIT 1",
+    )
+    .get();
+  const criar = async (inicioMandato, fimMandato) => {
+    const resposta = await chamar("/api/representantes", {
+      method: "POST",
+      esperado: 201,
+      corpo: {
+        dados: {
+          nome: "Titular de teste",
+          turmaAtividadeId: turma.id,
+          turma: turma.nome,
+          turno: turma.turno,
+          nivelEnsino: "medio",
+          serie: "3",
+          funcao: "titular",
+          ativo: true,
+          inicioMandato,
+          fimMandato,
+        },
+      },
+    });
+    return (await resposta.json()).item.id;
+  };
+  const anterior = await criar("2026-01-01", "2026-12-29");
+  const atual = await criar("2026-12-30", "2026-12-30");
+  const ler = (id) =>
+    sqlite
+      .prepare(
+        "SELECT ativo, publicado, ja_publicado, arquivado_em FROM representantes WHERE id = ?",
+      )
+      .get(id);
+  assert.ok(ler(anterior).arquivado_em);
+  assert.equal(ler(anterior).ja_publicado, 1);
+  assert.equal(ler(atual).ativo, 1);
+
+  const preparar = t.mock.method(d1, "prepare");
+  const conferir = () => chamar("/api/limites?acao=login", { jar: new Map() });
+  const revisoes = () =>
+    preparar.mock.calls.filter(({ arguments: [sql] }) =>
+      sql.includes("UPDATE representantes SET ativo = 0"),
+    ).length;
+  await chamar("/api/acessos");
+  await conferir();
+  assert.equal(revisoes(), 0);
+  t.mock.timers.setTime(Date.parse("2026-12-31T03:00:00Z"));
+  await Promise.all([conferir(), conferir()]);
+  assert.ok(ler(atual).arquivado_em);
+  assert.equal(ler(atual).publicado, 0);
+  assert.equal(revisoes(), 1);
+  t.mock.timers.setTime(Date.parse("2027-01-01T03:00:00Z"));
+  await conferir();
+  assert.equal(revisoes(), 2);
+  assert.equal(
+    sqlite.prepare("SELECT ativo FROM turmas_atividades WHERE id = ?").get(turma.id).ativo,
+    0,
+  );
+});

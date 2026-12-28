@@ -1,3 +1,4 @@
+import ImagemPortal from "../../componentes/ImagemPortal";
 import type { Metadata } from "next";
 import Link from "next/link";
 import { notFound } from "next/navigation";
@@ -53,7 +54,12 @@ export default async function PaginaNoticia({ params }: { params: Promise<{ id: 
         {/* foto com descrição e crédito para acompanhar o texto */}
         {noticia.imagemUrl && (
           <figure className="foto-noticia">
-            <img src={noticia.imagemUrl} alt={noticia.imagemAlt || ""} />
+            <ImagemPortal
+              src={noticia.imagemUrl}
+              alt={noticia.imagemAlt || ""}
+              loading="eager"
+              fetchPriority="high"
+            />
             <figcaption>{noticia.creditoImagem}</figcaption>
           </figure>
         )}

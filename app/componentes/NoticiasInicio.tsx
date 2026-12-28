@@ -25,7 +25,7 @@ export default function NoticiasInicio() {
           <span className="rotulo-secao">ACONTECEU NO GECEP</span>
           <h2>Notícias em destaque</h2>
         </div>
-        <Link href="/noticias">Ver todas as notícias ››</Link>
+        <Link prefetch={false} href="/noticias">Ver todas as notícias ››</Link>
       </div>
       {/* cartões das notícias em destaque */}
       {exibidas.length ? (

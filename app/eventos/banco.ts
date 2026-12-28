@@ -449,11 +449,20 @@ export async function obterRepresentante(idRecebido: unknown, todos = false) {
 
 export async function criarRepresentante(valor: unknown) {
   const dados = await validarTurmaDoRepresentante(validarRepresentante(valor));
-  if (!dados.inicioMandato && (!dados.fimMandato || dados.fimMandato >= dataDoPortal()))
-    dados.inicioMandato = dataDoPortal();
+  // um mandato que já terminou entra direto no histórico mesmo no meio do dia
+  const hoje = dataDoPortal();
+  const encerrado = Boolean(dados.ativo && dados.fimMandato && dados.fimMandato < hoje);
+  if (!dados.inicioMandato && (!dados.fimMandato || dados.fimMandato >= hoje))
+    dados.inicioMandato = hoje;
+  const registro = encerrado ? { ...dados, ativo: false, publicado: false } : dados;
   const linha = await getD1()
     .prepare(`${sqlInserirRepresentante} RETURNING *`)
-    .bind(...valoresRepresentante(dados), ...valoresVagaRepresentante(dados))
+    .bind(
+      ...valoresRepresentante(registro),
+      binario(dados.publicado),
+      binario(encerrado),
+      ...valoresVagaRepresentante(dados),
+    )
     .first<Linha>();
   if (!linha) throw erroVagaRepresentante();
   return formatarRepresentante(linha, true);
@@ -838,8 +847,8 @@ function erroVagaRepresentante() {
 
 const sqlInserirRepresentante = `INSERT INTO representantes (
   ano, turma_atividade_id, nome, nome_exibicao, nome_normalizado, nivel_ensino, serie, turma, turma_normalizada,
-  turno, funcao, inicio_mandato, fim_mandato, ordem, observacao_publica, observacao_interna, contatos_json, contatos_publicos, ativo, publicado
-) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${condicaoVagaRepresentante}`;
+  turno, funcao, inicio_mandato, fim_mandato, ordem, observacao_publica, observacao_interna, contatos_json, contatos_publicos, ativo, publicado, ja_publicado, arquivado_em
+) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, CASE WHEN ? THEN CURRENT_TIMESTAMP END WHERE ${condicaoVagaRepresentante}`;
 const sqlAtualizarRepresentante = `UPDATE representantes SET
   ano = ?, turma_atividade_id = ?, nome = ?, nome_exibicao = ?, nome_normalizado = ?, nivel_ensino = ?, serie = ?, turma = ?, turma_normalizada = ?,
   turno = ?, funcao = ?, inicio_mandato = ?, fim_mandato = ?, ordem = ?, observacao_publica = ?, observacao_interna = ?,

@@ -10,6 +10,15 @@ export type DocumentoOficial = {
   anteriores?: { id: number; versao: string; arquivoUrl: string; arquivadoEm: string }[];
 };
 
+// corrige o caminho antigo do colégio sem trocar os arquivos da gestão
+function atualizarEndereco<T extends { arquivoUrl: string }>(item: T) {
+  const arquivoUrl = item.arquivoUrl.replace(
+    /^https:\/\/www\.cep\.pr\.gov\.br\/sites\/cep\/arquivos_restritos\/files\//,
+    "https://www.cep.pr.gov.br/sites/cep/files/",
+  );
+  return { ...item, arquivoUrl };
+}
+
 // consulta a versão usada por todas as páginas do portal
 export async function listarDocumentosOficiais(comHistorico = false) {
   await garantirBanco();
@@ -18,15 +27,18 @@ export async function listarDocumentosOficiais(comHistorico = false) {
       `SELECT chave, titulo, arquivo_url AS arquivoUrl, versao, atualizado_em AS atualizadoEm FROM documentos_oficiais ORDER BY chave`,
     )
     .all<DocumentoOficial>();
-  if (!comHistorico) return resultado.results;
+  const atuais = resultado.results.map(atualizarEndereco);
+  if (!comHistorico) return atuais;
   const anteriores = await getD1()
     .prepare(
       "SELECT id, chave, versao, arquivo_url AS arquivoUrl, arquivado_em AS arquivadoEm FROM versoes_documentos_oficiais ORDER BY id DESC",
     )
     .all<NonNullable<DocumentoOficial["anteriores"]>[number] & { chave: string }>();
-  return resultado.results.map((item) => ({
+  return atuais.map((item) => ({
     ...item,
-    anteriores: anteriores.results.filter((versao) => versao.chave === item.chave),
+    anteriores: anteriores.results
+      .filter((versao) => versao.chave === item.chave)
+      .map(atualizarEndereco),
   }));
 }
 

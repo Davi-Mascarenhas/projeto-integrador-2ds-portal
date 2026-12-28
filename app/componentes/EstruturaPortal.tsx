@@ -1,5 +1,6 @@
 "use client";
 
+import ImagemPortal from "./ImagemPortal";
 import Link from "next/link";
 import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
@@ -228,14 +229,16 @@ export default function EstruturaPortal({
             <span className="somente-leitor">{menuAberto ? "Fechar menu" : "Abrir menu"}</span>
           </button>
 
-          {/* marca do colégio */}
+          {/* abre os links do menu só ao clicar para poupar dados em cada página */}
           <Link
+            prefetch={false}
             className="marca-colegio"
             href="/"
             onClick={fecharMenu}
             aria-label="Página inicial do GECEP"
           >
-            <img
+            <ImagemPortal
+              loading="eager"
               src="https://web.celepar.pr.gov.br/drupal/images/seed/logo-cep-105x105.png"
               alt="Brasão do Colégio Estadual do Paraná"
             />
@@ -245,13 +248,15 @@ export default function EstruturaPortal({
 
           {/* marca do grêmio */}
           <Link
+            prefetch={false}
             className="marca-gecep"
             href="/"
             onClick={fecharMenu}
             aria-label="GECEP — página inicial"
           >
-            <img
-              src="/logo-gecep-com-texto.png"
+            <ImagemPortal
+              loading="eager"
+              src="/logo-gecep-com-texto.webp"
               alt="GECEP — Grêmio Estudantil do Colégio Estadual do Paraná"
             />
           </Link>
@@ -344,6 +349,7 @@ export default function EstruturaPortal({
                 key={item.nome}
               >
                 <Link
+                  prefetch={false}
                   href={item.destino}
                   onClick={fecharMenu}
                   onFocus={() => {
@@ -384,6 +390,7 @@ export default function EstruturaPortal({
                         return (
                           <li key={subitem.nome}>
                             <Link
+                              prefetch={false}
                               href={subitem.destino}
                               onClick={fecharMenu}
                               aria-current={paginaAtual ? "page" : undefined}
@@ -410,7 +417,7 @@ export default function EstruturaPortal({
         <div className="limite rodape-conteudo">
           {/* identificação do grêmio */}
           <div className="marcas-rodape">
-            <img src="/logo-gecep.png" alt="Símbolo do GECEP" />
+            <ImagemPortal src="/logo-gecep.webp" alt="Símbolo do GECEP" />
             <div>
               <strong>GECEP</strong>
               <span>Grêmio Estudantil do Colégio Estadual do Paraná</span>
@@ -431,9 +438,9 @@ export default function EstruturaPortal({
             <a href="https://www.instagram.com/gecep_oficial/" target="_blank" rel="noreferrer">
               Instagram · @gecep_oficial
             </a>
-            <Link href="/sugestoes">Envie uma sugestão</Link>
-            <Link href="/contato">Fale com o GECEP</Link>
-            <Link href="/painel">Painel da gestão</Link>
+            <Link prefetch={false} href="/sugestoes">Envie uma sugestão</Link>
+            <Link prefetch={false} href="/contato">Fale com o GECEP</Link>
+            <Link prefetch={false} href="/painel">Painel da gestão</Link>
           </div>
         </div>
         <div className="rodape-final">

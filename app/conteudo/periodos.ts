@@ -1,18 +1,16 @@
-// encontra o ano atual sem prender o portal a uma gestão
-// pra conferir a virada de ano no ambiente local
-// anoDoPortal(new Date(2027, 0, 1))
+// usa o horário do paraná sem montar o formato de novo em cada consulta
+const fuso = "America/Sao_Paulo";
+const formatoAno = new Intl.DateTimeFormat("pt-BR", { year: "numeric", timeZone: fuso });
+const formatoData = new Intl.DateTimeFormat("en-CA", { timeZone: fuso });
+
 export function anoDoPortal(data = new Date()) {
-  return Number(
-    new Intl.DateTimeFormat("pt-BR", { year: "numeric", timeZone: "America/Sao_Paulo" }).format(
-      data,
-    ),
-  );
+  return Number(formatoAno.format(data));
 }
 
-// usa o dia do paraná também nas consultas feitas perto da virada do ano
 export function dataDoPortal(data = new Date()) {
-  return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(data);
+  return formatoData.format(data);
 }
+
 export function dataSqlDoPortal(data = new Date()) {
   return `'${dataDoPortal(data)}'`;
 }

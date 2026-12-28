@@ -3,6 +3,9 @@ import ts from "typescript";
 
 // permite testar os arquivos tipados mesmo em versões do node sem esse suporte
 export function load(url, contexto, proximo) {
+  // no node os testes rodam sem a telemetria do servidor
+  if (url === "cloudflare:workers")
+    return { format: "module", source: "export const tracing = undefined", shortCircuit: true };
   if (!/\.tsx?(\?|$)/.test(url)) return proximo(url, contexto);
   const origem = readFileSync(new URL(url), "utf8");
   const resultado = ts.transpileModule(origem, {
@@ -18,6 +21,8 @@ export function load(url, contexto, proximo) {
 
 // encontra os caminhos sem extensão usados pelo código do portal
 export function resolve(nome, contexto, proximo) {
+  // usa o mesmo componente de imagem que o servidor do portal
+  if (nome === "next/image") return proximo("vinext/shims/image", contexto);
   if (nome === ".") return proximo("./index.ts", contexto);
   try {
     return proximo(nome, contexto);

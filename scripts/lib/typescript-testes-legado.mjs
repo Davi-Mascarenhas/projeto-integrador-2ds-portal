@@ -3,6 +3,7 @@ export { load } from "./typescript-testes.mjs";
 
 // aguarda a resolução antiga para poder tentar os caminhos sem extensão
 export async function resolve(nome, contexto, proximo) {
+  if (nome === "next/image") return proximo("vinext/shims/image", contexto);
   if (nome === ".") return proximo("./index.ts", contexto);
   try {
     return await proximo(nome, contexto);

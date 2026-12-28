@@ -2,6 +2,7 @@
 
 // mantém a revisão e a senha de confirmação apenas enquanto a janela está aberta
 import { useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { cargosPainel, type CargoPainel } from "../lib/cargos";
 import { useAvisoMudancas, confirmarSaida, type AoMudarEstadoSujo } from "./painel-eventos-comum";
 import AprovacaoSenha from "./AprovacaoSenha";
@@ -41,6 +42,7 @@ export default function PainelSenhas({
   abrirSenhas: (secao: "troca" | "registro") => void;
   aoMudarEstadoSujo: AoMudarEstadoSujo;
 }) {
+  const navegador = useRouter();
   const [itens, setItens] = useState<Acesso[]>([]);
   const [historico, setHistorico] = useState<Historico[]>([]);
   const [acessoAtual, setAcessoAtual] = useState(0);
@@ -138,8 +140,9 @@ export default function PainelSenhas({
     setNovaSenha("");
     setRepetirSenha("");
     setSenhaGerada("");
-    if (sair) window.location.assign("/login");
-    else if (proprioAlterado) window.location.assign("/painel");
+    // volta ao login se o acesso saiu ou confere a nova sessão no próprio painel
+    if (sair) navegador.replace("/login");
+    else if (proprioAlterado) navegador.refresh();
   }
   async function confirmar() {
     if (!operacao || ocupado) return;

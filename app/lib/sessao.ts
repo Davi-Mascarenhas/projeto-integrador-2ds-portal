@@ -54,18 +54,16 @@ export async function obterUsuarioPeloToken(token: string): Promise<UsuarioPaine
     )
       return null;
     await garantirAcessos();
+    // confere a conta e a entrada em uma consulta sem carregar a senha
     const acesso = await getD1()
-      .prepare("SELECT * FROM acessos_painel WHERE id = ? AND versao = ?")
-      .bind(Number(id), Number(versao))
-      .first<AcessoSalvo>();
+      .prepare(
+        `SELECT a.id, a.nome, a.cargo, a.vaga, a.versao, a.provisoria
+         FROM acessos_painel a JOIN entradas_painel e ON e.acesso_id = a.id
+         WHERE a.id = ? AND a.versao = ? AND e.id = ? AND e.encerrada_em IS NULL`,
+      )
+      .bind(Number(id), Number(versao), Number(entrada))
+      .first<Pick<AcessoSalvo, "id" | "nome" | "cargo" | "vaga" | "versao" | "provisoria">>();
     if (!acesso || !obterCargo(acesso.cargo)) return null;
-    if (
-      !(await getD1()
-        .prepare("SELECT id FROM entradas_painel WHERE id = ? AND acesso_id = ?")
-        .bind(Number(entrada), acesso.id)
-        .first())
-    )
-      return null;
     return {
       nome: acesso.nome,
       titular: titularDaSenha(acesso.cargo, acesso.vaga),
@@ -118,7 +116,7 @@ export function caminhoSeguro(valor: string) {
   if (!valor.startsWith("/") || valor.startsWith("//")) return "/painel";
   try {
     const url = new URL(valor, "https://portal.local");
-    if (url.origin !== "https://portal.local") return "/painel";
+    if (url.origin !== "https://portal.local" || url.pathname.startsWith("//")) return "/painel";
     return `${url.pathname}${url.search}${url.hash}`;
   } catch {
     return "/painel";

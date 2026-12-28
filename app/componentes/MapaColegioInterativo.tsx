@@ -1,5 +1,6 @@
 "use client";
 
+import ImagemPortal from "./ImagemPortal";
 import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { rotuloDiasDeAula } from "../mapa/dias-de-aula";
@@ -626,7 +627,7 @@ function CartaoResultadoTurma({
       {/* imagem de referência */}
       {local?.imagemUrl && (
         <figure className="imagem-local-mapa">
-          <img src={local.imagemUrl} alt={`Imagem ou mapa relacionado a ${local.nome}`} />
+          <ImagemPortal src={local.imagemUrl} alt={`Imagem ou mapa relacionado a ${local.nome}`} />
           <figcaption>Imagem de referência cadastrada para este local.</figcaption>
         </figure>
       )}
@@ -728,7 +729,7 @@ function CartaoResultadoLocal({
       {/* imagem de referência */}
       {local.imagemUrl && (
         <figure className="imagem-local-mapa">
-          <img src={local.imagemUrl} alt={`Imagem ou mapa relacionado a ${local.nome}`} />
+          <ImagemPortal src={local.imagemUrl} alt={`Imagem ou mapa relacionado a ${local.nome}`} />
           <figcaption>Imagem de referência cadastrada para este local.</figcaption>
         </figure>
       )}

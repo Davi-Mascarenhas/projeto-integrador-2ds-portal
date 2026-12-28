@@ -5,6 +5,7 @@ import {
   DEFAULT_IMAGE_SIZES,
 } from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
+import { conferirEnvio, politicaDaPagina, protegerResposta } from "./seguranca";
 // registra as alterações concluídas por cada entrada no painel
 import { prepararHistoricoAcao, concluirHistoricoAcao } from "../app/lib/historico-painel";
 import { ambienteDaRequisicao, type AmbientePortal } from "./ambiente";
@@ -14,16 +15,6 @@ interface Env extends AmbientePortal {
   ASSETS: Fetcher;
   DB: D1Database;
   BUCKET: R2Bucket;
-  ADMIN_PASSWORD?: string;
-  ADMIN_LOGIN?: string;
-  SESSION_SECRET?: string;
-  IMAGES: {
-    input(stream: ReadableStream): {
-      transform(options: Record<string, unknown>): {
-        output(options: { format: string; quality: number }): Promise<{ response(): Response }>;
-      };
-    };
-  };
 }
 
 // descreve o controle de tarefas do servidor
@@ -44,22 +35,44 @@ const worker = {
       // reúne os tamanhos de imagem permitidos
       const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];
       // busca e transforma a imagem pedida
-      return handleImageOptimization(
+      const imagens = env.IMAGES;
+      const imagem = await handleImageOptimization(
         request,
         {
           // busca o arquivo original
           fetchAsset: (path) => env.ASSETS.fetch(new Request(new URL(path, request.url))),
           // ajusta o tamanho e o formato da imagem
-          transformImage: async (body, { width, format, quality }) => {
-            // aplica a transformação disponível no servidor
-            const result = await env.IMAGES.input(body)
-              .transform(width > 0 ? { width } : {})
-              .output({ format, quality });
-            return result.response();
-          },
+          transformImage: !imagens
+            ? undefined
+            : async (body, { width, format, quality }) => {
+                // aplica a transformação disponível no servidor
+                const result = await imagens
+                  .input(body)
+                  .transform(width > 0 ? { width } : {})
+                  .output({ format, quality });
+                return result.response();
+              },
         },
         allowedWidths,
       );
+      return protegerResposta(imagem, url);
+    }
+
+    // confere os dados antes de abrir o pedido ou registrar a ação
+    const api = url.pathname.startsWith("/api/");
+    if (api && !["GET", "HEAD", "OPTIONS"].includes(request.method)) {
+      const envio = await conferirEnvio(request, url.pathname);
+      if (envio instanceof Response) return protegerResposta(envio, url);
+      request = envio;
+    }
+
+    // o servidor coloca o mesmo código nos scripts e na resposta da página
+    let politica = "";
+    if (!api && request.method === "GET" && process.env.NODE_ENV !== "development") {
+      politica = politicaDaPagina();
+      const headers = new Headers(request.headers);
+      headers.set("content-security-policy", politica);
+      request = new Request(request, { headers });
     }
 
     // entrega os outros pedidos ao servidor das páginas
@@ -77,7 +90,7 @@ const worker = {
       } catch (erro) {
         console.error("Não foi possível registrar a ação concluída.", erro);
       }
-      return resposta;
+      return protegerResposta(resposta, url, politica);
     });
   },
 };

@@ -277,8 +277,8 @@ test("dois envios simultâneos aplicam uma única senha e consomem o pedido uma 
   assert.equal(sqlite.prepare("SELECT estado FROM pedidos_senha").get().estado, "concluido");
 });
 
-// a atualização deve aceitar os registros antigos sem trocar nenhuma credencial
-test("o formato de senha anterior continua válido e não cria novas contas", async (t) => {
+// o primeiro login reforça a proteção sem mudar a senha nem a conta
+test("o formato de senha anterior é atualizado só depois de entrar com a mesma senha", async (t) => {
   const { sqlite, chamar, senhaAdmin, principal } = await preparar(t);
   const { pbkdf2Sync } = await import("node:crypto");
   const sal = "apenas-nos-testes-de-compatibilidade";
@@ -286,12 +286,25 @@ test("o formato de senha anterior continua válido e não cria novas contas", as
   sqlite
     .prepare("UPDATE acessos_painel SET sal = ?, resumo = ? WHERE id = ?")
     .run(sal, resumo, principal.id);
+  await chamar("/api/login", {
+    method: "POST",
+    jar: new Map(),
+    formulario: { login: principal.login, senha: "senha.incorreta", geral: "1" },
+    esperado: 303,
+  });
+  assert.equal(sqlite.prepare("SELECT resumo FROM acessos_painel").get().resumo, resumo);
   const jar = await entrarNoTeste(chamar, principal.login, senhaAdmin, true);
   await chamar("/api/acessos", { jar });
-  const acessos = sqlite.prepare("SELECT resumo, versao FROM acessos_painel").all();
+  const acessos = sqlite.prepare("SELECT resumo, sal, versao FROM acessos_painel").all();
   assert.equal(acessos.length, 1);
-  assert.equal(acessos[0].resumo, resumo);
+  assert.notEqual(acessos[0].sal, sal);
+  assert.equal(
+    acessos[0].resumo,
+    "pbkdf2-sha256$600000$" +
+      pbkdf2Sync(senhaAdmin, acessos[0].sal, 600000, 32, "sha256").toString("hex"),
+  );
   assert.equal(acessos[0].versao, 1);
+  await entrarNoTeste(chamar, principal.login, senhaAdmin, true);
 });
 
 // cada aprovação pertence à operação que os titulares leram

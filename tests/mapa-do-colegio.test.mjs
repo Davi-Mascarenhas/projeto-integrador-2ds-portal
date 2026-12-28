@@ -264,6 +264,7 @@ test("não renderiza os detalhes opcionais quando eles estão vazios", async () 
   // preenche os detalhes do local
   const localPreenchido = {
     ...local,
+    imagemUrl: "/api/arquivos/foto-do-local.webp",
     descricao: "Descrição confirmada do local.",
     instrucoes: "Instruções confirmadas.",
     observacoes: "Observação do local.",
@@ -284,6 +285,8 @@ test("não renderiza os detalhes opcionais quando eles estão vazios", async () 
     }),
   );
   // confirma a presença de cada detalhe
+  assert.match(htmlPreenchido, /src="\/api\/arquivos\/foto-do-local\.webp"/);
+  assert.match(htmlPreenchido, /loading="lazy"/);
   for (const texto of [
     "Descrição confirmada da atividade.",
     "Descrição confirmada do local.",
@@ -459,6 +462,10 @@ async function importarInterfaceMapa(sufixo) {
   const fonte = (await readFile(caminho, "utf8"))
     .replace('from "react"', `from "${estados}"`)
     .replace('from "next/link"', `from "${import.meta.resolve("next/link.js")}"`)
+    .replace(
+      'from "./ImagemPortal"',
+      `from "${pathToFileURL(path.join(raiz, "app/componentes/ImagemPortal.tsx")).href}"`,
+    )
     .replace(
       'from "../mapa/dias-de-aula"',
       `from "${pathToFileURL(path.join(raiz, "app/mapa/dias-de-aula.ts")).href}"`,

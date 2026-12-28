@@ -1,3 +1,4 @@
+import ImagemPortal from "../componentes/ImagemPortal";
 import type { Metadata } from "next";
 import Link from "next/link";
 import FormularioLogin from "../componentes/FormularioLogin";
@@ -24,7 +25,7 @@ export default async function PaginaLogin({
     <main id="conteudo" className="pagina-login">
       {/* cartão de entrada do painel */}
       <section className="cartao-login">
-        <img src="/logo-gecep.png" alt="Logo do GECEP" />
+        <ImagemPortal loading="eager" src="/logo-gecep.webp" alt="Logo do GECEP" />
         <span className="rotulo-secao">ÁREA RESTRITA</span>
         <h1>Entrar no painel</h1>
         <p>Informe a senha do seu cargo para acessar o painel.</p>

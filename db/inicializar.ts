@@ -1,6 +1,8 @@
 import { dadosIniciais, canaisIniciais, documentosIniciais } from "../app/conteudo/dados-iniciais";
 import type { TipoConteudo } from "../app/conteudo/tipos";
 import { getD1 } from ".";
+import { obterAmbiente } from "../worker/ambiente";
+import { anoDoPortal, dataDoPortal } from "../app/conteudo/periodos";
 import {
   categoriasMapaIniciais,
   CHAVE_CARGA_MAPA_2026,
@@ -11,7 +13,7 @@ import {
 import { comandosEstruturaEventos } from "./estrutura-eventos";
 import { comandosHistoricoSalas, comandosProtecaoSalas } from "./estrutura-salas";
 import { comandosEstruturaAcessos, garantirColunasLogin } from "./estrutura-acessos";
-import { comandosEstruturaHistorico } from "./estrutura-historico";
+import { comandosEstruturaHistorico, prepararSaidas } from "./estrutura-historico";
 // prepara os serviços e os calendários enviados para 2026
 import { comandosEstruturaServicos } from "./estrutura-servicos";
 import { calendarioInicial2026 } from "../app/servicos/calendarios-2026";
@@ -22,26 +24,57 @@ import {
 } from "./ciclos-anuais";
 import { prepararHistoricoPublicacao } from "./estrutura-publicacao";
 
-// guarda uma única inicialização em andamento
-let tarefaInicializacao: Promise<void> | null = null;
+// cada banco prepara as próprias tabelas uma vez
+const inicializacoes = new WeakMap<BancoD1, { dia: string; pronta: Promise<void> }>();
 
-// cria as tabelas também na prévia local
 export function garantirBanco() {
-  // inicia a preparação somente quando necessário
-  if (!tarefaInicializacao) {
-    // libera uma nova tentativa se a preparação falhar
-    tarefaInicializacao = prepararBanco().catch((erro) => {
-      tarefaInicializacao = null;
+  const banco = getD1();
+  const anterior = inicializacoes.get(banco);
+  const agora = new Date();
+  const dia = dataDoPortal(agora);
+  if (anterior?.dia === dia) return anterior.pronta;
+
+  // o primeiro acesso do dia confere os mandatos e a virada do ano no paraná
+  const pronta = (anterior?.pronta ?? prepararBanco())
+    .then(() => arquivarCiclosEscolares(anoDoPortal(agora), banco, dia))
+    .catch((erro) => {
+      // permite uma nova tentativa se o banco estiver indisponível
+      inicializacoes.delete(banco);
       throw erro;
     });
+  inicializacoes.set(banco, { dia, pronta });
+  return pronta;
+}
+
+// mude a versão quando uma nova migração ou carga precisar rodar de novo
+const versaoPreparada = "portal-0023-v1";
+
+// evita refazer tabelas e índices a cada nova instância na hospedagem
+async function prepararBanco() {
+  const d1 = getD1();
+  const producao = obterAmbiente().AMBIENTE === "producao";
+  if (producao) {
+    try {
+      const pronta = await d1
+        .prepare("SELECT chave FROM cargas_iniciais WHERE chave = ?")
+        .bind(versaoPreparada)
+        .first();
+      if (pronta) return;
+    } catch (erro) {
+      // uma prévia vazia ainda pode estar sem a primeira tabela
+      if (!(erro instanceof Error) || !/no such table: cargas_iniciais/i.test(erro.message))
+        throw erro;
+    }
   }
-  return tarefaInicializacao.then(() => arquivarCiclosEscolares());
+
+  // só marca a versão depois de concluir todos os passos
+  await prepararEstruturaEConteudos(d1);
+  if (producao)
+    await d1.prepare("INSERT OR IGNORE INTO cargas_iniciais (chave) VALUES (?)").bind(versaoPreparada).run();
 }
 
 // cria as tabelas e insere os dados iniciais
-async function prepararBanco() {
-  const d1 = getD1();
-
+async function prepararEstruturaEConteudos(d1: BancoD1) {
   // acrescenta os serviços sem substituir calendários que a gestão já alterou
   await d1.batch(comandosEstruturaServicos.map((comando) => d1.prepare(comando)));
   await d1.batch(
@@ -228,15 +261,27 @@ async function prepararBanco() {
   await d1.batch(comandosEstruturaAcessos.map((comando) => d1.prepare(comando)));
   await garantirColunasLogin(d1);
   await d1.batch(comandosEstruturaHistorico.map((comando) => d1.prepare(comando)));
+  await prepararSaidas(d1);
   // mantém a prévia local em paridade com a migração 0004 sem inserir dados fictícios
   await executarEmLotes(
     d1,
     comandosEstruturaEventos.map((comando) => d1.prepare(comando)),
   );
 
+  // consulta as colunas de uma vez para economizar chamadas ao banco
+  const [colunasEventos, colunasReunioes, colunasCampeonato, colunasTurmas] =
+    await d1.batch<{ name: string }>([
+      d1.prepare("PRAGMA table_info(eventos_internos)"),
+      d1.prepare("PRAGMA table_info(reunioes)"),
+      d1.prepare("PRAGMA table_info(campeonatos)"),
+      d1.prepare("PRAGMA table_info(turmas_atividades)"),
+    ]);
+
   // separa as publicações de cada diretoria sem alterar os registros antigos
-  for (const tabela of ["eventos_internos", "reunioes"]) {
-    const colunas = await d1.prepare(`PRAGMA table_info(${tabela})`).all<{ name: string }>();
+  for (const [tabela, colunas] of [
+    ["eventos_internos", colunasEventos],
+    ["reunioes", colunasReunioes],
+  ] as const) {
     if (!colunas.results.some((coluna) => coluna.name === "area_responsavel")) {
       try {
         await d1
@@ -251,7 +296,6 @@ async function prepararBanco() {
   }
 
   // guarda os membros presentes sem alterar os campos antigos das reuniões
-  const colunasReunioes = await d1.prepare("PRAGMA table_info(reunioes)").all<{ name: string }>();
   if (!colunasReunioes.results.some((coluna) => coluna.name === "membros_gecep_json")) {
     try {
       await d1
@@ -264,9 +308,6 @@ async function prepararBanco() {
 
   // aplica ajustes e a carga do mapa
   // acrescenta a opção de dia inteiro sem modificar os horários já cadastrados
-  const colunasEventos = await d1
-    .prepare("PRAGMA table_info(eventos_internos)")
-    .all<{ name: string }>();
   if (!colunasEventos.results.some((coluna) => coluna.name === "dia_todo")) {
     try {
       await d1
@@ -277,9 +318,6 @@ async function prepararBanco() {
     }
   }
 
-  const colunasCampeonato = await d1
-    .prepare("PRAGMA table_info(campeonatos)")
-    .all<{ name: string }>();
   if (!colunasCampeonato.results.some((coluna) => coluna.name === "premiacao")) {
     try {
       await d1
@@ -299,9 +337,6 @@ async function prepararBanco() {
   await adicionarColunasContato(d1);
 
   // acrescenta o nível de ensino sem apagar turmas de bancos antigos
-  const colunasTurmas = await d1
-    .prepare("PRAGMA table_info(turmas_atividades)")
-    .all<{ name: string }>();
   if (!colunasTurmas.results.some((coluna) => coluna.name === "nivel_ensino")) {
     try {
       await d1
@@ -415,9 +450,13 @@ async function prepararBanco() {
     TipoConteudo,
     Array<Record<string, unknown>>,
   ][]) {
+    // os exemplos de finanças e integrantes ficam fora da instalação pública
+    if (tipo === "movimentos" && obterAmbiente().AMBIENTE !== "local") continue;
+    if (tipo === "membros" && obterAmbiente().AMBIENTE === "producao") continue;
     itens.forEach((item) => {
       // separa o estado de publicação dos outros dados
       const { publicado = true, ...dados } = item;
+      if (tipo === "noticias" && publicado) dados.jaPublicada = true;
       if (tipo === "documentos") {
         const indice = documentosIniciais.findIndex((documento) => documento.link === dados.link);
         if (indice >= 0) {
@@ -429,15 +468,22 @@ async function prepararBanco() {
       comandos.push(
         d1
           .prepare(
-            "INSERT INTO conteudos (tipo, titulo, dados_json, publicado) VALUES (?, ?, ?, ?)",
+            `INSERT INTO conteudos (tipo, titulo, dados_json, publicado)
+             SELECT ?, ?, ?, ? WHERE NOT EXISTS (
+               SELECT 1 FROM cargas_iniciais WHERE chave = 'conteudos-iniciais-v1'
+             )`,
           )
           .bind(tipo, titulo, JSON.stringify(dados), publicado ? 1 : 0),
       );
     });
   }
 
-  // executa todos os comandos preparados
-  if (comandos.length) await d1.batch(comandos);
+  // duas instâncias podem abrir o banco vazio juntas e só a primeira insere os conteúdos
+  await d1.batch([
+    ...comandos,
+    d1.prepare("INSERT OR IGNORE INTO cargas_iniciais (chave) VALUES ('conteudos-iniciais-v1')"),
+    d1.prepare("INSERT OR IGNORE INTO cargas_iniciais (chave) VALUES ('canais-contato-v1')"),
+  ]);
 }
 
 // carrega os locais turmas e ensalamentos de 2026
@@ -570,13 +616,14 @@ export async function carregarMapa2026(d1 = getD1()) {
   ]);
 
   // conta os registros criados para confirmar a carga
-  const quantidades = await Promise.all([
-    contarChaves(d1, "locais_colegio", "pdf2026:local:%"),
-    contarChaves(d1, "turmas_atividades", "pdf2026:turma:%"),
-    contarChaves(d1, "ensalamentos", "pdf2026:ensalamento:%"),
-  ]);
+  const quantidades = await d1
+    .prepare(`SELECT
+      (SELECT COUNT(*) FROM locais_colegio WHERE chave_importacao LIKE 'pdf2026:local:%') AS locais,
+      (SELECT COUNT(*) FROM turmas_atividades WHERE chave_importacao LIKE 'pdf2026:turma:%') AS turmas,
+      (SELECT COUNT(*) FROM ensalamentos WHERE chave_importacao LIKE 'pdf2026:ensalamento:%') AS vinculos`)
+    .first<{ locais: number; turmas: number; vinculos: number }>();
   // interrompe se alguma quantidade estiver incompleta
-  if (quantidades[0] !== 67 || quantidades[1] !== 100 || quantidades[2] !== 112) {
+  if (quantidades?.locais !== 67 || quantidades.turmas !== 100 || quantidades.vinculos !== 112) {
     throw new Error("Não foi possível concluir a carga verificada do mapa de 2026.");
   }
 
@@ -594,25 +641,11 @@ type InstrucaoD1 = ReturnType<BancoD1["prepare"]>;
 
 // executa comandos em grupos menores
 async function executarEmLotes(d1: BancoD1, comandos: InstrucaoD1[]) {
-  const tamanhoLote = 50;
+  const tamanhoLote = 120;
   // envia um grupo de comandos por vez
   for (let inicio = 0; inicio < comandos.length; inicio += tamanhoLote) {
     await d1.batch(comandos.slice(inicio, inicio + tamanhoLote));
   }
-}
-
-// conta registros importados por um começo de chave
-async function contarChaves(
-  d1: BancoD1,
-  tabela: "locais_colegio" | "turmas_atividades" | "ensalamentos",
-  prefixo: string,
-) {
-  // usa somente nomes de tabela permitidos pelo tipo
-  const resultado = await d1
-    .prepare(`SELECT COUNT(*) AS total FROM ${tabela} WHERE chave_importacao LIKE ?`)
-    .bind(prefixo)
-    .first<{ total: number }>();
-  return Number(resultado?.total ?? 0);
 }
 
 // adiciona campos de contato em bancos antigos

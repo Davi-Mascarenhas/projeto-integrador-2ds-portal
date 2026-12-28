@@ -1,5 +1,6 @@
 "use client";
 
+import ImagemPortal from "./ImagemPortal";
 import { anoDoPortal } from "../conteudo/periodos";
 
 import Link from "next/link";
@@ -108,7 +109,7 @@ function CartaoInterclasse({ campeonato }: { campeonato: InterclassePublico }) {
   const proxima = campeonato.proximaPartida || campeonato.proximoJogo;
   const conteudo = (
     <>
-      {imagem && <img className="capa-cartao-evento" src={imagem} alt="" />}
+      {imagem && <ImagemPortal className="capa-cartao-evento" src={imagem} alt="" />}
       <div className="conteudo-cartao-evento">
         <div className="ic-esporte">
           <span aria-hidden="true">{simboloEsporte(campeonato.modalidade)}</span>
@@ -943,7 +944,7 @@ export function DetalheInterclasse({ slug, guiaInicial }: { slug: string; guiaIn
             </span>
           )}
         </div>
-        {imagem && <img className="capa-detalhe-campeonato" src={imagem} alt="" />}
+        {imagem && <ImagemPortal loading="eager" className="capa-detalhe-campeonato" src={imagem} alt="" />}
         <div className="ic-campeonato-resumo">
           <div>
             <small>MODALIDADE</small>

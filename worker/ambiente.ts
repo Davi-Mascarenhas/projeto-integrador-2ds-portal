@@ -2,6 +2,10 @@ import { AsyncLocalStorage } from "node:async_hooks";
 
 // descreve os recursos disponíveis no servidor
 export type AmbientePortal = {
+  AMBIENTE?: "local" | "producao";
+  LIMITE_LOGIN?: {
+    limit(opcoes: { key: string }): Promise<{ success: boolean }>;
+  };
   ASSETS?: Fetcher;
   DB?: D1Database;
   BUCKET?: R2Bucket;

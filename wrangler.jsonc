@@ -7,6 +7,9 @@
   // define a versão e os recursos de compatibilidade
   "compatibility_date": "2026-05-20",
   "compatibility_flags": ["nodejs_compat"],
+  // só estes dados privados são usados pelo painel
+  "secrets": { "required": ["ADMIN_LOGIN", "ADMIN_PASSWORD", "SESSION_SECRET"] },
+  "vars": { "AMBIENTE": "local" },
   // conecta o banco de dados do portal
   "d1_databases": [
     {
@@ -23,4 +26,26 @@
       "bucket_name": "portal-gecep-arquivos",
     },
   ],
+  // separa o banco publicado dos dados de desenvolvimento
+  "env": {
+    "producao": {
+      "name": "portal-gecep",
+      "vars": { "AMBIENTE": "producao" },
+      "secrets": { "required": ["ADMIN_LOGIN", "ADMIN_PASSWORD", "SESSION_SECRET"] },
+      // evita muitas tentativas seguidas no mesmo login mesmo em navegadores diferentes
+      "ratelimits": [
+        { "name": "LIMITE_LOGIN", "namespace_id": "20261218", "simple": { "limit": 12, "period": 60 } },
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "portal-gecep",
+          "migrations_dir": "drizzle",
+        },
+      ],
+      "r2_buckets": [
+        { "binding": "BUCKET", "bucket_name": "portal-gecep-arquivos" },
+      ],
+    },
+  },
 }
