@@ -1620,3 +1620,37 @@ a.partida-chave:focus-visible {
     transition: none;
   }
 }
+
+/* permite encolher itens de grade e flex nas páginas de eventos */
+.listas-central-eventos > *,
+.secao-central-eventos,
+.grade-resumos-central > *,
+.grade-eventos-publicos > *,
+.grade-reunioes-publicas > *,
+.cartao-evento-publico,
+.conteudo-cartao-evento,
+.cartao-resumo-central,
+.cartao-reuniao,
+.detalhe-publicacao,
+.conteudo-guia,
+.bloco-conteudo-evento,
+.lista-definicoes > *,
+.lista-partidas-publicas > *,
+.topo-detalhe-evento > *,
+.linha-atualizacoes > *,
+.destaques-campeonato > *,
+.cabecalho-lista-eventos > *,
+.arquivo-colecao > *,
+.ic-campeonato-resumo > div {
+  min-width: 0;
+}
+
+/* mantém o cartão-botão da partida dentro da largura no celular */
+.ic-lista-jogo {
+  min-width: 0;
+  max-width: 100%;
+}
+
+main .ic-lista-jogo :is(h3, p) {
+  overflow-wrap: anywhere;
+}

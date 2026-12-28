@@ -202,8 +202,18 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     mensagensAbertas,
   ]);
 
+  // no celular o conteúdo fica abaixo do menu; leva a tela até o título sem alterar o foco
+  function rolarParaSecaoNoCelular() {
+    if (typeof window === "undefined" || !window.matchMedia("(max-width: 780px)").matches) return;
+    requestAnimationFrame(() => {
+      const titulo = conteudoPainel.current?.querySelector<HTMLElement>("h1, h2");
+      const destino = titulo?.closest("header") ?? titulo ?? conteudoPainel.current;
+      destino?.scrollIntoView({ block: "start" });
+    });
+  }
+
   // troca a seção de conteúdo
-  async function trocarTipo(novoTipo: TipoConteudo) {
+  async function trocarTipo(novoTipo: TipoConteudo, rolarNoCelular = true) {
     if (
       !cargosAbertos &&
       !senhasAbertas &&
@@ -215,6 +225,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
       tipo === novoTipo
     ) {
       if (arquivoMovimentos) setArquivoMovimentos(false);
+      if (rolarNoCelular) rolarParaSecaoNoCelular();
       return;
     }
     if (!(await prepararTroca())) return;
@@ -229,11 +240,15 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     setFormulario(null);
     setSenhaProximaGestao("");
     setIdEditando(null);
+    if (rolarNoCelular) rolarParaSecaoNoCelular();
   }
 
   // abre a seção de mensagens
   async function abrirMensagens() {
-    if (mensagensAbertas) return;
+    if (mensagensAbertas) {
+      rolarParaSecaoNoCelular();
+      return;
+    }
     if (!(await prepararTroca())) return;
     setMensagensAbertas(true);
     setMapaAberto(false);
@@ -241,11 +256,15 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     setErro("");
     setFormulario(null);
     setIdEditando(null);
+    rolarParaSecaoNoCelular();
   }
 
   // abre a seção do mapa
   async function abrirMapa() {
-    if (mapaAberto) return;
+    if (mapaAberto) {
+      rolarParaSecaoNoCelular();
+      return;
+    }
     if (!(await prepararTroca())) return;
     setMapaAberto(true);
     setMensagensAbertas(false);
@@ -253,11 +272,15 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     setErro("");
     setFormulario(null);
     setIdEditando(null);
+    rolarParaSecaoNoCelular();
   }
 
   // abre uma área administrativa especializada
   async function abrirSecaoEventos(secao: SecaoEventosPainel) {
-    if (secaoEventos === secao) return;
+    if (secaoEventos === secao) {
+      rolarParaSecaoNoCelular();
+      return;
+    }
     if (!(await prepararTroca())) return;
     setSecaoEventos(secao);
     setMapaAberto(false);
@@ -265,6 +288,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     setErro("");
     setFormulario(null);
     setIdEditando(null);
+    rolarParaSecaoNoCelular();
   }
 
   // usa o mesmo caminho pelo menu e pelo aviso de aprovação
@@ -275,8 +299,12 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     setMapaAberto(false);
     setMensagensAbertas(false);
     setSecaoSenhas(secao);
-    // no celular o conteúdo vem depois de todo o menu
-    requestAnimationFrame(() => conteudoPainel.current?.scrollIntoView({ block: "start" }));
+    // no celular vai ao título; no computador mantém a rolagem original até o conteúdo
+    if (typeof window !== "undefined" && window.matchMedia("(max-width: 780px)").matches) {
+      rolarParaSecaoNoCelular();
+    } else {
+      requestAnimationFrame(() => conteudoPainel.current?.scrollIntoView({ block: "start" }));
+    }
   }
 
   // centraliza a confirmação antes de desmontar qualquer editor do painel
@@ -295,8 +323,12 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   }
 
   // confirma os editores abertos antes de mostrar os serviços especializados
-  async function abrirServico(secao: "calendario-escolar" | "paginas") {
-    if (secaoServico === secao || !(await prepararTroca())) return;
+  async function abrirServico(secao: "calendario-escolar" | "paginas", rolarNoCelular = true) {
+    if (secaoServico === secao) {
+      if (rolarNoCelular) rolarParaSecaoNoCelular();
+      return;
+    }
+    if (!(await prepararTroca())) return;
     setFormulario(null);
     setSecaoEventos(null);
     setMapaAberto(false);
@@ -304,6 +336,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     setErro("");
     setSecaoServico(secao);
     if (secao === "calendario-escolar") setTipo("agenda");
+    if (rolarNoCelular) rolarParaSecaoNoCelular();
   }
 
   // confirma a saída antes de trocar de página ou voltar pelo navegador
@@ -617,7 +650,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
         className="pev-botao"
         type="button"
         aria-pressed={tipo === "membros"}
-        onClick={() => void trocarTipo("membros")}
+        onClick={() => void trocarTipo("membros", false)}
       >
         Integrantes
       </button>
@@ -625,7 +658,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
         className="pev-botao"
         type="button"
         aria-pressed={tipo === "chapas"}
-        onClick={() => void trocarTipo("chapas")}
+        onClick={() => void trocarTipo("chapas", false)}
       >
         Chapa eleita
       </button>
@@ -749,12 +782,17 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                 type="button"
                 className={cargosAbertos ? "ativo" : ""}
                 onClick={async () => {
+                  if (cargosAbertos) {
+                    rolarParaSecaoNoCelular();
+                    return;
+                  }
                   if (!(await prepararTroca())) return;
                   setFormulario(null);
                   setSecaoEventos(null);
                   setMapaAberto(false);
                   setMensagensAbertas(false);
                   setCargosAbertos(true);
+                  rolarParaSecaoNoCelular();
                 }}
               >
                 Gerenciamento de cargos
@@ -770,12 +808,17 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                 type="button"
                 className={historicoAberto ? "ativo" : ""}
                 onClick={async () => {
+                  if (historicoAberto) {
+                    rolarParaSecaoNoCelular();
+                    return;
+                  }
                   if (!(await prepararTroca())) return;
                   setFormulario(null);
                   setSecaoEventos(null);
                   setMapaAberto(false);
                   setMensagensAbertas(false);
                   setHistoricoAberto(true);
+                  rolarParaSecaoNoCelular();
                 }}
               >
                 Histórico de acessos
@@ -850,14 +893,14 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
               <button
                 type="button"
                 aria-pressed={!secaoServico}
-                onClick={() => void trocarTipo("agenda")}
+                onClick={() => void trocarTipo("agenda", false)}
               >
                 Agenda do GECEP
               </button>
               <button
                 type="button"
                 aria-pressed={secaoServico === "calendario-escolar"}
-                onClick={() => void abrirServico("calendario-escolar")}
+                onClick={() => void abrirServico("calendario-escolar", false)}
               >
                 Calendário escolar e faltas
               </button>

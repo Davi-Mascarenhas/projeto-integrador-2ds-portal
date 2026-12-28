@@ -1165,7 +1165,7 @@
   }
 
   .pev-cartao {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .pev-cartao__acoes {
@@ -1551,4 +1551,18 @@
 }
 .arquivo-publicacao p {
   margin-block: 6px;
+}
+
+/* permite encolher cartões e campos de grade no painel de eventos */
+.pev-lista > *,
+.pev-cartao,
+.pev-cartao > *,
+.pev-subpainel,
+.pev-formulario,
+.pev-grade-campos > *,
+.pev-filtros > *,
+.pev-resumo > *,
+.pev-chave > *,
+.pev-participantes li {
+  min-width: 0;
 }

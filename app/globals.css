@@ -6818,12 +6818,12 @@ html:has(#topo.texto-maior) {
   /* grade de equipe */
   .grade-equipe,
   .lista-mensagens-painel {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   /* painel administrativo */
   .painel-administrativo {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     /* calcula o tamanho conforme o espaço disponível */
     width: min(100% - 24px, 720px);
     margin-top: 24px;
@@ -6837,7 +6837,7 @@ html:has(#topo.texto-maior) {
   /* navegação de menu do painel */
   .menu-painel nav {
     display: grid;
-    grid-template-columns: repeat(2, 1fr);
+    grid-template-columns: repeat(2, minmax(0, 1fr));
   }
 
   /* topo de painel */
@@ -6849,13 +6849,13 @@ html:has(#topo.texto-maior) {
 
   /* ferramentas de mensagens */
   .ferramentas-mensagens {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
     align-items: stretch;
   }
 
   /* item de lista de painel */
   .lista-painel > article {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   /* ações de item painel */
@@ -6865,7 +6865,7 @@ html:has(#topo.texto-maior) {
 
   /* grade de campos painel */
   .grade-campos-painel {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   /* campo largo */
@@ -6878,12 +6878,12 @@ html:has(#topo.texto-maior) {
 @media (max-width: 450px) {
   /* grade de equipe */
   .grade-equipe {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   /* navegação de menu do painel */
   .menu-painel nav {
-    grid-template-columns: 1fr;
+    grid-template-columns: minmax(0, 1fr);
   }
 
   /* topo de painel */
@@ -7900,9 +7900,14 @@ html:has(#topo.texto-maior) {
 .biblioteca-envio {
   display: grid;
   gap: 0.8rem;
+  min-width: 0;
   padding: 1.25rem;
   border: 1px solid #d9e2e6;
   background: #f5f8fa;
+}
+
+.biblioteca-envio > * {
+  min-width: 0;
 }
 
 .biblioteca-envio span,
@@ -7913,6 +7918,8 @@ html:has(#topo.texto-maior) {
 }
 
 .biblioteca-envio input {
+  width: 100%;
+  min-width: 0;
   max-width: 100%;
   font: inherit;
 }
@@ -8558,5 +8565,98 @@ html:has(#topo.texto-maior) {
 
   .entrada-historico > span:last-child {
     text-align: left;
+  }
+}
+
+/* evita rolagem horizontal quando há links ou nomes longos sem espaço */
+main,
+dialog {
+  overflow-wrap: anywhere;
+}
+
+/* mantém palavras curtas inteiras em botões, menus, etiquetas e tabelas */
+main
+  :is(
+    button,
+    nav a,
+    .selo-situacao,
+    .categoria-publica,
+    .estado-publicado,
+    .estado-rascunho,
+    .tipo-movimento,
+    .pev-status,
+    .topo-projeto small,
+    .rotulo-secao,
+    table,
+    th,
+    td
+  ),
+dialog
+  :is(
+    button,
+    nav a,
+    .selo-situacao,
+    .categoria-publica,
+    .estado-publicado,
+    .estado-rascunho,
+    .tipo-movimento,
+    .pev-status,
+    table,
+    th,
+    td
+  ) {
+  overflow-wrap: normal;
+}
+
+/* permite encolher itens de grade e flex com textos extensos */
+.limite,
+.pagina-conteudo,
+.conteudo-painel > *,
+.lista-painel > article,
+.lista-painel > article > *,
+.grade-projetos > *,
+.grade-noticias > *,
+.grade-noticias-completa > *,
+.grade-equipe > *,
+.grade-servicos > *,
+.grade-areas > *,
+.grade-documentos > *,
+.grade-documentos-oficiais > *,
+.grade-documentos-oficiais article,
+.biblioteca-lista article > *,
+.ferramentas-ano-painel > *,
+.seletor-ano,
+.seletor-ano > *,
+.detalhe-noticia,
+.detalhe-noticia > *,
+.corpo-noticia,
+.topo-painel > *,
+.topo-projeto > *,
+.lista-mensagens-painel > *,
+.grade-campos-painel > *,
+.grade-contato > *,
+.bloco-destaque > * {
+  min-width: 0;
+}
+
+/* reserva respiro acima do cabeçalho da seção ao rolar no celular */
+.conteudo-painel :is(header, h1, h2) {
+  scroll-margin-top: 12px;
+}
+
+/* evita ampliação automática nos campos em telas estreitas ou de toque */
+@media (max-width: 780px), (pointer: coarse) {
+  :is(main, dialog, header, form)
+    :is(
+      input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]):not(
+          [type="hidden"]
+        ):not([type="submit"]):not([type="button"]):not([type="reset"]):not(
+          .ic-placar-edicao input
+        ),
+      select,
+      textarea
+    ) {
+    font-size: 1rem;
+    line-height: 1.25;
   }
 }

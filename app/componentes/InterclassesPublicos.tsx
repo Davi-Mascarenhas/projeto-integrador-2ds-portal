@@ -27,6 +27,7 @@ import {
 } from "../eventos/modelo-publico";
 import { useConsultaPublica } from "../eventos/useConsultaPublica";
 import ChaveInterativa from "./ChaveInterativa";
+import { identificadorLocal } from "./identificador-local";
 import { simboloEsporte } from "../eventos/interclasse-utilitarios";
 import CabecalhoPagina from "./CabecalhoPagina";
 import {
@@ -621,15 +622,90 @@ function ModalJogo({
   fechar: () => void;
 }) {
   const dialogo = useRef<HTMLDialogElement>(null);
+  const fecharRef = useRef(fechar);
+  const fechandoRef = useRef(false);
+  const marcaHistoricoRef = useRef<string | null>(null);
+  const enderecoAberturaRef = useRef("");
   const { dados, carregando, erro, recarregar } = useConsultaPublica<{ item: JogoPublico }>(
     `/api/interclasses/${encodeURIComponent(campeonato)}/jogos/${encodeURIComponent(String(jogo.id || jogo.slug))}`,
   );
   const partida = dados?.item || jogo;
+
+  useEffect(() => {
+    fecharRef.current = fechar;
+  }, [fechar]);
+
+  // remove a entrada extra do histórico ao fechar sem acionar navegação do roteador
+  function retirarEntradaHistorico(aoConcluir?: () => void) {
+    const marca = marcaHistoricoRef.current;
+    if (!marca) {
+      aoConcluir?.();
+      return;
+    }
+    marcaHistoricoRef.current = null;
+    if (
+      window.history.state?.modalJogoGecep === marca &&
+      window.location.href === enderecoAberturaRef.current
+    ) {
+      window.addEventListener(
+        "popstate",
+        (evento) => {
+          evento.stopImmediatePropagation();
+          aoConcluir?.();
+        },
+        { capture: true, once: true },
+      );
+      window.history.back();
+    } else {
+      aoConcluir?.();
+    }
+  }
+
+  function solicitarFechamento() {
+    if (fechandoRef.current) return;
+    fechandoRef.current = true;
+    dialogo.current?.close();
+    retirarEntradaHistorico(() => fecharRef.current());
+  }
+
   useEffect(() => {
     const elemento = dialogo.current;
     const focoAnterior = document.activeElement as HTMLElement | null;
     elemento?.showModal();
+
+    const endereco = window.location.href;
+    const estadoAnterior = window.history.state;
+    const marca = identificadorLocal();
+    enderecoAberturaRef.current = endereco;
+    marcaHistoricoRef.current = marca;
+    fechandoRef.current = false;
+
+    const novoEstado = {
+      ...(estadoAnterior && typeof estadoAnterior === "object" ? estadoAnterior : {}),
+      modalJogoGecep: marca,
+    };
+    // reaproveita a posição atual se já houver marca de modal sem empilhar duplicadas
+    if (estadoAnterior && typeof estadoAnterior === "object" && "modalJogoGecep" in estadoAnterior) {
+      window.history.replaceState(novoEstado, "", endereco);
+    } else {
+      window.history.pushState(novoEstado, "", endereco);
+    }
+
+    // fecha apenas o jogo aberto quando a pessoa usa o voltar do navegador
+    function aoVoltar(evento: PopStateEvent) {
+      if (fechandoRef.current) return;
+      if (window.history.state?.modalJogoGecep === marca) return;
+      evento.stopImmediatePropagation();
+      fechandoRef.current = true;
+      marcaHistoricoRef.current = null;
+      fecharRef.current();
+    }
+
+    window.addEventListener("popstate", aoVoltar, true);
+
     return () => {
+      window.removeEventListener("popstate", aoVoltar, true);
+      if (!fechandoRef.current) retirarEntradaHistorico();
       elemento?.close();
       focoAnterior?.focus();
     };
@@ -639,7 +715,7 @@ function ModalJogo({
       ref={dialogo}
       className="ic-modal"
       aria-labelledby="ic-modal-titulo"
-      onClose={fechar}
+      onClose={solicitarFechamento}
       onClick={(e) => {
         if (e.target === e.currentTarget) {
           const caixa = e.currentTarget.getBoundingClientRect();
@@ -649,7 +725,7 @@ function ModalJogo({
             e.clientY < caixa.top ||
             e.clientY > caixa.bottom
           )
-            fechar();
+            solicitarFechamento();
         }
       }}
     >
@@ -660,7 +736,12 @@ function ModalJogo({
           </span>
           <h2 id="ic-modal-titulo">Detalhes do jogo</h2>
         </div>
-        <button type="button" onClick={fechar} aria-label="Fechar detalhes do jogo" autoFocus>
+        <button
+          type="button"
+          onClick={solicitarFechamento}
+          aria-label="Fechar detalhes do jogo"
+          autoFocus
+        >
           ×
         </button>
       </div>
@@ -707,7 +788,23 @@ function ModalJogo({
           </p>
         )}
         {caminhoJogo(campeonato, partida) && (
-          <Link className="ic-modal-link" href={caminhoJogo(campeonato, partida)}>
+          <Link
+            replace
+            className="ic-modal-link"
+            href={caminhoJogo(campeonato, partida)}
+            onClick={(evento) => {
+              if (
+                evento.button === 0 &&
+                !evento.metaKey &&
+                !evento.ctrlKey &&
+                !evento.shiftKey &&
+                !evento.altKey
+              ) {
+                fechandoRef.current = true;
+                marcaHistoricoRef.current = null;
+              }
+            }}
+          >
             Abrir página completa do jogo ↗
           </Link>
         )}
@@ -847,6 +944,27 @@ function TabelaClassificacao({ linhas }: { linhas: ClassificacaoPublica[] }) {
 }
 
 export function DetalheInterclasse({ slug, guiaInicial }: { slug: string; guiaInicial?: string }) {
+  // limpa entrada órfã de modal ao recarregar com um jogo aberto e evita ruído ao avançar
+  useEffect(() => {
+    if (window.history.state?.modalJogoGecep) {
+      window.addEventListener(
+        "popstate",
+        (evento) => {
+          evento.stopImmediatePropagation();
+        },
+        { capture: true, once: true },
+      );
+      window.history.back();
+    }
+    function ignorarAvancoModal(evento: PopStateEvent) {
+      if (window.history.state?.modalJogoGecep) {
+        evento.stopImmediatePropagation();
+      }
+    }
+    window.addEventListener("popstate", ignorarAvancoModal, true);
+    return () => window.removeEventListener("popstate", ignorarAvancoModal, true);
+  }, []);
+
   const { dados, carregando, erro, recarregar } = useConsultaPublica<RespostaInterclasse>(
     `/api/interclasses/${encodeURIComponent(slug)}`,
   );
