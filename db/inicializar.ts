@@ -488,37 +488,51 @@ async function prepararEstruturaEConteudos(d1: BancoD1) {
 
 // carrega os locais turmas e ensalamentos de 2026
 export async function carregarMapa2026(d1 = getD1()) {
-  // verifica se esta versão da carga já foi aplicada
-  const marcador = await d1
-    .prepare("SELECT chave FROM cargas_iniciais WHERE chave = ?")
+  // os conteúdos entram depois do mapa e ainda faltam em uma instalação interrompida
+  const situacao = await d1
+    .prepare(
+      `SELECT EXISTS (SELECT 1 FROM cargas_iniciais WHERE chave = ?) AS concluida,
+      NOT EXISTS (SELECT 1 FROM conteudos) OR NOT (
+        EXISTS (SELECT 1 FROM locais_colegio)
+        OR EXISTS (SELECT 1 FROM turmas_atividades)
+        OR EXISTS (SELECT 1 FROM ensalamentos)
+      ) AS primeira`,
+    )
     .bind(CHAVE_CARGA_MAPA_2026)
-    .first<{ chave: string }>();
-  if (marcador) return false;
+    .first<{ concluida: number; primeira: number }>();
+  if (situacao?.concluida) return;
 
-  // insere as categorias que ainda não existem
-  await executarEmLotes(
-    d1,
-    categoriasMapaIniciais.map((categoria) =>
+  // um banco em uso que perdeu o marcador fica como a gestão deixou
+  if (!situacao?.primeira) {
+    await d1.batch([
+      ...comandosTiposMapa(d1),
+      d1
+        .prepare("INSERT OR IGNORE INTO cargas_iniciais (chave) VALUES (?)")
+        .bind(CHAVE_CARGA_MAPA_2026),
+    ]);
+    return;
+  }
+
+  // envia tudo junto para uma falha não deixar o mapa pela metade
+  const comandos = [
+    // insere as categorias que ainda não existem
+    ...categoriasMapaIniciais.map((categoria) =>
       d1
         .prepare(
           `INSERT INTO categorias_mapa (grupo, slug, nome, ordem)
-      VALUES (?, ?, ?, ?)
+      SELECT ?, ?, ?, ? WHERE ${cargaMapaPendente}
       ON CONFLICT (grupo, slug) DO NOTHING`,
         )
         .bind(categoria.grupo, categoria.slug, categoria.nome, categoria.ordem),
     ),
-  );
-
-  // insere os locais que ainda não existem
-  await executarEmLotes(
-    d1,
-    locaisMapa2026.map((local) =>
+    // insere os locais que ainda não existem
+    ...locaisMapa2026.map((local) =>
       d1
         .prepare(
           `INSERT INTO locais_colegio (
         chave_importacao, nome, nome_normalizado, numero, numero_normalizado,
         nome_alternativo, nome_alternativo_normalizado, tipo, ala, andar, ordem
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${cargaMapaPendente}
       ON CONFLICT (chave_importacao) DO NOTHING`,
         )
         .bind(
@@ -535,18 +549,14 @@ export async function carregarMapa2026(d1 = getD1()) {
           local.ordem,
         ),
     ),
-  );
-
-  // insere as turmas que ainda não existem
-  await executarEmLotes(
-    d1,
-    turmasMapa2026.map((turma) =>
+    // insere as turmas que ainda não existem
+    ...turmasMapa2026.map((turma) =>
       d1
         .prepare(
           `INSERT INTO turmas_atividades (
         chave_importacao, nivel_ensino, nome, nome_normalizado, aliases, aliases_normalizados,
         turno, tipo, curso, serie, turma, ordem
-      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      ) SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ? WHERE ${cargaMapaPendente}
       ON CONFLICT (chave_importacao) DO NOTHING`,
         )
         .bind(
@@ -568,23 +578,19 @@ export async function carregarMapa2026(d1 = getD1()) {
           turma.ordem,
         ),
     ),
-  );
-
-  // insere os ensalamentos ligando suas chaves
-  await executarEmLotes(
-    d1,
-    ensalamentosMapa2026.map((ensalamento) =>
+    // confere a chave antes de inserir porque a regra de ocupação roda antes do conflito
+    ...ensalamentosMapa2026.map((ensalamento) =>
       d1
         .prepare(
           `INSERT INTO ensalamentos (
         chave_importacao, turma_atividade_id, local_id, turno, tipo, ordem
-      ) VALUES (
+      ) SELECT
         ?,
         (SELECT id FROM turmas_atividades WHERE chave_importacao = ?),
         (SELECT id FROM locais_colegio WHERE chave_importacao = ?),
         ?, ?, ?
-      )
-      ON CONFLICT (chave_importacao) DO NOTHING`,
+      WHERE ${cargaMapaPendente}
+        AND NOT EXISTS (SELECT 1 FROM ensalamentos WHERE chave_importacao = ?)`,
         )
         .bind(
           ensalamento.chaveImportacao,
@@ -593,46 +599,63 @@ export async function carregarMapa2026(d1 = getD1()) {
           ensalamento.turno,
           ensalamento.tipo,
           ensalamento.ordem,
+          ensalamento.chaveImportacao,
         ),
     ),
-  );
+    ...comandosTiposMapa(d1),
+    // a chave vazia é recusada pelo banco e desfaz o lote quando alguma quantidade está errada
+    d1
+      .prepare(
+        `INSERT INTO cargas_iniciais (chave)
+      SELECT CASE WHEN
+        (SELECT COUNT(*) FROM locais_colegio WHERE chave_importacao LIKE 'pdf2026:local:%') = ?
+        AND (SELECT COUNT(*) FROM turmas_atividades WHERE chave_importacao LIKE 'pdf2026:turma:%') = ?
+        AND (SELECT COUNT(*) FROM ensalamentos WHERE chave_importacao LIKE 'pdf2026:ensalamento:%') = ?
+      THEN ? END WHERE ${cargaMapaPendente}`,
+      )
+      .bind(
+        locaisMapa2026.length,
+        turmasMapa2026.length,
+        ensalamentosMapa2026.length,
+        CHAVE_CARGA_MAPA_2026,
+      ),
+  ];
+  try {
+    await d1.batch(comandos);
+  } catch (erro) {
+    if (erro instanceof Error && /NOT NULL constraint failed: cargas_iniciais/i.test(erro.message))
+      throw new Error("Não foi possível concluir a carga verificada do mapa de 2026.");
+    throw erro;
+  }
+}
 
-  // corrige registros importados que ainda estavam como outro
-  await d1.batch([
+// uma visita atrasada não insere nada depois que outra conclui a carga
+const cargaMapaPendente = `NOT EXISTS (
+  SELECT 1 FROM cargas_iniciais WHERE chave = '${CHAVE_CARGA_MAPA_2026}'
+)`;
+
+// corrige registros importados como outro que o painel ainda não editou
+function comandosTiposMapa(d1: BancoD1) {
+  return [
     d1.prepare(`UPDATE turmas_atividades
       SET tipo = 'aula_regular', atualizado_em = CURRENT_TIMESTAMP
       WHERE chave_importacao LIKE 'pdf2026:turma:%'
         AND tipo = 'outro'
-        AND nome <> 'Reforço'`),
+        AND nome <> 'Reforço'
+        AND atualizado_em = criado_em
+        AND ${cargaMapaPendente}`),
     d1.prepare(`UPDATE ensalamentos
       SET tipo = 'aula_regular', atualizado_em = CURRENT_TIMESTAMP
       WHERE chave_importacao LIKE 'pdf2026:ensalamento:%'
         AND tipo = 'outro'
+        AND atualizado_em = criado_em
         AND turma_atividade_id IN (
           SELECT id FROM turmas_atividades
           WHERE chave_importacao LIKE 'pdf2026:turma:%'
             AND nome <> 'Reforço'
-        )`),
-  ]);
-
-  // conta os registros criados para confirmar a carga
-  const quantidades = await d1
-    .prepare(`SELECT
-      (SELECT COUNT(*) FROM locais_colegio WHERE chave_importacao LIKE 'pdf2026:local:%') AS locais,
-      (SELECT COUNT(*) FROM turmas_atividades WHERE chave_importacao LIKE 'pdf2026:turma:%') AS turmas,
-      (SELECT COUNT(*) FROM ensalamentos WHERE chave_importacao LIKE 'pdf2026:ensalamento:%') AS vinculos`)
-    .first<{ locais: number; turmas: number; vinculos: number }>();
-  // interrompe se alguma quantidade estiver incompleta
-  if (quantidades?.locais !== 67 || quantidades.turmas !== 100 || quantidades.vinculos !== 112) {
-    throw new Error("Não foi possível concluir a carga verificada do mapa de 2026.");
-  }
-
-  // marca esta versão da carga como concluída
-  await d1
-    .prepare("INSERT OR IGNORE INTO cargas_iniciais (chave) VALUES (?)")
-    .bind(CHAVE_CARGA_MAPA_2026)
-    .run();
-  return true;
+        )
+        AND ${cargaMapaPendente}`),
+  ];
 }
 
 // define os tipos usados para os comandos em lote

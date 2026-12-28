@@ -2,11 +2,17 @@ import assert from "node:assert/strict";
 import { readFile, readdir, stat } from "node:fs/promises";
 import "../scripts/registrar-typescript-testes.mjs";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
+import { comRelogio } from "./apoio/relogio.mjs";
+import { ambienteDaRequisicao } from "../worker/ambiente.ts";
+import { garantirBanco } from "../db/inicializar.ts";
+import { CHAVE_CARGA_MAPA_2026 } from "../db/dados-mapa-2026.ts";
 
 // guarda a pasta principal do projeto
 const raiz = process.cwd();
+const tabelasMapa = ["categorias_mapa", "locais_colegio", "turmas_atividades", "ensalamentos"];
 
 // verifica a limpeza dos textos usados na busca
 test("normaliza variações de turma, sala, acentos e espaços", async () => {
@@ -173,6 +179,212 @@ test("usa chaves únicas, determinísticas e relacionamentos válidos no seed", 
     (item) => item.chaveTurma === turma3J.chaveImportacao,
   );
   assert.equal(uso3J?.chaveLocal, "pdf2026:local:216");
+});
+
+// interrompe cada chamada ao banco para conferir se a visita seguinte termina a carga
+test("a visita seguinte conclui a carga depois de uma falha em qualquer chamada", async () => {
+  const semFalha = await criarBancoMigrado();
+  let total = 0;
+  await abrirPortal(semFalha, () => void total++);
+  semFalha.close();
+  assert.ok(total > 10);
+
+  const presas = [];
+  for (let falha = 1; falha <= total; falha++) {
+    const sqlite = await criarBancoMigrado();
+    let chamada = 0;
+    await assert.rejects(
+      abrirPortal(sqlite, () => {
+        if (++chamada === falha) throw new Error("falha simulada");
+      }),
+      /falha simulada/,
+    );
+    try {
+      await abrirPortal(sqlite);
+      conferirCargaCompleta(sqlite);
+    } catch (erro) {
+      presas.push(`chamada ${falha}: ${erro.message}`);
+    }
+    sqlite.close();
+  }
+  assert.deepEqual(presas, []);
+});
+
+test("duas primeiras visitas ao mesmo tempo fazem uma única carga", async () => {
+  const sqlite = await criarBancoMigrado();
+  const revezar = () => new Promise((continuar) => setImmediate(continuar));
+  await Promise.all([abrirPortal(sqlite, revezar), abrirPortal(sqlite, revezar)]);
+  conferirCargaCompleta(sqlite);
+  sqlite.close();
+});
+
+// a visita lenta para em cada chamada enquanto a outra termina e a gestão já exclui itens
+test("uma primeira visita atrasada não recria o que foi excluído", async () => {
+  const semPausa = await criarBancoMigrado();
+  let total = 0;
+  await abrirPortal(semPausa, () => void total++);
+  semPausa.close();
+
+  const problemas = [];
+  for (let pausa = 1; pausa <= total; pausa++) {
+    const sqlite = await criarBancoMigrado();
+    let chamada = 0;
+    let antes;
+    try {
+      await abrirPortal(sqlite, async () => {
+        if (++chamada !== pausa) return;
+        await abrirPortal(sqlite);
+        editarMapa(sqlite);
+        antes = retratoDoMapa(sqlite);
+      });
+      assert.deepEqual(retratoDoMapa(sqlite), antes);
+    } catch (erro) {
+      problemas.push(`chamada ${pausa}: ${erro.message.split("\n")[0]}`);
+    }
+    sqlite.close();
+  }
+  assert.deepEqual(problemas, []);
+});
+
+// repete o que as versões anteriores deixavam quando a primeira instalação parava no meio
+test("uma primeira instalação interrompida em qualquer etapa termina sozinha", async () => {
+  const modelo = await criarBancoCarregado();
+  const [categorias, locais, turmas, vinculos] = retratoDoMapa(modelo);
+  modelo.close();
+  for (const etapa of [
+    [categorias],
+    [categorias, locais],
+    [categorias, locais, turmas],
+    [categorias, locais, turmas, vinculos.slice(0, 50)],
+    [categorias, locais, turmas, vinculos.slice(-50)],
+    [categorias, locais, turmas, vinculos],
+  ]) {
+    const sqlite = await criarBancoMigrado();
+    copiarMapa(sqlite, etapa);
+    await abrirPortal(sqlite);
+    conferirCargaCompleta(sqlite);
+    // o que já estava gravado continua igual
+    const depois = retratoDoMapa(sqlite);
+    etapa.forEach((itens, indice) => {
+      const ids = new Set(itens.map((item) => item.id));
+      assert.deepEqual(
+        depois[indice].filter((item) => ids.has(item.id)),
+        itens,
+      );
+    });
+    sqlite.close();
+  }
+});
+
+test("vínculos antigos já excluídos não impedem a primeira carga", async () => {
+  const sqlite = await criarBancoMigrado();
+  sqlite.exec(`
+    INSERT INTO locais_colegio (nome, numero) VALUES ('Sala X', '999');
+    INSERT INTO turmas_atividades (nome, nome_normalizado, turno, tipo) VALUES ('Turma X', 'turmax', 'manha', 'aula_regular');
+    INSERT INTO ensalamentos (id, turma_atividade_id, local_id, turno, tipo) VALUES (112, 1, 1, 'manha', 'aula_regular');
+    DELETE FROM ensalamentos;
+  `);
+  await abrirPortal(sqlite);
+  const [, locais, turmas, vinculos] = retratoDoMapa(sqlite);
+  assert.deepEqual([locais.length, turmas.length, vinculos.length], [68, 101, 112]);
+  assert.ok(marcadores(sqlite).includes(CHAVE_CARGA_MAPA_2026));
+  sqlite.close();
+});
+
+test("um portal antigo com conteúdos e sem mapa recebe a carga inteira", async () => {
+  const sqlite = await criarBancoMigrado();
+  sqlite.exec("INSERT INTO conteudos (tipo, titulo, dados_json) VALUES ('noticias', 'Antiga', '{}')");
+  await abrirPortal(sqlite);
+  const [, locais, turmas, vinculos] = retratoDoMapa(sqlite);
+  assert.deepEqual([locais.length, turmas.length, vinculos.length], [67, 100, 112]);
+  assert.ok(marcadores(sqlite).includes(CHAVE_CARGA_MAPA_2026));
+  sqlite.close();
+});
+
+test("a primeira carga com quantidade errada para com erro claro e não grava nada", async () => {
+  const sqlite = await criarBancoMigrado();
+  sqlite.exec("INSERT INTO locais_colegio (chave_importacao) VALUES ('pdf2026:local:sobra')");
+  const antes = retratoDoMapa(sqlite);
+  for (let visita = 0; visita < 2; visita++) {
+    await assert.rejects(abrirPortal(sqlite), /carga verificada do mapa de 2026/);
+    assert.deepEqual(retratoDoMapa(sqlite), antes);
+    assert.deepEqual(marcadores(sqlite), []);
+  }
+  sqlite.close();
+});
+
+test("um banco vazio aberto em 2027 termina a carga e arquiva o ano anterior", async () => {
+  const sqlite = await criarBancoMigrado();
+  await abrirPortal(sqlite, undefined, "2027-01-02T12:00:00-03:00");
+  conferirCargaCompleta(sqlite);
+  const [, , turmas, vinculos] = retratoDoMapa(sqlite);
+  assert.ok([...turmas, ...vinculos].every((item) => !item.ativo && !item.publicado));
+  sqlite.close();
+});
+
+test("um item excluído depois da carga não volta", async () => {
+  const sqlite = await criarBancoMigrado();
+  await abrirPortal(sqlite);
+  editarMapa(sqlite);
+  const antes = retratoDoMapa(sqlite);
+  // uma nova versão do portal repete a preparação
+  sqlite.exec("DELETE FROM cargas_iniciais WHERE chave LIKE 'portal-%'");
+  await abrirPortal(sqlite);
+  assert.deepEqual(retratoDoMapa(sqlite), antes);
+  sqlite.close();
+});
+
+// uma cópia restaurada pode perder os marcadores e o contador de vínculos
+test("um banco em uso que perdeu o marcador abre como está e recebe o marcador", async () => {
+  const edicoes = {
+    "itens editados e excluídos": editarMapa,
+    "todos os vínculos excluídos": (sqlite) => sqlite.exec("DELETE FROM ensalamentos"),
+    "só os 50 últimos vínculos": (sqlite) => sqlite.exec("DELETE FROM ensalamentos WHERE id <= 62"),
+    "último vínculo e um local excluídos": (sqlite) => {
+      editarMapa(sqlite);
+      sqlite.exec("DELETE FROM ensalamentos WHERE id = 112");
+    },
+    // a turma ocupa a sala de um vínculo excluído
+    "sala reaproveitada": (sqlite) =>
+      sqlite.exec(`
+        CREATE TEMP TABLE sala AS SELECT local_id, turno FROM ensalamentos WHERE id = 108;
+        DELETE FROM ensalamentos WHERE id >= 108;
+        UPDATE ensalamentos SET local_id = (SELECT local_id FROM sala), turno = (SELECT turno FROM sala),
+          atualizado_em = '2026-08-11 10:00:00' WHERE id = 107;
+      `),
+  };
+  for (const [nome, editar] of Object.entries(edicoes)) {
+    const original = await criarBancoCarregado();
+    editar(original);
+    const antes = retratoDoMapa(original);
+    const conteudos = original.prepare("SELECT * FROM conteudos ORDER BY id").all();
+    original.close();
+
+    const sqlite = await criarBancoMigrado();
+    copiarMapa(sqlite, antes);
+    inserirItens(sqlite, "conteudos", conteudos);
+    await abrirPortal(sqlite);
+    assert.deepEqual(retratoDoMapa(sqlite), antes, nome);
+    assert.ok(marcadores(sqlite).includes(CHAVE_CARGA_MAPA_2026), nome);
+
+    // uma nova versão do portal também deixa tudo como está
+    sqlite.exec("DELETE FROM cargas_iniciais WHERE chave LIKE 'portal-%'");
+    await abrirPortal(sqlite);
+    assert.deepEqual(retratoDoMapa(sqlite), antes, nome);
+    sqlite.close();
+  }
+});
+
+test("a correção dos tipos antigos respeita o que o painel já editou", async () => {
+  const sqlite = await criarBancoCarregado();
+  sqlite.exec(`DELETE FROM cargas_iniciais;
+    UPDATE turmas_atividades SET tipo = 'outro' WHERE nome IN ('2PD', '3DS');
+    UPDATE turmas_atividades SET atualizado_em = '2026-08-11 10:00:00' WHERE nome = '2PD'`);
+  await abrirPortal(sqlite);
+  const tipo = sqlite.prepare("SELECT DISTINCT tipo FROM turmas_atividades WHERE nome = ?");
+  assert.deepEqual(tipo.all("3DS").map((item) => item.tipo), ["aula_regular"]);
+  assert.deepEqual(tipo.all("2PD").map((item) => item.tipo), ["outro"]);
+  sqlite.close();
 });
 
 // verifica a página e os itens de navegação do mapa
@@ -400,6 +612,115 @@ test("possui painel protegido, APIs com publicação e migração do mapa", asyn
   }
   assert.match(migracoes, /CREATE UNIQUE INDEX[^;]+chave_importacao/is);
 });
+
+// cria um banco vazio com todas as migrações da hospedagem
+async function criarBancoMigrado() {
+  const sqlite = new DatabaseSync(":memory:");
+  sqlite.exec(await lerMigracoes());
+  return sqlite;
+}
+
+async function criarBancoCarregado() {
+  const sqlite = await criarBancoMigrado();
+  await abrirPortal(sqlite);
+  return sqlite;
+}
+
+function inserirItens(sqlite, tabela, itens) {
+  for (const item of itens) {
+    const colunas = Object.keys(item);
+    sqlite
+      .prepare(`INSERT INTO ${tabela} (${colunas}) VALUES (${colunas.map(() => "?")})`)
+      .run(...Object.values(item));
+  }
+}
+
+// leva só os dados do mapa sem os marcadores
+function copiarMapa(sqlite, grupos) {
+  grupos.forEach((itens, indice) => inserirItens(sqlite, tabelasMapa[indice], itens));
+}
+
+// abre o portal como uma nova instância e avisa depois de cada chamada ao banco
+function abrirPortal(
+  sqlite,
+  aposChamada = () => {},
+  instante = "2026-08-10T12:00:00-03:00",
+) {
+  const concluir = async (resultado) => {
+    await aposChamada();
+    return resultado;
+  };
+  const preparar = (sql, valores = []) => ({
+    bind: (...recebidos) => preparar(sql, recebidos),
+    executar: () => ({ results: sqlite.prepare(sql).all(...valores), success: true }),
+    first: async () => concluir(sqlite.prepare(sql).get(...valores) ?? null),
+    async all() {
+      return concluir(this.executar());
+    },
+    async run() {
+      return concluir(this.executar());
+    },
+  });
+  const banco = {
+    prepare: preparar,
+    async batch(comandos) {
+      let resultados;
+      sqlite.exec("BEGIN");
+      try {
+        resultados = comandos.map((comando) => comando.executar());
+        sqlite.exec("COMMIT");
+      } catch (erro) {
+        sqlite.exec("ROLLBACK");
+        throw erro;
+      }
+      return concluir(resultados);
+    },
+  };
+  // mantém o ano da carga para a regra de ocupação continuar valendo
+  return comRelogio(instante, () =>
+    ambienteDaRequisicao.run({ DB: banco, AMBIENTE: "producao" }, () => garantirBanco()),
+  );
+}
+
+// repete no banco o que o painel faz ao editar e excluir itens do mapa
+function editarMapa(sqlite) {
+  sqlite.exec(`
+    DELETE FROM ensalamentos WHERE chave_importacao IN (
+      SELECT chave_importacao FROM ensalamentos WHERE local_id = (
+        SELECT id FROM locais_colegio WHERE chave_importacao = 'pdf2026:local:216'));
+    DELETE FROM locais_colegio WHERE chave_importacao = 'pdf2026:local:216';
+    UPDATE turmas_atividades SET tipo = 'outro', atualizado_em = '2026-08-11 10:00:00' WHERE nome = '2PD';
+    UPDATE ensalamentos SET tipo = 'outro', atualizado_em = '2026-08-11 10:00:00'
+      WHERE turma_atividade_id IN (SELECT id FROM turmas_atividades WHERE nome = '2PD');
+    DELETE FROM categorias_mapa WHERE id = (SELECT max(id) FROM categorias_mapa);
+  `);
+}
+
+function retratoDoMapa(sqlite) {
+  return tabelasMapa.map((tabela) =>
+    sqlite.prepare(`SELECT * FROM ${tabela} ORDER BY id`).all(),
+  );
+}
+
+function marcadores(sqlite) {
+  return sqlite
+    .prepare("SELECT chave FROM cargas_iniciais ORDER BY chave")
+    .all()
+    .map(({ chave }) => chave);
+}
+
+// confere as quantidades, as ligações e os quatro marcadores
+function conferirCargaCompleta(sqlite) {
+  const [, locais, turmas, ensalamentos] = retratoDoMapa(sqlite);
+  assert.deepEqual([locais.length, turmas.length, ensalamentos.length], [67, 100, 112]);
+  assert.equal(new Set(ensalamentos.map((item) => item.chave_importacao)).size, 112);
+  assert.ok(ensalamentos.every((item) => item.local_id));
+  const chaves = marcadores(sqlite);
+  assert.equal(chaves.length, 4);
+  for (const chave of [CHAVE_CARGA_MAPA_2026, "conteudos-iniciais-v1", "canais-contato-v1"])
+    assert.ok(chaves.includes(chave), `falta o marcador ${chave}`);
+  assert.ok(chaves.some((chave) => chave.startsWith("portal-")));
+}
 
 // carrega as funções de limpeza de texto
 async function importarNormalizacao(sufixo = "normalizacao") {
