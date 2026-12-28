@@ -169,6 +169,13 @@
       "when": 1797630142890,
       "tag": "0023_encerrar_sessao",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "6",
+      "when": 1798500355611,
+      "tag": "0024_indice_tipo_publicado",
+      "breakpoints": true
     }
   ]
 }

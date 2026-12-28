@@ -71,6 +71,7 @@ export const conteudos = sqliteTable(
   (tabela) => [
     index("conteudos_tipo_idx").on(tabela.tipo),
     index("conteudos_publicado_idx").on(tabela.publicado),
+    index("conteudos_tipo_publicado_idx").on(tabela.tipo, tabela.publicado),
   ],
 );
 

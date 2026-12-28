@@ -9,6 +9,7 @@ import { conferirEnvio, politicaDaPagina, protegerResposta } from "./seguranca";
 // registra as alterações concluídas por cada entrada no painel
 import { prepararHistoricoAcao, concluirHistoricoAcao } from "../app/lib/historico-painel";
 import { ambienteDaRequisicao, type AmbientePortal } from "./ambiente";
+import { BancoDesatualizado, conferirMigracoes } from "../db/inicializar";
 
 // descreve os recursos obrigatórios do servidor
 interface Env extends AmbientePortal {
@@ -21,6 +22,52 @@ interface Env extends AmbientePortal {
 interface ExecutionContext {
   waitUntil(promise: Promise<unknown>): void;
   passThroughOnException(): void;
+}
+
+// avisa que o portal volta assim que o banco receber a última migração
+async function avisoDePreparacao(request: Request, api: boolean) {
+  try {
+    await conferirMigracoes();
+    return null;
+  } catch (erro) {
+    // outras falhas do banco continuam com cada página
+    if (!(erro instanceof BancoDesatualizado)) return null;
+    console.error(erro.message);
+  }
+  const aviso = "O portal está em preparação. Tente novamente em alguns minutos.";
+  const opcoes = {
+    status: 503,
+    headers: {
+      "cache-control": "private, no-store",
+      "content-type": "text/html; charset=utf-8",
+      "retry-after": "60",
+    },
+  };
+  // os formulários enviados sem javascript também recebem uma página
+  if (api && !request.headers.get("accept")?.includes("text/html"))
+    return Response.json(
+      { erro: aviso },
+      { ...opcoes, headers: { ...opcoes.headers, "content-type": "application/json" } },
+    );
+  return new Response(
+    request.method === "HEAD"
+      ? null
+      : `<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Portal em preparação | GECEP</title>
+  </head>
+  <body style="margin: 0; padding: 3rem 1.5rem; font: 1.125rem/1.6 system-ui, sans-serif; text-align: center">
+    <main>
+      <h1>O portal está em preparação</h1>
+      <p>Tente novamente em alguns minutos.</p>
+    </main>
+  </body>
+</html>`,
+    opcoes,
+  );
 }
 
 // recebe todos os pedidos do portal
@@ -77,6 +124,8 @@ const worker = {
 
     // entrega os outros pedidos ao servidor das páginas
     return ambienteDaRequisicao.run(env, async () => {
+      const aviso = await avisoDePreparacao(request, api);
+      if (aviso) return protegerResposta(aviso, url, politica || politicaDaPagina());
       // uma falha no histórico não repete uma alteração já salva no portal
       let historico = null;
       try {

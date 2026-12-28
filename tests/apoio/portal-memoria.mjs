@@ -4,10 +4,23 @@ import { DatabaseSync } from "node:sqlite";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
 
-export async function abrirPortalMemoria({ variaveis = {}, assets = false } = {}) {
-  const sqlite = new DatabaseSync(":memory:");
-  for (const nome of (await readdir("drizzle")).filter((item) => item.endsWith(".sql")).sort())
+// aplica e registra as migrações que faltam como o comando da hospedagem
+export async function migrar(sqlite, ate = "9999") {
+  sqlite.exec(`CREATE TABLE IF NOT EXISTS "d1_migrations" (
+    id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE,
+    applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)`);
+  const aplicadas = sqlite.prepare("SELECT name FROM d1_migrations").all().map(({ name }) => name);
+  for (const nome of (await readdir("drizzle")).filter((item) => item.endsWith(".sql")).sort()) {
+    if (aplicadas.includes(nome) || nome.slice(0, 4) > ate) continue;
     sqlite.exec(await readFile(`drizzle/${nome}`, "utf8"));
+    sqlite.prepare("INSERT INTO d1_migrations (name) VALUES (?)").run(nome);
+  }
+}
+
+// sem entrar o banco fica vazio até o teste aplicar as migrações
+export async function abrirPortalMemoria({ variaveis = {}, assets = false, entrar = true } = {}) {
+  const sqlite = new DatabaseSync(":memory:");
+  if (entrar) await migrar(sqlite);
   const preparar = (sql, valores = []) => ({
     bind: (...recebidos) => preparar(sql, recebidos),
     async first(coluna) {
@@ -177,16 +190,17 @@ export async function abrirPortalMemoria({ variaveis = {}, assets = false } = {}
     }
     return resposta;
   }
-  await chamar("/api/login", {
-    method: "POST",
-    formulario: {
-      login: ambiente.ADMIN_LOGIN,
-      senha: ambiente.ADMIN_PASSWORD,
-      geral: "1",
-      returnTo: "/painel",
-    },
-    esperado: 303,
-  });
+  if (entrar)
+    await chamar("/api/login", {
+      method: "POST",
+      formulario: {
+        login: ambiente.ADMIN_LOGIN,
+        senha: ambiente.ADMIN_PASSWORD,
+        geral: "1",
+        returnTo: "/painel",
+      },
+      esperado: 303,
+    });
   return {
     chamar,
     cookies,

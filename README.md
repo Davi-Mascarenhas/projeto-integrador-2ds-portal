@@ -32,7 +32,7 @@ O banco e os arquivos locais ficam fora da publicação. Uma base nova de produ�
 - Mantenha uma cópia protegida do banco e outra dos arquivos. Teste a restauração em ambiente separado, inclusive a abertura dos anexos
 - Confira login, saída, sugestões, envio de imagens e leitura de documentos pelo endereço definitivo. Acompanhe erros e consumo no painel da hospedagem
 
-A hospedagem guarda a versão já preparada em `cargas_iniciais`. Ao criar uma nova migração ou mudar a carga inicial, atualize `versaoPreparada` em `db/inicializar.ts` e execute os testes.
+A hospedagem guarda a versão já preparada em `cargas_iniciais`. Ao criar uma nova migração, atualize `ultimaMigracao` em `db/inicializar.ts` e execute os testes. Se só a carga inicial mudar, altere o final de `versaoPreparada`. Enquanto a última migração não for aplicada, o portal publicado mostra um aviso de preparação e não altera o banco.
 
 ## Funções do site
 

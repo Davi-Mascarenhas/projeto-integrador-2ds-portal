@@ -4,11 +4,12 @@ import { mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
+import { abrirPortalMemoria, migrar } from "./apoio/portal-memoria.mjs";
 import { entrarNoTeste } from "./apoio/aprovacoes.mjs";
+import { comRelogio } from "./apoio/relogio.mjs";
 import { ambienteDaRequisicao } from "../worker/ambiente.ts";
 import { segredoSessao } from "../app/lib/senhas-painel.ts";
-import { garantirBanco } from "../db/inicializar.ts";
+import { BancoDesatualizado, garantirBanco, ultimaMigracao } from "../db/inicializar.ts";
 import { conferirPacote, conferirProducao } from "../scripts/lib/validar-publicacao.mjs";
 
 async function iniciar(t, variaveis = {}) {
@@ -169,21 +170,287 @@ test("o banco novo de produção começa sem valores de exemplo e preserva os de
   }
 });
 
-// uma nova instância usa o banco pronto e ainda confere os mandatos do dia
-test("a hospedagem reutiliza a estrutura concluída da última migração", async (t) => {
-  const { d1, sqlite } = await iniciar(t, { AMBIENTE: "producao" });
-  const ultima = (await readdir("drizzle")).filter((nome) => nome.endsWith(".sql")).sort().at(-1);
-  const versao = "portal-" + ultima.slice(0, 4) + "-%";
-  assert.ok(sqlite.prepare("SELECT 1 FROM cargas_iniciais WHERE chave LIKE ?").get(versao));
-  const banco = { ...d1 };
+const tabelas = (sqlite) =>
+  sqlite
+    .prepare("SELECT name FROM sqlite_master WHERE name NOT LIKE 'sqlite_%' ORDER BY name")
+    .all()
+    .map(({ name }) => name);
+
+// abre o banco como outra instância e devolve os comandos enviados
+async function abrirInstancia(t, portal, instante = new Date().toISOString()) {
+  const banco = { ...portal.d1 };
   const consultas = t.mock.method(banco, "prepare");
-  await ambienteDaRequisicao.run({ DB: banco, AMBIENTE: "producao" }, async () => {
-    await Promise.all([garantirBanco(), garantirBanco()]);
+  await comRelogio(instante, () =>
+    ambienteDaRequisicao.run({ DB: banco, AMBIENTE: "producao" }, () =>
+      Promise.all([garantirBanco(), garantirBanco()]),
+    ),
+  );
+  return consultas.mock.calls.map((chamada) => chamada.arguments[0]);
+}
+
+test("o portal conhece a última migração da pasta", async () => {
+  const ultima = (await readdir("drizzle")).filter((nome) => nome.endsWith(".sql")).sort().at(-1);
+  assert.equal(ultimaMigracao, ultima);
+});
+
+// troca só o código que muda a cada resposta
+const politicaSemCodigo = (resposta) =>
+  resposta.headers.get("content-security-policy")?.replace(/'nonce-[^']+'/, "'nonce'");
+
+test("a hospedagem espera a última migração sem criar tabelas e abre na visita seguinte", async (t) => {
+  const portal = await abrirPortalMemoria({
+    variaveis: { AMBIENTE: "producao" },
+    assets: true,
+    entrar: false,
   });
-  const sql = consultas.mock.calls.map((chamada) => chamada.arguments[0]).join("\n");
-  assert.match(sql, /UPDATE representantes SET ativo = 0/);
-  assert.doesNotMatch(sql, /CREATE |DROP |ALTER |INSERT INTO conteudos/);
-  assert.equal(consultas.mock.calls.length, 4);
+  t.after(() => portal.fechar());
+  const { chamar, responder, sqlite, senhaAdmin } = portal;
+  const formulario = { login: "admin", senha: senhaAdmin, geral: "1" };
+
+  const politicas = [];
+  // confere o banco vazio e o banco que parou em uma versão anterior
+  for (const versao of ["", "0018", ultimaMigracao.slice(0, 4) - 1 + ""]) {
+    if (versao) await migrar(sqlite, versao.padStart(4, "0"));
+    const antes = tabelas(sqlite);
+    for (const caminho of ["/", "/noticias/1", "/login", "/painel"]) {
+      const resposta = await chamar(caminho, { esperado: 503 });
+      assert.match(resposta.headers.get("content-type"), /^text\/html/);
+      assert.match(resposta.headers.get("cache-control"), /no-store/);
+      assert.match(await resposta.text(), /O portal está em preparação/);
+      politicas.push(politicaSemCodigo(resposta));
+    }
+    const semJavascript = await responder(
+      new Request("http://localhost/api/login", {
+        method: "POST",
+        headers: { origin: "http://localhost", accept: "text/html,application/xhtml+xml" },
+        body: new URLSearchParams(formulario),
+      }),
+    );
+    assert.equal(semJavascript.status, 503);
+    assert.match(semJavascript.headers.get("content-type"), /^text\/html/);
+    politicas.push(politicaSemCodigo(semJavascript));
+    const api = await chamar("/api/conteudo?tipo=noticias", { esperado: 503 });
+    assert.match(api.headers.get("cache-control"), /no-store/);
+    assert.match((await api.json()).erro, /O portal está em preparação/);
+    await chamar("/api/login", { method: "POST", formulario, esperado: 503 });
+    const cabecalho = await responder(new Request("http://localhost/", { method: "HEAD" }));
+    assert.equal(cabecalho.status, 503);
+    assert.match(cabecalho.headers.get("cache-control"), /no-store/);
+    assert.equal(await cabecalho.text(), "");
+    politicas.push(politicaSemCodigo(cabecalho));
+    await chamar("/favicon.svg");
+    assert.deepEqual(tabelas(sqlite), antes);
+  }
+
+  // a mesma instância abre logo depois da migração
+  await migrar(sqlite);
+  const estrutura = tabelas(sqlite);
+  // todo aviso em html leva a mesma política das páginas
+  const pagina = politicaSemCodigo(await chamar("/"));
+  assert.match(pagina, /script-src 'self' 'nonce'/);
+  assert.deepEqual(politicas, Array(politicas.length).fill(pagina));
+  const { itens } = await (await chamar("/api/conteudo?tipo=noticias")).json();
+  assert.ok(itens.length > 0);
+  await chamar("/api/login", { method: "POST", formulario, esperado: 303 });
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM acessos_painel").get().total, 1);
+  assert.deepEqual(tabelas(sqlite), estrutura);
+
+  // repetir a migração não muda nada
+  const total = () => sqlite.prepare("SELECT total_changes() AS total").get().total;
+  const mudancas = total();
+  await migrar(sqlite);
+  assert.equal(total(), mudancas);
+});
+
+test("uma falha passageira na conferência não é tratada como falta de migração", async (t) => {
+  const { d1 } = await iniciar(t, { AMBIENTE: "producao" });
+  const banco = { ...d1 };
+  const abrir = () =>
+    ambienteDaRequisicao.run({ DB: banco, AMBIENTE: "producao" }, () => garantirBanco());
+  banco.prepare = () => {
+    throw new Error("D1_ERROR: indisponível");
+  };
+  await assert.rejects(abrir, (erro) => !(erro instanceof BancoDesatualizado));
+  banco.prepare = d1.prepare;
+  await abrir();
+});
+
+// uma nova instância usa o banco pronto e a virada já feita no dia
+test("a hospedagem reutiliza a estrutura e a virada do dia", async (t) => {
+  const portal = await iniciar(t, { AMBIENTE: "producao" });
+  const versao = "portal-" + ultimaMigracao.slice(0, 4) + "-%";
+  assert.ok(portal.sqlite.prepare("SELECT 1 FROM cargas_iniciais WHERE chave LIKE ?").get(versao));
+  const consultas = await abrirInstancia(t, portal);
+  assert.ok(consultas.every((sql) => sql.startsWith("SELECT")), consultas.join("\n"));
+  assert.equal(consultas.length, 3);
+
+  // o dia seguinte faz uma única virada
+  const amanha = new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString();
+  const virada = (sql) => /UPDATE representantes SET ativo = 0/.test(sql);
+  assert.equal((await abrirInstancia(t, portal, amanha)).filter(virada).length, 1);
+  assert.equal((await abrirInstancia(t, portal, amanha)).filter(virada).length, 0);
+  assert.equal(
+    portal.sqlite.prepare("SELECT COUNT(*) AS total FROM cargas_iniciais WHERE chave LIKE 'virada%'").get()
+      .total,
+    1,
+  );
+});
+
+const antesDaVirada = "2026-12-31T23:59:00-03:00";
+const depoisDaVirada = "2027-01-01T00:01:00-03:00";
+
+// prepara o banco no dia 30 com uma turma e um mandato do ano que termina
+async function prepararVirada(t) {
+  const portal = await comRelogio("2026-12-30T12:00:00-03:00", () =>
+    iniciar(t, { AMBIENTE: "producao" }),
+  );
+  const { sqlite, d1 } = portal;
+  const cadastrar = (nome, ano) => {
+    const { id } = sqlite
+      .prepare(
+        `INSERT INTO turmas_atividades (nome, nome_normalizado, turno, tipo, ano)
+        VALUES (?, ?, 'manha', 'aula_regular', ?) RETURNING id`,
+      )
+      .get(nome, nome, ano);
+    sqlite
+      .prepare(
+        `INSERT INTO representantes (turma_atividade_id, nome, nome_normalizado, nivel_ensino, serie, turma,
+          turma_normalizada, turno, funcao, ano, publicado)
+        VALUES (?, ?, ?, 'medio', '2', 'T', 't', 'manha', 'titular', ?, 1)`,
+      )
+      .run(id, nome, nome, ano);
+  };
+  cadastrar("antiga", 2026);
+  return {
+    sqlite,
+    cadastrar,
+    // cada visita usa outra instância e devolve quantas linhas o lote alterou
+    async visitar(instante, { antesDoLote = () => {}, falha = false } = {}) {
+      let alteradas = 0;
+      const banco = {
+        // a falha acontece depois de as turmas já terem sido arquivadas no lote
+        prepare: (sql) =>
+          d1.prepare(falha && sql.startsWith("UPDATE representantes") ? "SELECT falha" : sql),
+        async batch(comandos) {
+          await antesDoLote();
+          const total = () => sqlite.prepare("SELECT total_changes() AS total").get().total;
+          const antes = total();
+          const resultados = await d1.batch(comandos);
+          alteradas += total() - antes;
+          return resultados;
+        },
+      };
+      await comRelogio(instante, () =>
+        ambienteDaRequisicao.run({ DB: banco, AMBIENTE: "producao" }, () => garantirBanco()),
+      );
+      return alteradas;
+    },
+    dia: () =>
+      sqlite.prepare("SELECT aplicado_em FROM cargas_iniciais WHERE chave = 'virada-diaria'").get()
+        .aplicado_em,
+    situacao: (nome) => {
+      const turma = sqlite.prepare("SELECT ativo FROM turmas_atividades WHERE nome = ?").get(nome);
+      const mandato = sqlite.prepare("SELECT ativo FROM representantes WHERE nome = ?").get(nome);
+      return [turma.ativo, mandato.ativo];
+    },
+  };
+}
+
+test("uma instância com o relógio atrasado não desfaz a virada do ano", async (t) => {
+  const { visitar, cadastrar, dia, situacao } = await prepararVirada(t);
+  await visitar(antesDaVirada);
+  assert.deepEqual(situacao("antiga"), [1, 1]);
+  assert.ok((await visitar(depoisDaVirada)) > 0);
+  assert.deepEqual(situacao("antiga"), [0, 0]);
+  cadastrar("nova", 2027);
+  assert.equal(await visitar(antesDaVirada), 0);
+  assert.deepEqual(situacao("nova"), [1, 1]);
+  assert.equal(dia(), "2027-01-01");
+});
+
+test("uma instância que já passou da primeira conferência não arquiva nada", async (t) => {
+  for (const instante of [antesDaVirada, depoisDaVirada]) {
+    const { visitar, cadastrar, dia, situacao } = await prepararVirada(t);
+    const alteradas = await visitar(instante, {
+      antesDoLote: async () => {
+        // outra instância termina a virada enquanto esta aguarda o banco
+        assert.ok((await visitar(depoisDaVirada)) > 0);
+        cadastrar("nova", 2027);
+        cadastrar("de outro ano", 2026);
+      },
+    });
+    assert.equal(alteradas, 0);
+    assert.deepEqual(situacao("antiga"), [0, 0]);
+    assert.deepEqual(situacao("nova"), [1, 1]);
+    assert.deepEqual(situacao("de outro ano"), [1, 1]);
+    assert.equal(dia(), "2027-01-01");
+  }
+});
+
+test("vários dias sem visita terminam em uma única virada", async (t) => {
+  const { visitar, dia, situacao } = await prepararVirada(t);
+  assert.ok((await visitar("2027-02-10T08:00:00-03:00")) > 0);
+  assert.deepEqual(situacao("antiga"), [0, 0]);
+  assert.equal(dia(), "2027-02-10");
+  assert.equal(await visitar("2027-02-10T09:00:00-03:00"), 0);
+});
+
+test("uma falha no meio da virada não marca o dia", async (t) => {
+  const { visitar, dia, situacao, sqlite } = await prepararVirada(t);
+  const inteiro = sqlite.prepare("SELECT * FROM turmas_atividades ORDER BY id");
+  const antes = inteiro.all();
+  await assert.rejects(visitar(depoisDaVirada, { falha: true }));
+  assert.deepEqual(inteiro.all(), antes);
+  assert.equal(dia(), "2026-12-30");
+  assert.ok((await visitar(depoisDaVirada)) > 0);
+  assert.deepEqual(situacao("antiga"), [0, 0]);
+  assert.equal(dia(), "2027-01-01");
+});
+
+test("uma nova versão não muda a estrutura nem publica um representante oculto", async (t) => {
+  const portal = await iniciar(t, { AMBIENTE: "producao" });
+  const { sqlite, chamar } = portal;
+  const turma = sqlite
+    .prepare("SELECT id, ano FROM turmas_atividades WHERE ativo = 1 AND publicado = 1 LIMIT 1")
+    .get() ??
+    sqlite
+      .prepare(
+        `INSERT INTO turmas_atividades (nome, nome_normalizado, turno, tipo, ano)
+        VALUES ('Turma do teste', 'turmadoteste', 'manha', 'aula_regular', ?) RETURNING id, ano`,
+      )
+      .get(new Date().getFullYear());
+  sqlite
+    .prepare(
+      `INSERT INTO representantes (turma_atividade_id, nome, nome_normalizado, nivel_ensino, serie, turma,
+        turma_normalizada, turno, funcao, ano, ativo, publicado)
+      VALUES (?, 'Pessoa oculta', 'pessoaoculta', 'medio', '2', 'T', 't', 'manha', 'titular', ?, 1, 0)`,
+    )
+    .run(turma.id, turma.ano);
+  const conteudos = sqlite.prepare("SELECT COUNT(*) AS total FROM conteudos").get().total;
+  sqlite.exec("DELETE FROM cargas_iniciais WHERE chave LIKE 'portal-%'");
+  const consultas = await abrirInstancia(t, portal);
+  assert.ok(consultas.some((sql) => sql.includes("documentos_oficiais")));
+  assert.ok(!consultas.some((sql) => /^\s*(CREATE|DROP|ALTER)\b/.test(sql)));
+  assert.deepEqual(
+    { ...sqlite.prepare("SELECT ativo, publicado, ja_publicado FROM representantes").get() },
+    { ativo: 1, publicado: 0, ja_publicado: 0 },
+  );
+  assert.equal(sqlite.prepare("SELECT COUNT(*) AS total FROM conteudos").get().total, conteudos);
+  const lista = await (await chamar("/api/representantes", { jar: new Map() })).text();
+  assert.doesNotMatch(lista, /Pessoa oculta/);
+});
+
+test("a lista pública procura pelo tipo e pela publicação ao mesmo tempo", async (t) => {
+  const { d1, sqlite, chamar } = await iniciar(t);
+  const consultas = t.mock.method(d1, "prepare");
+  await chamar("/api/conteudo?tipo=projetos", { jar: new Map() });
+  const lista = consultas.mock.calls
+    .map((chamada) => chamada.arguments[0])
+    .find((sql) => sql.startsWith("SELECT * FROM conteudos WHERE tipo = ? AND publicado = 1"));
+  assert.ok(lista);
+  const valores = Array(lista.split("?").length - 1).fill("projetos");
+  const plano = sqlite.prepare("EXPLAIN QUERY PLAN " + lista).all(...valores);
+  assert.match(plano[0].detail, /conteudos_tipo_publicado_idx \(tipo=\? AND publicado=\?\)/);
 });
 
 // as conferências da publicação não usam a conta real

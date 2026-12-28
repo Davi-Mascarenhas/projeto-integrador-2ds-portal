@@ -145,6 +145,7 @@ test("a virada para o próximo ano arquiva turmas e mantém salas e retratos ant
         .get(anoTurma).total;
     const preparar = (sql, valores = []) => ({
       bind: (...dados) => preparar(sql, dados),
+      first: async () => sqlite.prepare(sql).get(...valores) ?? null,
       executar: () => {
         const retorno = sqlite.prepare(sql).run(...valores);
         return { success: true, meta: { changes: Number(retorno.changes) } };
@@ -160,7 +161,7 @@ test("a virada para o próximo ano arquiva turmas e mantém salas e retratos ant
     for (const proximo of [ano + 1, ano + 2]) {
       const nova = cadastrarTurma(proximo);
       assert.ok(turmasAtivas(proximo - 1) > 0);
-      await arquivarCiclosEscolares(proximo, d1);
+      await arquivarCiclosEscolares(proximo, d1, `${proximo}-01-01`);
       assert.equal(turmasAtivas(proximo - 1), 0);
       assert.equal(turmasAtivas(proximo), 1);
       assert.equal(sqlite.prepare("SELECT COUNT(*) total FROM locais_colegio").get().total, salas);

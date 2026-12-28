@@ -53,8 +53,14 @@ export async function prepararDetalhesEscolares(d1 = getD1()) {
     const colunas = await d1.prepare(`PRAGMA table_info(${tabela})`).all<{ name: string }>();
     for (const [nome, definicao] of Object.entries(campos)) {
       if (colunas.results.some((coluna) => coluna.name === nome)) continue;
+      const comandos = [`ALTER TABLE ${tabela} ADD COLUMN ${nome} ${definicao}`];
+      // publica os mandatos antigos uma única vez como a migração 0019
+      if (nome === "dias_semana")
+        comandos.push(
+          "UPDATE representantes SET publicado = 1 WHERE ativo = 1 AND arquivado_em IS NULL AND publicado = 0",
+        );
       try {
-        await d1.prepare(`ALTER TABLE ${tabela} ADD COLUMN ${nome} ${definicao}`).run();
+        await d1.batch(comandos.map((comando) => d1.prepare(comando)));
       } catch (erro) {
         if (!(erro instanceof Error) || !/duplicate column name/i.test(erro.message)) throw erro;
       }
@@ -62,27 +68,46 @@ export async function prepararDetalhesEscolares(d1 = getD1()) {
   }
 }
 
-// executa a virada também no primeiro acesso do novo ano sem depender de um agendador
+// a data da última virada só avança mesmo quando uma instância está com o relógio atrasado
+const viradaPendente = `NOT EXISTS (
+  SELECT 1 FROM cargas_iniciais WHERE chave = 'virada-diaria' AND aplicado_em >= ?
+)`;
+
+// executa a virada no primeiro acesso do dia sem depender de um agendador
 export async function arquivarCiclosEscolares(
   ano = anoDoPortal(),
   d1 = getD1(),
   hoje = dataDoPortal(),
 ) {
+  const pendente = await d1.prepare(`SELECT 1 AS pendente WHERE ${viradaPendente}`).bind(hoje).first();
+  if (!pendente) return;
+  // cada comando confere a data de novo porque outra instância pode ter terminado antes
   await d1.batch([
     d1
       .prepare(
-        "UPDATE turmas_atividades SET ativo = 0, publicado = 0, atualizado_em = CURRENT_TIMESTAMP WHERE ano <> ? AND (ativo = 1 OR publicado = 1)",
+        `UPDATE turmas_atividades SET ativo = 0, publicado = 0, atualizado_em = CURRENT_TIMESTAMP WHERE ano <> ? AND (ativo = 1 OR publicado = 1) AND ${viradaPendente}`,
       )
-      .bind(ano),
-    d1.prepare(
-      "UPDATE ensalamentos SET ativo = 0, publicado = 0, atualizado_em = CURRENT_TIMESTAMP WHERE (ativo = 1 OR publicado = 1) AND turma_atividade_id IN (SELECT id FROM turmas_atividades WHERE ativo = 0)",
-    ),
+      .bind(ano, hoje),
+    d1
+      .prepare(
+        `UPDATE ensalamentos SET ativo = 0, publicado = 0, atualizado_em = CURRENT_TIMESTAMP WHERE (ativo = 1 OR publicado = 1) AND turma_atividade_id IN (SELECT id FROM turmas_atividades WHERE ativo = 0) AND ${viradaPendente}`,
+      )
+      .bind(hoje),
     d1
       .prepare(
         `UPDATE representantes SET ativo = 0, publicado = 0, arquivado_em = COALESCE(arquivado_em, CURRENT_TIMESTAMP), atualizado_em = CURRENT_TIMESTAMP
       WHERE (ativo = 1 OR publicado = 1) AND (ano <> ? OR (fim_mandato <> '' AND fim_mandato < ?)
-      OR EXISTS (SELECT 1 FROM turmas_atividades t WHERE t.id = turma_atividade_id AND (t.ativo = 0 OR t.ano <> representantes.ano)))`,
+      OR EXISTS (SELECT 1 FROM turmas_atividades t WHERE t.id = turma_atividade_id AND (t.ativo = 0 OR t.ano <> representantes.ano)))
+      AND ${viradaPendente}`,
       )
-      .bind(ano, hoje),
+      .bind(ano, hoje, hoje),
+    // guarda a data no mesmo lote para uma falha não pular a virada
+    d1
+      .prepare(
+        `INSERT INTO cargas_iniciais (chave, aplicado_em) VALUES ('virada-diaria', ?)
+      ON CONFLICT (chave) DO UPDATE SET aplicado_em = excluded.aplicado_em
+      WHERE excluded.aplicado_em > cargas_iniciais.aplicado_em`,
+      )
+      .bind(hoje),
   ]);
 }

@@ -46,46 +46,67 @@ export function garantirBanco() {
   return pronta;
 }
 
-// mude a versão quando uma nova migração ou carga precisar rodar de novo
-const versaoPreparada = "portal-0023-v1";
+// informe aqui o arquivo de cada nova migração
+export const ultimaMigracao: string = "0024_indice_tipo_publicado.sql";
+// mude o final quando só a carga inicial precisar rodar de novo
+const versaoPreparada = `portal-${ultimaMigracao.slice(0, 4)}-v1`;
 
-// evita refazer tabelas e índices a cada nova instância na hospedagem
-async function prepararBanco() {
-  const d1 = getD1();
-  const producao = obterAmbiente().AMBIENTE === "producao";
-  if (producao) {
-    try {
-      const pronta = await d1
-        .prepare("SELECT chave FROM cargas_iniciais WHERE chave = ?")
-        .bind(versaoPreparada)
-        .first();
-      if (pronta) return;
-    } catch (erro) {
-      // uma prévia vazia ainda pode estar sem a primeira tabela
-      if (!(erro instanceof Error) || !/no such table: cargas_iniciais/i.test(erro.message))
-        throw erro;
-    }
+// avisa que o banco da hospedagem ainda espera uma migração
+export class BancoDesatualizado extends Error {
+  constructor() {
+    super(`O banco ainda não recebeu a migração ${ultimaMigracao}.`);
+    this.name = "BancoDesatualizado";
   }
-
-  // só marca a versão depois de concluir todos os passos
-  await prepararEstruturaEConteudos(d1);
-  if (producao)
-    await d1.prepare("INSERT OR IGNORE INTO cargas_iniciais (chave) VALUES (?)").bind(versaoPreparada).run();
 }
 
-// cria as tabelas e insere os dados iniciais
-async function prepararEstruturaEConteudos(d1: BancoD1) {
-  // acrescenta os serviços sem substituir calendários que a gestão já alterou
+// só guarda a resposta positiva para o portal abrir logo depois da migração
+const migrados = new WeakSet<BancoD1>();
+
+// na hospedagem as tabelas vêm só das migrações
+export async function conferirMigracoes() {
+  if (obterAmbiente().AMBIENTE !== "producao") return;
+  const d1 = getD1();
+  if (migrados.has(d1)) return;
+  let aplicada = null;
+  try {
+    aplicada = await d1
+      .prepare("SELECT name FROM d1_migrations WHERE name = ?")
+      .bind(ultimaMigracao)
+      .first();
+  } catch (erro) {
+    // um banco vazio ainda não tem o registro das migrações
+    if (!(erro instanceof Error) || !/no such table: d1_migrations/i.test(erro.message)) throw erro;
+  }
+  if (!aplicada) throw new BancoDesatualizado();
+  migrados.add(d1);
+}
+
+// evita refazer a carga a cada nova instância na hospedagem
+async function prepararBanco() {
+  const d1 = getD1();
+  if (obterAmbiente().AMBIENTE !== "producao") {
+    await prepararEstrutura(d1);
+    await carregarConteudos(d1);
+    return;
+  }
+
+  await conferirMigracoes();
+  const pronta = await d1
+    .prepare("SELECT chave FROM cargas_iniciais WHERE chave = ?")
+    .bind(versaoPreparada)
+    .first();
+  if (pronta) return;
+  // só marca a versão depois de concluir todos os passos
+  await carregarConteudos(d1);
+  await d1
+    .prepare("INSERT OR IGNORE INTO cargas_iniciais (chave) VALUES (?)")
+    .bind(versaoPreparada)
+    .run();
+}
+
+// cria e atualiza as tabelas do banco local
+async function prepararEstrutura(d1: BancoD1) {
   await d1.batch(comandosEstruturaServicos.map((comando) => d1.prepare(comando)));
-  await d1.batch(
-    (["anual", "semestral"] as const).map((modalidade) =>
-      d1
-        .prepare(
-          "INSERT OR IGNORE INTO calendarios_escolares (ano, modalidade, dados_json, publicado) VALUES (2026, ?, ?, 1)",
-        )
-        .bind(modalidade, JSON.stringify(calendarioInicial2026(modalidade))),
-    ),
-  );
 
   // cria todas as tabelas e índices que ainda não existem
   await d1.batch([
@@ -119,6 +140,9 @@ async function prepararEstruturaEConteudos(d1: BancoD1) {
     )`),
     d1.prepare("CREATE INDEX IF NOT EXISTS conteudos_tipo_idx ON conteudos (tipo)"),
     d1.prepare("CREATE INDEX IF NOT EXISTS conteudos_publicado_idx ON conteudos (publicado)"),
+    d1.prepare(
+      "CREATE INDEX IF NOT EXISTS conteudos_tipo_publicado_idx ON conteudos (tipo, publicado)",
+    ),
     d1.prepare(`CREATE TABLE IF NOT EXISTS mensagens (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       nome TEXT NOT NULL,
@@ -306,7 +330,6 @@ async function prepararEstruturaEConteudos(d1: BancoD1) {
     }
   }
 
-  // aplica ajustes e a carga do mapa
   // acrescenta a opção de dia inteiro sem modificar os horários já cadastrados
   if (!colunasEventos.results.some((coluna) => coluna.name === "dia_todo")) {
     try {
@@ -358,8 +381,7 @@ async function prepararEstruturaEConteudos(d1: BancoD1) {
   await prepararAnosEscolares(d1);
   await prepararDetalhesEscolares(d1);
   await prepararHistoricoPublicacao(d1);
-  await carregarMapa2026(d1);
-  // atualiza a regra de ocupação e publica os mandatos ativos que já estavam cadastrados
+  // atualiza a regra de ocupação das salas
   await d1.batch(
     [
       "DROP TRIGGER IF EXISTS salas_sem_conflito_insert",
@@ -368,9 +390,22 @@ async function prepararEstruturaEConteudos(d1: BancoD1) {
       "DROP TRIGGER IF EXISTS salas_por_horario_update",
       ...comandosProtecaoSalas,
       ...comandosHistoricoSalas,
-      "UPDATE representantes SET publicado = 1 WHERE ativo = 1 AND arquivado_em IS NULL AND publicado = 0",
     ].map((comando) => d1.prepare(comando)),
   );
+}
+
+// insere os dados iniciais sem substituir o que a gestão já alterou
+async function carregarConteudos(d1: BancoD1) {
+  await d1.batch(
+    (["anual", "semestral"] as const).map((modalidade) =>
+      d1
+        .prepare(
+          "INSERT OR IGNORE INTO calendarios_escolares (ano, modalidade, dados_json, publicado) VALUES (2026, ?, ?, 1)",
+        )
+        .bind(modalidade, JSON.stringify(calendarioInicial2026(modalidade))),
+    ),
+  );
+  await carregarMapa2026(d1);
 
   // retira do catálogo antigo a documentação interna que não é publicada no portal
   await d1

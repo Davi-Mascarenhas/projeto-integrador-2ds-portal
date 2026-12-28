@@ -5,6 +5,7 @@ import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { pathToFileURL } from "node:url";
+import { migrar } from "./apoio/portal-memoria.mjs";
 import { comRelogio } from "./apoio/relogio.mjs";
 import { ambienteDaRequisicao } from "../worker/ambiente.ts";
 import { garantirBanco } from "../db/inicializar.ts";
@@ -616,7 +617,7 @@ test("possui painel protegido, APIs com publicação e migração do mapa", asyn
 // cria um banco vazio com todas as migrações da hospedagem
 async function criarBancoMigrado() {
   const sqlite = new DatabaseSync(":memory:");
-  sqlite.exec(await lerMigracoes());
+  await migrar(sqlite);
   return sqlite;
 }
 
@@ -709,15 +710,15 @@ function marcadores(sqlite) {
     .map(({ chave }) => chave);
 }
 
-// confere as quantidades, as ligações e os quatro marcadores
+// confere as quantidades, as ligações e os cinco marcadores
 function conferirCargaCompleta(sqlite) {
   const [, locais, turmas, ensalamentos] = retratoDoMapa(sqlite);
   assert.deepEqual([locais.length, turmas.length, ensalamentos.length], [67, 100, 112]);
   assert.equal(new Set(ensalamentos.map((item) => item.chave_importacao)).size, 112);
   assert.ok(ensalamentos.every((item) => item.local_id));
   const chaves = marcadores(sqlite);
-  assert.equal(chaves.length, 4);
-  for (const chave of [CHAVE_CARGA_MAPA_2026, "conteudos-iniciais-v1", "canais-contato-v1"])
+  assert.equal(chaves.length, 5);
+  for (const chave of [CHAVE_CARGA_MAPA_2026, "conteudos-iniciais-v1", "canais-contato-v1", "virada-diaria"])
     assert.ok(chaves.includes(chave), `falta o marcador ${chave}`);
   assert.ok(chaves.some((chave) => chave.startsWith("portal-")));
 }

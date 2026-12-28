@@ -1,8 +1,14 @@
 import assert from "node:assert/strict";
-import { readFile, readdir } from "node:fs/promises";
+import { execFile } from "node:child_process";
+import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { promisify } from "node:util";
 import "../scripts/registrar-typescript-testes.mjs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { getPlatformProxy } from "wrangler";
+import { migrar } from "./apoio/portal-memoria.mjs";
 import {
   conferirEstrutura,
   lerEstrutura,
@@ -17,8 +23,7 @@ const migracoes = await Promise.all(
     .map(async (nome) => ({ nome, sql: await readFile(`drizzle/${nome}`, "utf8") })),
 );
 
-async function bancoDaPrevia() {
-  const banco = new DatabaseSync(":memory:");
+async function bancoDaPrevia(banco = new DatabaseSync(":memory:")) {
   const prepare = (sql, valores = []) => ({
     bind: (...recebidos) => prepare(sql, recebidos),
     async first() {
@@ -41,6 +46,113 @@ async function bancoDaPrevia() {
   await ambienteDaRequisicao.run({ DB: d1 }, () => inicializador.garantirBanco());
   return banco;
 }
+// um banco local antigo continua abrindo sem o comando de migração
+test("a prévia atualiza um banco antigo e mantém os dados e os mandatos", async () => {
+  const banco = new DatabaseSync(":memory:");
+  try {
+    await migrar(banco, "0018");
+    banco.exec(`DROP TABLE d1_migrations;
+      INSERT INTO mensagens (nome, turma, assunto, titulo, mensagem) VALUES ('Teste', '2DS', 'Teste', 'Preservar', 'Texto');
+      INSERT INTO turmas_atividades (nome, nome_normalizado, turno, tipo, ano)
+        VALUES ('Turma antiga', 'turmaantiga', 'manha', 'aula_regular', CAST(strftime('%Y', 'now', '-3 hours') AS INTEGER));
+      INSERT INTO representantes (turma_atividade_id, nome, nome_normalizado, nivel_ensino, serie, turma, turma_normalizada, turno, funcao, ano)
+        SELECT id, 'Mandato antigo', 'mandatoantigo', 'medio', '2', nome, nome_normalizado, turno, 'titular', ano FROM turmas_atividades`);
+    await bancoDaPrevia(banco);
+    const mandato = banco.prepare("SELECT publicado, ja_publicado FROM representantes WHERE nome = ?");
+    assert.deepEqual({ ...mandato.get("Mandato antigo") }, { publicado: 1, ja_publicado: 1 });
+    assert.equal(banco.prepare("SELECT titulo FROM mensagens").get().titulo, "Preservar");
+    assert.deepEqual(
+      planejarCompatibilidade(banco, migracoes).registrar,
+      migracoes.map((item) => item.nome),
+    );
+
+    // só a atualização publica os mandatos antigos e uma nova abertura respeita os ocultos
+    banco.exec("UPDATE representantes SET publicado = 0");
+    await bancoDaPrevia(banco);
+    assert.equal(mandato.get("Mandato antigo").publicado, 0);
+  } finally {
+    banco.close();
+  }
+});
+
+// usa o comando e o banco local oficiais em uma pasta descartável
+test("o comando da hospedagem migra antes e depois da primeira visita", { timeout: 120000 }, async (t) => {
+  const pasta = await mkdtemp(path.join(tmpdir(), "gecep-migracoes-"));
+  t.after(() => rm(pasta, { recursive: true, force: true }));
+  const configPath = path.join(pasta, "wrangler.json");
+  await mkdir(path.join(pasta, "drizzle"));
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      name: "teste",
+      compatibility_date: "2026-05-20",
+      d1_databases: [
+        { binding: "DB", database_name: "teste", database_id: "teste", migrations_dir: "drizzle" },
+      ],
+    }),
+  );
+  const aplicar = () =>
+    promisify(execFile)(
+      process.execPath,
+      [
+        path.resolve("node_modules/wrangler/bin/wrangler.js"),
+        ...["d1", "migrations", "apply", "DB", "--local", "--config", configPath],
+        ...["--persist-to", path.join(pasta, "estado")],
+      ],
+      {
+        cwd: pasta,
+        env: { ...process.env, CI: "1", HOME: pasta, XDG_CONFIG_HOME: pasta, WRANGLER_SEND_METRICS: "false" },
+      },
+    );
+  const visitar = async (conferir) => {
+    const { env, dispose } = await getPlatformProxy({
+      configPath,
+      persist: { path: path.join(pasta, "estado/v3") },
+      remoteBindings: false,
+    });
+    try {
+      const { garantirBanco, BancoDesatualizado } = await import("../db/inicializar.ts");
+      const abrir = () =>
+        ambienteDaRequisicao.run({ DB: env.DB, AMBIENTE: "producao" }, () => garantirBanco());
+      const total = async (tabela) =>
+        (await env.DB.prepare(`SELECT COUNT(*) AS total FROM ${tabela}`).first()).total;
+      await conferir({ abrir, total, BancoDesatualizado });
+    } finally {
+      await dispose();
+    }
+  };
+  const esperar = ({ abrir, total, BancoDesatualizado }) => async (quantidade) => {
+    await assert.rejects(abrir, BancoDesatualizado);
+    assert.equal(await total("sqlite_master WHERE name = 'conteudos'"), quantidade);
+  };
+
+  await visitar((banco) => esperar(banco)(0));
+  const copiar = (itens) =>
+    Promise.all(itens.map(({ nome }) => cp(`drizzle/${nome}`, path.join(pasta, "drizzle", nome))));
+  await copiar(migracoes.slice(0, 19));
+  await aplicar();
+  await visitar((banco) => esperar(banco)(1));
+  await copiar(migracoes);
+  await aplicar();
+  const totais = [];
+  for (let visita = 0; visita < 2; visita += 1) {
+    await visitar(async ({ abrir, total }) => {
+      await abrir();
+      totais.push([
+        await total("conteudos"),
+        await total("locais_colegio"),
+        await total("turmas_atividades"),
+        await total("ensalamentos"),
+        await total("d1_migrations"),
+      ]);
+    });
+    if (!visita) await aplicar();
+  }
+  assert.ok(totais[0][0] > 0);
+  assert.deepEqual(totais[0].slice(1), [67, 100, 112, migracoes.length]);
+  assert.deepEqual(totais[1], totais[0]);
+});
+
 const retrato = (banco) =>
   banco
     .prepare(

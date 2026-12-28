@@ -1,0 +1,1 @@
+CREATE INDEX `conteudos_tipo_publicado_idx` ON `conteudos` (`tipo`,`publicado`);
