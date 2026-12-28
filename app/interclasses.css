@@ -149,7 +149,7 @@
 
 .ic-limite-anos select {
   padding: 9px 12px;
-  border: 1px solid #d5e1e8;
+  border: 1px solid var(--borda-campo);
   border-radius: 8px;
   background: white;
 }
@@ -194,7 +194,7 @@
 
 .ic-busca input {
   width: 100%;
-  border: 1px solid #d5e1e8;
+  border: 1px solid var(--borda-campo);
   border-radius: 8px;
   padding: 11px 13px;
   background: #f8fafc;
@@ -232,7 +232,7 @@
 .ic-controles-visualizacao select {
   min-height: 35px;
   padding: 6px 9px;
-  border: 1px solid #dce5eb;
+  border: 1px solid var(--borda-campo);
   border-radius: 8px;
   color: #365c74;
   background: white;
@@ -351,7 +351,7 @@
 
 .ic-fase-titulo small {
   margin-left: auto;
-  color: #7d91a0;
+  color: var(--texto-suave);
   font-size: 0.6875rem;
   font-weight: 400;
   white-space: nowrap;
@@ -400,8 +400,11 @@
 
 /* deixa o foco visível ao navegar pelo teclado */
 .ic-jogo:focus-within {
-  outline: 3px solid var(--azul);
-  outline-offset: 3px;
+  outline: 3px solid var(--foco);
+  outline-offset: 2px;
+  box-shadow:
+    0 0 0 2px var(--foco-halo),
+    0 3px 9px #17374b06;
 }
 
 .ic-jogo-apagado {
@@ -434,7 +437,7 @@
   align-items: center;
   justify-content: space-between;
   padding: 0 12px;
-  color: #718796;
+  color: var(--texto-suave);
   font-size: 0.625rem;
   letter-spacing: 0.4px;
   border-bottom: 1px solid #f0f3f6;
@@ -483,7 +486,7 @@ button.ic-equipe {
   height: 24px;
   border-radius: 6px;
   background: #f0f4f7;
-  color: #6f8798;
+  color: var(--texto-suave);
   font-size: 0.5625rem;
   flex-shrink: 0;
 }
@@ -536,7 +539,7 @@ button.ic-equipe {
   align-items: center;
   justify-content: space-between;
   padding: 0 12px;
-  color: #738899;
+  color: var(--texto-suave);
   font-size: 0.625rem;
   gap: 8px;
 }
@@ -559,7 +562,7 @@ button.ic-equipe {
   display: flex;
   gap: 20px;
   align-items: center;
-  color: #6d8290;
+  color: var(--texto-suave);
   font-size: 0.6875rem;
 }
 
@@ -615,7 +618,7 @@ button.ic-equipe {
   padding: 56px 24px;
   border: 1px dashed #cedde7;
   border-radius: 14px;
-  color: #738899;
+  color: var(--texto-suave);
 }
 
 .ic-vazio > span {
@@ -789,7 +792,7 @@ button.ic-equipe {
 
 .ic-placar-edicao > span {
   padding-top: 20px;
-  color: #7c96a8;
+  color: var(--texto-suave);
   font-size: 1.5rem;
 }
 
@@ -941,7 +944,7 @@ button.ic-equipe {
 
 .ic-campeonato-resumo small {
   display: block;
-  color: #738899;
+  color: var(--texto-suave);
   font-size: 0.6875rem;
   margin-bottom: 8px;
 }
@@ -990,7 +993,7 @@ button.ic-equipe {
 
 .ic-esporte small {
   display: block;
-  color: #7d91a0;
+  color: var(--texto-suave);
   font-size: 0.6875rem;
   margin-bottom: 4px;
 }
@@ -1065,7 +1068,7 @@ button.ic-equipe {
 
 .ic-lista-jogo p,
 .ic-lista-jogo small {
-  color: #738899;
+  color: var(--texto-suave);
   font-size: 0.75rem;
 }
 
@@ -1092,7 +1095,7 @@ button.ic-equipe {
 }
 
 .ic-lote > p {
-  color: #627d90;
+  color: var(--texto-suave);
   line-height: 1.6;
   margin: 0 0 18px;
 }
@@ -1101,7 +1104,7 @@ button.ic-equipe {
   width: 100%;
   resize: vertical;
   padding: 14px;
-  border: 1px solid #ccdce7;
+  border: 1px solid var(--borda-campo);
   border-radius: 8px;
   background: white;
   font: inherit;
@@ -1116,7 +1119,7 @@ button.ic-equipe {
 }
 
 .ic-lote-acoes small {
-  color: #627d90;
+  color: var(--texto-suave);
 }
 
 .pev-adicionar-inline.ic-participante-individual {
@@ -1134,8 +1137,15 @@ button.ic-equipe {
 .ic-modal button:focus-visible,
 .ic-chave input:focus-visible,
 .ic-chave select:focus-visible {
-  outline: 3px solid #00a9e0;
-  outline-offset: 3px;
+  outline: 3px solid var(--foco);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--foco-halo);
+}
+
+.ic-chave button.ic-posicao-selecionada:focus-visible {
+  box-shadow:
+    inset 0 0 0 2px var(--azul),
+    0 0 0 2px var(--foco-halo);
 }
 
 @media (max-width: 700px) {

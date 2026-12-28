@@ -53,7 +53,7 @@
 }
 .ano-servico {
   position: relative;
-  color: #687880;
+  color: var(--texto-suave);
   font-size: 0.8rem;
   flex-shrink: 0;
 }
@@ -76,6 +76,7 @@
   width: 100%;
   margin-top: 8px;
   padding: 8px;
+  border: 1px solid var(--borda-campo);
 }
 .abas-servicos {
   display: flex;
@@ -143,7 +144,7 @@
 }
 .semana-escolar {
   padding-block: 12px;
-  color: #687880;
+  color: var(--texto-suave);
   background: #f5f7f9;
   font-size: 0.75rem;
   font-weight: bold;
@@ -190,9 +191,23 @@
 .grade-mes-escolar button:focus-visible,
 .servicos-portal button:focus-visible,
 .servicos-painel button:focus-visible {
-  outline: 3px solid #e3a400;
+  outline: 3px solid var(--foco);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--foco-halo);
   z-index: 1;
+}
+.grade-mes-escolar button[aria-pressed="true"]:focus-visible {
+  box-shadow:
+    inset 0 0 0 1px white,
+    0 0 0 2px var(--foco-halo);
+}
+/* mantém o foco claro sobre cabeçalhos escuros do calendário e da merenda */
+.servicos-portal .mes-escolar-topo button:focus-visible,
+.servicos-painel .mes-escolar-topo button:focus-visible,
+.grade-merenda > article > header :focus-visible {
+  outline: 3px solid var(--foco-halo);
+  outline-offset: 2px;
+  box-shadow: none;
 }
 .tipo-dia-letivo {
   background: #e7f3fb;
@@ -229,7 +244,7 @@
   flex-wrap: wrap;
   gap: 10px 16px;
   padding-block: 16px;
-  color: #687880;
+  color: var(--texto-suave);
   font-size: 0.75rem;
 }
 .legenda-escolar span {
@@ -263,7 +278,7 @@
 }
 .compromisso-dia small,
 .agenda-mes small {
-  color: #687880;
+  color: var(--texto-suave);
 }
 .compromisso-dia a {
   color: var(--azul-escuro);
@@ -317,7 +332,7 @@
 .form-servico select,
 .editor-dias input,
 .editor-dias select {
-  border: 1px solid #c7d5dd;
+  border: 1px solid var(--borda-campo);
   background: white;
   border-radius: 2px;
   min-height: 44px;
@@ -371,7 +386,7 @@
 }
 .nota-servico {
   font-size: 0.8rem;
-  color: #6b7c85;
+  color: var(--texto-suave);
   line-height: 1.7;
   margin-top: 20px;
 }
@@ -409,7 +424,7 @@
 }
 .grade-merenda > article > p {
   padding: 18px;
-  color: #687880;
+  color: var(--texto-suave);
 }
 .produto-cantina {
   padding: 20px;
@@ -426,7 +441,7 @@
   margin-bottom: 16px;
 }
 .produto-cantina small {
-  color: #6b7c85;
+  color: var(--texto-suave);
 }
 .produto-cantina h3 {
   color: var(--azul-escuro);
@@ -521,7 +536,7 @@
   margin: 0;
 }
 .lista-modulos p {
-  color: #687880;
+  color: var(--texto-suave);
   margin: 8px 0 0;
 }
 .lista-modulos > .modulo-filho {
@@ -529,7 +544,7 @@
   border-left: 3px solid #dce5eb;
 }
 .lista-modulos small {
-  color: #687880;
+  color: var(--texto-suave);
 }
 .chave-modulo {
   border: 0;
@@ -641,7 +656,7 @@
   margin: 8px 0;
 }
 .lista-arquivo-anual article small {
-  color: #6b7c85;
+  color: var(--texto-suave);
 }
 .lista-arquivo-anual article p {
   white-space: pre-line;

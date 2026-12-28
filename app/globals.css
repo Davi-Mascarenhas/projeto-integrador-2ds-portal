@@ -10,6 +10,10 @@
   --cinza-texto: #333333;
   --cinza-claro: #f3f5f6;
   --branco: #ffffff;
+  --foco: #075f96;
+  --foco-halo: #ffffff;
+  --texto-suave: #566a72;
+  --borda-campo: #7a8b93;
 }
 
 /* ajusta o tamanho de todos os elementos */
@@ -128,7 +132,7 @@ a {
   padding-left: 34px;
   padding-right: clamp(16px, calc((100vw - 1140px) / 2), 1000px);
   background: #ffffff;
-  color: #777777;
+  color: var(--texto-suave);
 }
 
 /* preserva a transição diagonal entre a área institucional e os atalhos */
@@ -150,7 +154,7 @@ a {
   border: 0;
   padding: 3px;
   background: transparent;
-  color: #777777;
+  color: var(--texto-suave);
   cursor: pointer;
   font-weight: 700;
 }
@@ -242,7 +246,7 @@ a {
   width: 272px;
   display: flex;
   align-items: center;
-  border-bottom: 2px solid #c8d6dc;
+  border-bottom: 2px solid var(--borda-campo);
 }
 
 /* foco dentro de caixa de busca */
@@ -256,7 +260,6 @@ a {
   width: 100%;
   padding: 12px 8px;
   border: 0;
-  outline: 0;
   color: #444444;
   font-size: 0.8125rem;
   font-style: italic;
@@ -650,6 +653,12 @@ a {
   box-shadow: inset 0 -4px 0 var(--azul-claro);
 }
 
+.cartao-servico:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--foco-halo),
+    inset 0 -4px 0 var(--azul-claro);
+}
+
 /* ícone de serviço */
 .icone-servico {
   width: 40px;
@@ -964,6 +973,13 @@ a {
     inset 0 -4px 0 var(--azul);
 }
 
+.cartao-area:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--foco-halo),
+    0 9px 22px rgba(29, 63, 78, 0.12),
+    inset 0 -4px 0 var(--azul);
+}
+
 /* elemento de cartão de área */
 .cartao-area > span {
   position: absolute;
@@ -1166,7 +1182,7 @@ a {
 
 /* ajuste específico de destaque de evento inicial */
 .evento-inicial > span:nth-child(2) b {
-  color: #748187;
+  color: var(--texto-suave);
   font-size: 0.6875rem;
   font-weight: 400;
 }
@@ -1514,7 +1530,7 @@ a {
 /* texto de linha de tempo */
 .linha-tempo p {
   margin: 0;
-  color: #6b7a80;
+  color: var(--texto-suave);
   font-size: 0.75rem;
   line-height: 1.55;
 }
@@ -1540,7 +1556,7 @@ a {
 /* texto de chamada interna */
 .chamada-interna p {
   margin: 0;
-  color: #68777d;
+  color: var(--texto-suave);
 }
 
 /* gestão e representação */
@@ -1612,7 +1628,7 @@ a {
 /* texto de grade de cargos */
 .grade-cargos p {
   margin: 0 0 18px;
-  color: #6c7a80;
+  color: var(--texto-suave);
   line-height: 1.55;
 }
 
@@ -1673,7 +1689,7 @@ a {
 /* texto auxiliar de lista de metas exemplo */
 .lista-metas-exemplo small,
 .lista-simples p {
-  color: #6c7a80;
+  color: var(--texto-suave);
   line-height: 1.5;
 }
 
@@ -1769,7 +1785,7 @@ a {
 
 /* texto de caixa vazia clara */
 .caixa-vazia-clara p {
-  color: #6c7b80;
+  color: var(--texto-suave);
 }
 
 /* projetos */
@@ -1830,7 +1846,7 @@ a {
 /* texto de cartão de projeto */
 .cartao-projeto p {
   min-height: 64px;
-  color: #6c7b80;
+  color: var(--texto-suave);
   line-height: 1.58;
 }
 
@@ -1874,7 +1890,7 @@ a {
 /* texto de etapas projeto */
 .etapas-projeto p {
   margin: 0;
-  color: #6c7a80;
+  color: var(--texto-suave);
   line-height: 1.5;
 }
 
@@ -1925,7 +1941,7 @@ a {
 /* texto auxiliar de cartão de documento grande */
 .cartao-documento-grande small {
   margin-top: 12px;
-  color: rgba(255, 255, 255, 0.73);
+  color: #ffffff;
 }
 
 /* grade de tópicos estatuto */
@@ -1959,7 +1975,7 @@ a {
 /* texto de grade de tópicos estatuto */
 .grade-topicos-estatuto p {
   margin: 0;
-  color: #6b7a80;
+  color: var(--texto-suave);
   line-height: 1.5;
 }
 
@@ -1992,7 +2008,7 @@ a {
 /* texto de aviso de visualizador */
 .aviso-visualizador p {
   margin: 0 0 7px;
-  color: #68777d;
+  color: var(--texto-suave);
   font-size: 0.6875rem;
 }
 
@@ -2027,14 +2043,14 @@ a {
 /* texto de cartão de documento */
 .cartao-documento span > p {
   margin: 8px 0;
-  color: #6e7c82;
+  color: var(--texto-suave);
   font-size: 0.6875rem;
   line-height: 1.5;
 }
 
 /* destaque de cartão de documento */
 .cartao-documento span > b {
-  color: #8a969a;
+  color: var(--texto-suave);
   font-size: 0.5625rem;
   text-transform: uppercase;
 }
@@ -2071,7 +2087,7 @@ a {
 
 /* texto de grade de arquivo */
 .grade-arquivo p {
-  color: #6d7b80;
+  color: var(--texto-suave);
   line-height: 1.5;
 }
 
@@ -2176,7 +2192,7 @@ a {
 /* texto de lista de eventos completa */
 .lista-eventos-completa p {
   margin: 0 0 9px;
-  color: #6c7a80;
+  color: var(--texto-suave);
   font-size: 0.75rem;
   line-height: 1.5;
 }
@@ -2218,7 +2234,7 @@ a {
 /* texto de grade de tipos agenda */
 .grade-tipos-agenda p {
   margin: 0;
-  color: #6c7a80;
+  color: var(--texto-suave);
   line-height: 1.5;
 }
 
@@ -2255,7 +2271,7 @@ a {
 
 /* texto de grade de relatórios */
 .grade-relatorios p {
-  color: #6c7a80;
+  color: var(--texto-suave);
 }
 
 /* botão de grade de relatórios */
@@ -2263,7 +2279,7 @@ a {
   margin-top: auto;
   padding: 8px 10px;
   border: 1px solid #d3dcdf;
-  color: #879398;
+  color: var(--texto-suave);
   background: #f5f7f8;
   text-align: left;
   font-size: 0.625rem;
@@ -2309,7 +2325,7 @@ a {
 /* texto de orientações de formulário */
 .orientacoes-formulario li p {
   margin: 5px 0 0;
-  color: #6d7b80;
+  color: var(--texto-suave);
   font-size: 0.75rem;
   line-height: 1.5;
 }
@@ -2356,9 +2372,8 @@ a {
 .formulario-participacao textarea {
   width: 100%;
   padding: 11px 12px;
-  border: 1px solid #ccd8dd;
+  border: 1px solid var(--borda-campo);
   border-radius: 0;
-  outline: 0;
   color: #3f535b;
   background: #ffffff;
   font:
@@ -2515,7 +2530,7 @@ a {
 /* texto de grade de participação */
 .grade-participacao p {
   margin: 0;
-  color: #6c7a80;
+  color: var(--texto-suave);
   line-height: 1.5;
 }
 
@@ -2556,7 +2571,7 @@ a {
 
 /* texto de grade de canais contato */
 .grade-canais-contato p {
-  color: #6c7a80;
+  color: var(--texto-suave);
   line-height: 1.5;
 }
 
@@ -2602,7 +2617,7 @@ a {
 .grade-faq details p {
   margin: 0;
   padding: 0 19px 18px;
-  color: #6c7b80;
+  color: var(--texto-suave);
   line-height: 1.55;
 }
 
@@ -2635,8 +2650,7 @@ a {
   /* calcula o tamanho conforme o espaço disponível */
   width: min(100%, 620px);
   padding: 11px 12px;
-  border: 1px solid #cbd8dc;
-  outline: 0;
+  border: 1px solid var(--borda-campo);
 }
 
 /* botão de filtro notícias */
@@ -2651,7 +2665,7 @@ a {
 /* texto de filtro notícias */
 .filtro-noticias p {
   margin: 9px 0 0;
-  color: #6b7a80;
+  color: var(--texto-suave);
   font-size: 0.6875rem;
 }
 
@@ -2954,7 +2968,7 @@ a {
 .lista-avisos small {
   display: block;
   margin: 7px 0 0 13px;
-  color: #899398;
+  color: var(--texto-suave);
   font-size: 0.625rem;
 }
 
@@ -3125,7 +3139,7 @@ a {
 .dias-semana span {
   padding: 9px 2px;
   text-align: center;
-  color: #77858b;
+  color: var(--texto-suave);
   font-size: 0.6875rem;
   font-weight: 700;
 }
@@ -3221,7 +3235,7 @@ a {
 
 /* nome do detalhe de detalhes de evento */
 .detalhes-evento dt {
-  color: #7c898e;
+  color: var(--texto-suave);
   font-size: 0.6875rem;
   text-transform: uppercase;
 }
@@ -3284,7 +3298,7 @@ a {
 
 /* texto auxiliar de resumo financeiro */
 .resumo-financeiro small {
-  color: #738086;
+  color: var(--texto-suave);
   font-size: 0.6875rem;
   text-transform: uppercase;
 }
@@ -3299,7 +3313,7 @@ a {
 
 /* elemento de resumo financeiro */
 .resumo-financeiro span {
-  color: #8a9498;
+  color: var(--texto-suave);
   font-size: 0.6875rem;
 }
 
@@ -3348,7 +3362,7 @@ a {
 /* texto de topo de tabela */
 .topo-tabela p {
   margin: 6px 0 0;
-  color: #78858a;
+  color: var(--texto-suave);
   font-size: 0.75rem;
 }
 
@@ -3365,7 +3379,7 @@ a {
 /* lista de opções de topo de tabela */
 .topo-tabela select {
   padding: 8px 29px 8px 10px;
-  border: 1px solid #cfd9dd;
+  border: 1px solid var(--borda-campo);
   color: #43565e;
   background: #ffffff;
 }
@@ -3443,7 +3457,7 @@ a {
 .tabela-movimentos button {
   padding: 5px 8px;
   border: 1px solid #d4dcdf;
-  color: #8a9498;
+  color: var(--texto-suave);
   background: #f5f7f8;
   font-size: 0.625rem;
 }
@@ -3484,6 +3498,12 @@ a {
   box-shadow: 0 7px 18px rgba(31, 69, 85, 0.12);
 }
 
+.cartao-documento:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--foco-halo),
+    0 7px 18px rgba(31, 69, 85, 0.12);
+}
+
 /* ícone de documento */
 .icone-documento {
   width: 45px;
@@ -3512,7 +3532,7 @@ a {
 
 /* texto auxiliar de cartão de documento */
 .cartao-documento small {
-  color: #718086;
+  color: var(--texto-suave);
   font-size: 0.6875rem;
   line-height: 1.48;
 }
@@ -3555,6 +3575,12 @@ a {
   transform: translateY(-2px);
 }
 
+.grade-formularios a:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--foco-halo),
+    inset 0 -4px 0 var(--azul);
+}
+
 /* elemento de grade de formulários */
 .grade-formularios span {
   color: var(--azul-claro);
@@ -3572,7 +3598,7 @@ a {
 
 /* texto auxiliar de grade de formulários */
 .grade-formularios small {
-  color: #708086;
+  color: var(--texto-suave);
   font-size: 0.75rem;
   line-height: 1.55;
 }
@@ -3657,9 +3683,8 @@ a {
 .formulario-contato textarea {
   width: 100%;
   padding: 11px 12px;
-  border: 1px solid #ccd8dd;
+  border: 1px solid var(--borda-campo);
   border-radius: 0;
-  outline: 0;
   color: #3f535b;
   background: #ffffff;
   font:
@@ -3814,7 +3839,7 @@ a {
 .marcas-rodape span,
 .endereco-rodape span,
 .redes-rodape a {
-  color: rgba(255, 255, 255, 0.86);
+  color: #ffffff;
   font-size: 0.75rem;
   line-height: 1.45;
 }
@@ -3837,7 +3862,7 @@ a {
   align-items: center;
   justify-content: space-between;
   gap: 18px;
-  color: rgba(255, 255, 255, 0.75);
+  color: #ffffff;
   font-size: 0.625rem;
 }
 
@@ -3856,6 +3881,12 @@ a {
   background: var(--azul);
   box-shadow: 0 3px 10px rgba(0, 0, 0, 0.23);
   font-size: 1.3125rem;
+}
+
+.botao-voltar-topo:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--foco-halo),
+    0 3px 10px rgba(0, 0, 0, 0.23);
 }
 
 /* aumenta os textos em um único nível sem ampliar imagens e larguras */
@@ -3890,8 +3921,55 @@ html:has(#topo.texto-maior) {
 
 /* destaque do foco pelo teclado */
 :focus-visible {
-  outline: 3px solid #f2c230;
+  outline: 3px solid var(--foco);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--foco-halo);
+}
+
+/* foco claro sobre áreas de fundo escuro */
+.barra-governo-conteudo :focus-visible,
+.faixa-titulo :focus-visible,
+.secao-agenda-inicial :focus-visible,
+.topo-pagina :focus-visible,
+.quadro-destaque :focus-visible,
+.faixa-dados-gecep :focus-visible,
+.secao-azul-interna :focus-visible,
+.caixa-vazia:not(.caixa-vazia-clara) :focus-visible,
+.cartao-documento-grande :focus-visible,
+.secao-calendario :focus-visible,
+.resumo-financeiro .cartao-prestacao :focus-visible,
+.tabela-movimentos thead :focus-visible,
+.rodape :focus-visible,
+.rodape-final :focus-visible,
+.topo-resultado-mapa :focus-visible,
+.grade-documentos-oficiais article :focus-visible {
+  outline: 3px solid var(--foco-halo);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+/* foco claro interno em menus e grades escuras para evitar corte */
+.menu-principal :focus-visible,
+.acesso-rapido :focus-visible,
+.menu-painel :focus-visible {
+  outline: 3px solid var(--foco-halo);
+  outline-offset: -3px;
+  box-shadow: none;
+}
+
+/* mantém o foco escuro nos blocos claros dentro de faixas escuras */
+.menu-principal .submenu :focus-visible,
+.secao-agenda-inicial .lista-eventos-inicial :focus-visible {
+  outline: 3px solid var(--foco);
+  outline-offset: -3px;
+  box-shadow: 0 0 0 2px var(--foco-halo);
+}
+
+.secao-calendario .calendario :focus-visible,
+.secao-calendario .detalhes-evento :focus-visible {
+  outline: 3px solid var(--foco);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--foco-halo);
 }
 
 /* adapta os estilos para telas de até 1050 pixels */
@@ -4124,6 +4202,13 @@ html:has(#topo.texto-maior) {
   .menu-principal .submenu a:hover,
   .menu-principal .submenu a:focus {
     background: var(--azul-escuro);
+  }
+
+  /* mantém o foco claro no submenu azul do celular */
+  .menu-principal .submenu :focus-visible {
+    outline: 3px solid var(--foco-halo);
+    outline-offset: -3px;
+    box-shadow: none;
   }
 
   /* destaca a seta quando seu submenu está aberto */
@@ -4501,9 +4586,8 @@ html:has(#topo.texto-maior) {
   width: 100%;
   min-height: 40px;
   padding: 9px 10px;
-  border: 1px solid #b9cbd2;
+  border: 1px solid var(--borda-campo);
   border-radius: 0;
-  outline: 0;
   color: #3e535c;
   background: #ffffff;
   font: inherit;
@@ -4684,7 +4768,7 @@ html:has(#topo.texto-maior) {
 .cartao-login input {
   width: 100%;
   padding: 13px 14px;
-  border: 1px solid #b8c8d2;
+  border: 1px solid var(--borda-campo);
   border-radius: 8px;
   font: inherit;
 }
@@ -5342,7 +5426,7 @@ html:has(#topo.texto-maior) {
 .campo-senha-gestao input {
   width: 100%;
   padding: 11px;
-  border: 1px solid #b8cdd9;
+  border: 1px solid var(--borda-campo);
   margin: 6px 0 18px;
 }
 
@@ -5512,14 +5596,14 @@ html:has(#topo.texto-maior) {
 /* destaque de cartão de integrante */
 .cartao-integrante > b {
   margin-top: 5px;
-  color: #7a888d;
+  color: var(--texto-suave);
   font-size: 0.625rem;
   font-weight: 400;
 }
 
 /* texto de cartão de integrante */
 .cartao-integrante p {
-  color: #6b7a80;
+  color: var(--texto-suave);
   line-height: 1.55;
 }
 
@@ -5640,7 +5724,7 @@ html:has(#topo.texto-maior) {
 }
 
 .dados-ficha-integrante small {
-  color: #6b7a80;
+  color: var(--texto-suave);
   font-size: 0.6875rem;
   font-weight: 700;
   text-transform: uppercase;
@@ -5712,6 +5796,12 @@ html:has(#topo.texto-maior) {
 
 .botao-ajuste-equipe:hover {
   background: #edf6fb;
+}
+
+.botao-ajuste-equipe:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--foco-halo),
+    0 1px 6px #17394b30;
 }
 
 /* deixa os controles ao lado da foto e empilha os dois no celular */
@@ -5935,9 +6025,9 @@ html:has(#topo.texto-maior) {
   font-weight: 700;
 }
 
-/* elemento de tabela movimentos */
-.tabela-movimentos td > span {
-  color: #899398;
+/* elemento de tabela movimentos sem sobrescrever etiquetas de tipo */
+.tabela-movimentos td > span:not(.tipo-movimento) {
+  color: var(--texto-suave);
   font-size: 0.625rem;
 }
 
@@ -6038,6 +6128,14 @@ html:has(#topo.texto-maior) {
   box-shadow: inset 4px 0 0 var(--azul-claro);
 }
 
+/* mantém o foco visível dentro do menu escuro do painel */
+.menu-painel nav button:focus-visible,
+.menu-painel nav a:focus-visible {
+  outline: 3px solid var(--foco-halo);
+  outline-offset: -3px;
+  box-shadow: inset 4px 0 0 var(--azul-claro);
+}
+
 /* botão de saída do painel */
 .sair-painel {
   /* calcula o tamanho conforme o espaço disponível */
@@ -6089,7 +6187,7 @@ html:has(#topo.texto-maior) {
 /* texto de topo de painel */
 .topo-painel p {
   margin: 0;
-  color: #68777d;
+  color: var(--texto-suave);
 }
 
 /* botão de topo de painel */
@@ -6139,7 +6237,7 @@ html:has(#topo.texto-maior) {
 .lista-painel small,
 .lista-painel p {
   margin: 0;
-  color: #7a878c;
+  color: var(--texto-suave);
   font-size: 0.5625rem;
 }
 
@@ -6195,7 +6293,7 @@ html:has(#topo.texto-maior) {
 /* texto de vazio painel */
 .vazio-painel p {
   margin-bottom: 0;
-  color: #748187;
+  color: var(--texto-suave);
 }
 
 /* formulário de painel */
@@ -6268,9 +6366,8 @@ html:has(#topo.texto-maior) {
 .lista-mensagens-painel select {
   width: 100%;
   padding: 10px 11px;
-  border: 1px solid #cbd8dc;
+  border: 1px solid var(--borda-campo);
   border-radius: 0;
-  outline: 0;
   color: #3e535c;
   background: #ffffff;
   font:
@@ -6282,14 +6379,22 @@ html:has(#topo.texto-maior) {
 /* interação de campo de grade de campos painel */
 .grade-campos-painel input:focus,
 .grade-campos-painel textarea:focus,
-.grade-campos-painel select:focus {
+.grade-campos-painel select:focus,
+.lista-mensagens-painel select:focus {
   border-color: var(--azul);
   box-shadow: 0 0 0 2px rgba(0, 114, 187, 0.12);
 }
 
+/* destaque de foco no seletor de estado das mensagens */
+.lista-mensagens-painel select:focus-visible {
+  outline: 3px solid var(--foco);
+  outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--foco-halo);
+}
+
 /* texto auxiliar de grade de campos painel */
 .grade-campos-painel label > small {
-  color: #7c888d;
+  color: var(--texto-suave);
   line-height: 1.4;
 }
 
@@ -6298,7 +6403,7 @@ html:has(#topo.texto-maior) {
   min-width: 0;
   margin: 0;
   padding: 16px;
-  border: 1px solid #cbd8dc;
+  border: 1px solid var(--borda-campo);
 }
 
 .campos-contato-equipe legend {
@@ -6486,10 +6591,9 @@ html:has(#topo.texto-maior) {
   min-width: 0;
   flex: 1;
   padding: 10px 11px;
-  border: 1px solid #b9cbd2;
+  border: 1px solid var(--borda-campo);
   border-right: 0;
   border-radius: 0;
-  outline: 0;
   color: #3e535c;
   background: #ffffff;
   font:
@@ -6502,6 +6606,14 @@ html:has(#topo.texto-maior) {
 .busca-mensagens input:focus {
   border-color: var(--azul);
   box-shadow: inset 0 0 0 1px var(--azul);
+}
+
+.busca-mensagens input:focus-visible {
+  position: relative;
+  z-index: 1;
+  box-shadow:
+    0 0 0 2px var(--foco-halo),
+    inset 0 0 0 1px var(--azul);
 }
 
 /* botão de busca de mensagens */
@@ -6548,7 +6660,7 @@ html:has(#topo.texto-maior) {
 
 /* data de topo de mensagem */
 .topo-mensagem time {
-  color: #829096;
+  color: var(--texto-suave);
   font-weight: 400;
 }
 
@@ -6579,7 +6691,7 @@ html:has(#topo.texto-maior) {
 /* texto auxiliar de lista de mensagens painel */
 .lista-mensagens-painel > article > small {
   margin-top: auto;
-  color: #738187;
+  color: var(--texto-suave);
 }
 
 /* contato mensagem */
@@ -6652,7 +6764,7 @@ html:has(#topo.texto-maior) {
 /* texto de acesso negado ao painel */
 .acesso-negado-painel p {
   margin: 0 0 25px;
-  color: #6b7a80;
+  color: var(--texto-suave);
   line-height: 1.6;
 }
 
@@ -6805,7 +6917,7 @@ html:has(#topo.texto-maior) {
   .busca-mensagens input {
     width: 100%;
     flex-basis: 100%;
-    border-right: 1px solid #b9cbd2;
+    border-right: 1px solid var(--borda-campo);
   }
 
   /* botão de busca de mensagens */
@@ -6892,7 +7004,7 @@ html:has(#topo.texto-maior) {
 /* texto de cabeçalho de busca mapa */
 .cabecalho-busca-mapa p {
   margin: 0;
-  color: #68777d;
+  color: var(--texto-suave);
   line-height: 1.55;
 }
 
@@ -6936,9 +7048,8 @@ html:has(#topo.texto-maior) {
   width: 100%;
   min-height: 43px;
   padding: 10px 11px;
-  border: 1px solid #cbd8dc;
+  border: 1px solid var(--borda-campo);
   border-radius: 0;
-  outline: 0;
   color: #3e535c;
   background: #ffffff;
   font: inherit;
@@ -6962,7 +7073,7 @@ html:has(#topo.texto-maior) {
 /* texto auxiliar de grade de filtros mapa */
 .grade-filtros-mapa label > small {
   min-height: 2.8em;
-  color: #758389;
+  color: var(--texto-suave);
   font-size: 0.76em;
   line-height: 1.4;
 }
@@ -7102,7 +7213,7 @@ html:has(#topo.texto-maior) {
 .topo-resultado-mapa span {
   display: block;
   margin-bottom: 5px;
-  color: rgba(255, 255, 255, 0.78);
+  color: #ffffff;
   font-size: 0.72em;
   font-weight: 700;
   letter-spacing: 0.06em;
@@ -7149,7 +7260,7 @@ html:has(#topo.texto-maior) {
 /* nome do detalhe de detalhes de mapa */
 .detalhes-mapa dt {
   margin-bottom: 6px;
-  color: #6f7e84;
+  color: var(--texto-suave);
   font-size: 0.7em;
   font-weight: 700;
   letter-spacing: 0.045em;
@@ -7238,7 +7349,7 @@ html:has(#topo.texto-maior) {
 
 /* informação de ausente mapa */
 .informacao-ausente-mapa {
-  color: #7b888d !important;
+  color: var(--texto-suave) !important;
   font-weight: 400 !important;
   font-style: italic;
 }
@@ -7310,7 +7421,7 @@ html:has(#topo.texto-maior) {
 /* legenda de imagem de local mapa */
 .imagem-local-mapa figcaption {
   margin-top: 8px;
-  color: #748187;
+  color: var(--texto-suave);
   font-size: 0.76em;
 }
 
@@ -7318,7 +7429,7 @@ html:has(#topo.texto-maior) {
 .atualizacao-mapa {
   margin: 0;
   padding: 13px 22px;
-  color: #728087;
+  color: var(--texto-suave);
   background: #f4f7f8;
   border-top: 1px solid #dde5e8;
   font-size: 0.76em;
@@ -7615,7 +7726,7 @@ html:has(#topo.texto-maior) {
   min-height: 2.5rem;
   padding: 0.5rem 0.7rem;
   font: inherit;
-  border: 1px solid #cad6dc;
+  border: 1px solid var(--borda-campo);
   background: white;
   color: var(--azul-escuro);
   border-radius: 3px;
@@ -7644,8 +7755,14 @@ html:has(#topo.texto-maior) {
 .cartao-canal:hover,
 .cartao-canal:focus-visible {
   background: #f1f8fc;
-  outline: 2px solid var(--azul);
+  outline: 3px solid var(--foco);
   outline-offset: 2px;
+}
+
+.grade-canais-contato .cartao-canal:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--foco-halo),
+    inset 0 -4px 0 var(--azul-claro);
 }
 
 #resultado-representantes {
@@ -7820,7 +7937,7 @@ html:has(#topo.texto-maior) {
   max-width: 100%;
   padding: 0.65rem;
   font: inherit;
-  border: 1px solid #ccd8df;
+  border: 1px solid var(--borda-campo);
   background: white;
   color: #304b59;
 }
@@ -7927,7 +8044,7 @@ html:has(#topo.texto-maior) {
   font: inherit;
   color: #294856;
   background: white;
-  border: 1px solid #c8d7df;
+  border: 1px solid var(--borda-campo);
 }
 
 .grade-documentos-oficiais a {
@@ -8066,8 +8183,9 @@ html:has(#topo.texto-maior) {
 }
 
 .checkbox-com-ajuda .icone-ajuda-checkbox:focus-visible {
-  outline: 2px solid #e7b52e;
+  outline: 3px solid var(--foco);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--foco-halo);
 }
 
 .descricao-checkbox {
@@ -8111,7 +8229,7 @@ html:has(#topo.texto-maior) {
 
 .noticias-painel .dialogo-anonimato input {
   padding: 0.75rem;
-  border: 1px solid #cad7de;
+  border: 1px solid var(--borda-campo);
   font: inherit;
 }
 
@@ -8160,7 +8278,7 @@ html:has(#topo.texto-maior) {
 .dialogo-senhas input {
   width: 100%;
   min-width: 0;
-  border: 1px solid #b9cbd6;
+  border: 1px solid var(--borda-campo);
   padding: 0.75rem;
   font: inherit;
   background: white;
@@ -8313,7 +8431,7 @@ html:has(#topo.texto-maior) {
 .busca-historico-acessos input {
   width: 100%;
   min-width: 0;
-  border: 1px solid #b9cbd6;
+  border: 1px solid var(--borda-campo);
   padding: 0.75rem;
   font: inherit;
 }
@@ -8352,8 +8470,9 @@ html:has(#topo.texto-maior) {
 }
 
 .entrada-historico:focus-visible {
-  outline: 2px solid #007caf;
+  outline: 3px solid var(--foco);
   outline-offset: 2px;
+  box-shadow: 0 0 0 2px var(--foco-halo);
 }
 
 .entrada-historico > span {

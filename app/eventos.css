@@ -32,12 +32,18 @@
   box-shadow: 0 10px 24px rgba(21, 65, 86, 0.18);
 }
 
+.atalhos-eventos a:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--foco-halo),
+    0 10px 24px rgba(21, 65, 86, 0.18);
+}
+
 .atalhos-eventos strong {
   font-size: 1.125rem;
 }
 
 .atalhos-eventos span {
-  color: rgba(255, 255, 255, 0.82);
+  color: #ffffff;
   font-size: 0.75rem;
   line-height: 1.45;
 }
@@ -122,7 +128,7 @@
 
 .cabecalho-lista-eventos p {
   margin: 7px 0 0;
-  color: #68777d;
+  color: var(--texto-suave);
   line-height: 1.55;
 }
 
@@ -164,6 +170,14 @@
   box-shadow: 0 9px 22px rgba(31, 64, 78, 0.13);
 }
 
+.cartao-resumo-central:focus-visible,
+.cartao-evento-publico:focus-visible,
+.cartao-reuniao:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--foco-halo),
+    0 9px 22px rgba(31, 64, 78, 0.13);
+}
+
 .cartao-resumo-central {
   min-height: 190px;
   display: flex;
@@ -181,7 +195,7 @@
 }
 
 .cartao-resumo-central h3 span {
-  color: #7c8a90;
+  color: var(--texto-suave);
   font-weight: 400;
 }
 
@@ -221,7 +235,7 @@
 
 .arquivo-eventos p {
   margin: 6px 0 0;
-  color: #68777d;
+  color: var(--texto-suave);
 }
 
 .pagina-colecao-publica {
@@ -256,7 +270,7 @@
 .arquivo-colecao p {
   max-width: 680px;
   margin: 6px 0 0;
-  color: #68777d;
+  color: var(--texto-suave);
   line-height: 1.5;
 }
 
@@ -281,7 +295,7 @@
 }
 
 .cartao-resultado-recente small {
-  color: #68777d;
+  color: var(--texto-suave);
 }
 
 .filtros-eventos {
@@ -316,7 +330,7 @@
   width: 100%;
   min-height: 42px;
   padding: 9px 10px;
-  border: 1px solid #bdced5;
+  border: 1px solid var(--borda-campo);
   border-radius: 0;
   color: #334c56;
   background: #ffffff;
@@ -546,7 +560,7 @@
 .dados-evento dt,
 .itens-reuniao dt,
 .votacoes-reuniao dt {
-  color: #728087;
+  color: var(--texto-suave);
   font-size: 0.5625rem;
   font-weight: 700;
   letter-spacing: 0.4px;
@@ -672,7 +686,7 @@
 
 .lista-documentos-evento small,
 .lista-documentos-evento time {
-  color: #6e7d83;
+  color: var(--texto-suave);
   font-size: 0.625rem;
 }
 
@@ -710,7 +724,7 @@
 .ultima-atualizacao {
   margin: 45px 0 0;
   padding-top: 18px;
-  color: #718087;
+  color: var(--texto-suave);
   border-top: 1px solid #dbe4e7;
   font-size: 0.6875rem;
 }
@@ -744,7 +758,7 @@
 }
 
 .destaques-campeonato > span small {
-  color: #6a7980;
+  color: var(--texto-suave);
   font-size: 0.5625rem;
   text-transform: uppercase;
 }
@@ -912,13 +926,19 @@ a.partida-chave:focus-visible {
   box-shadow: 0 6px 15px rgba(30, 62, 77, 0.14);
 }
 
+a.partida-chave:focus-visible {
+  box-shadow:
+    0 0 0 2px var(--foco-halo),
+    0 6px 15px rgba(30, 62, 77, 0.14);
+}
+
 .cabecalho-partida-chave {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
   padding: 8px 10px;
-  color: #687980;
+  color: var(--texto-suave);
   background: #f5f7f8;
   font-size: 0.5625rem;
   text-transform: uppercase;
@@ -1037,7 +1057,7 @@ a.partida-chave:focus-visible {
 }
 
 .lista-partidas-publicas h3 span {
-  color: #829097;
+  color: var(--texto-suave);
   font-weight: 400;
 }
 
@@ -1093,6 +1113,13 @@ a.partida-chave:focus-visible {
   white-space: nowrap;
 }
 
+/* foco claro nos botões de ordenação sobre o cabeçalho escuro */
+.tabela-eventos thead :focus-visible {
+  outline: 3px solid var(--foco-halo);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
 .tabela-eventos tbody th {
   color: #354d57;
 }
@@ -1135,7 +1162,7 @@ a.partida-chave:focus-visible {
 }
 
 .placar-partida > div > span {
-  color: #718087;
+  color: var(--texto-suave);
   font-size: 1.25rem;
 }
 
@@ -1298,7 +1325,7 @@ a.partida-chave:focus-visible {
 }
 
 .grade-representantes dt {
-  color: #75838a;
+  color: var(--texto-suave);
   font-size: 0.625rem;
   text-transform: uppercase;
 }
@@ -1336,7 +1363,7 @@ a.partida-chave:focus-visible {
 
 .secao-tabela-representantes p {
   margin: 7px 0 0;
-  color: #65767d;
+  color: var(--texto-suave);
 }
 
 .secao-tabela-representantes + .tabela-responsiva {
