@@ -1,5 +1,28 @@
+import { realpathSync } from "node:fs";
+import { dirname, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import vinext from "vinext";
 import { defineConfig, type Plugin } from "vite";
+
+const raizProjeto = dirname(fileURLToPath(import.meta.url));
+
+// libera só as pastas do portal necessárias no desenvolvimento, inclusive node_modules por link
+function pastasPermitidasNoServidor() {
+  const pastas = new Set([
+    resolve(raizProjeto, "app"),
+    resolve(raizProjeto, "db"),
+    resolve(raizProjeto, "public"),
+    resolve(raizProjeto, "worker"),
+  ]);
+  const dependencias = resolve(raizProjeto, "node_modules");
+  pastas.add(dependencias);
+  try {
+    pastas.add(realpathSync(dependencias));
+  } catch {
+    // ignora quando as dependências ainda não foram instaladas
+  }
+  return [...pastas];
+}
 
 // monta a configuração do servidor local
 export default defineConfig(async ({ mode }) => {
@@ -19,14 +42,20 @@ export default defineConfig(async ({ mode }) => {
     // limita o servidor ao computador local
     server: {
       host: "127.0.0.1",
-      // impede que o servidor local entregue arquivos privados do computador
+      // permite servir só as pastas usadas pelo portal no desenvolvimento
       fs: {
+        strict: true,
+        allow: pastasPermitidasNoServidor(),
         deny: [
-          "**/.aws/**",
-          "**/.codex/**",
-          "**/.agents/**",
-          "**/.vinext/**",
-          "**/output/**",
+          ".env",
+          ".env.*",
+          ".dev.vars",
+          ".dev.vars.*",
+          "*.{crt,pem,key,p12,pfx,cer,der}",
+          ".npmrc",
+          ".yarnrc.yml",
+          "**/.git/**",
+          "**/.wrangler/**",
           "**/copias/**",
           "**/*.sqlite*",
         ],

@@ -8,7 +8,6 @@ import { requisitar } from "../lib/requisicao";
 import AvisoErro, { AvisoLista } from "./AvisoErro";
 
 export type Identificador = number | string;
-export type RegistroFlexivel = Record<string, unknown> & { id: Identificador };
 export type AoMudarEstadoSujo = (sujo: boolean) => void;
 
 let navegacaoAutorizadaAte = 0;
@@ -34,7 +33,7 @@ export function corpoJson(valor: unknown): RequestInit {
   };
 }
 
-export function extrairLista<T>(resultado: unknown, chaves: string[]): T[] {
+function extrairLista<T>(resultado: unknown, chaves: string[]): T[] {
   if (Array.isArray(resultado)) return resultado as T[];
   if (!resultado || typeof resultado !== "object") return [];
   const objeto = resultado as Record<string, unknown>;
@@ -307,26 +306,5 @@ export function Campo({
       {children}
       {dica && <small>{dica}</small>}
     </label>
-  );
-}
-
-export function BotaoPerigoso({
-  children,
-  onClick,
-  disabled,
-}: {
-  children: React.ReactNode;
-  onClick: () => void;
-  disabled?: boolean;
-}) {
-  return (
-    <button
-      type="button"
-      className="pev-botao pev-botao--perigoso"
-      onClick={onClick}
-      disabled={disabled}
-    >
-      {children}
-    </button>
   );
 }

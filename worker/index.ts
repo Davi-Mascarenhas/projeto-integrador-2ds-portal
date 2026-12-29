@@ -17,9 +17,9 @@ import {
 import { ambienteDaRequisicao, type AmbientePortal } from "./ambiente";
 import { BancoDesatualizado, conferirMigracoes } from "../db/inicializar";
 
-// descreve os recursos obrigatórios do servidor
+// descreve os recursos recebidos pelo servidor
 interface Env extends AmbientePortal {
-  ASSETS: Fetcher;
+  ASSETS?: Fetcher;
   DB: D1Database;
   BUCKET: R2Bucket;
 }

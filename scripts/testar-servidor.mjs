@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { cp, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
@@ -88,6 +88,9 @@ try {
   const inicio = await fetch(`${endereco}/`);
   assert.equal(inicio.status, 200);
   assert.match(await inicio.text(), /GECEP/);
+
+  // no servidor de desenvolvimento, arquivos sensíveis e externos nunca podem sair por /@fs/
+  if (!testarStart) await testarProtecaoFsLocal();
 
   // verifica a tela de entrada
   const login = await fetch(`${endereco}/login`);
@@ -193,6 +196,35 @@ export default {
 };
 `,
   );
+}
+
+// garante que /@fs/ recuse arquivos sensíveis do projeto e arquivos externos
+async function testarProtecaoFsLocal() {
+  const pastaExterna = await mkdtemp(join(tmpdir(), "gecep-fs-externo-"));
+  const arquivoExterno = join(pastaExterna, "fora.txt");
+  try {
+    await mkdir(join(pasta, ".wrangler"), { recursive: true });
+    await writeFile(join(pasta, ".wrangler/teste-privado.txt"), "privado-wrangler\n");
+    await mkdir(join(pasta, "copias"), { recursive: true });
+    await writeFile(join(pasta, "copias/teste-copia.sql"), "SELECT 1;\n");
+    await writeFile(arquivoExterno, "segredo-externo\n");
+
+    const caminhos = [
+      join(pasta, ".dev.vars"),
+      join(pasta, ".wrangler/teste-privado.txt"),
+      join(pasta, "copias/teste-copia.sql"),
+      arquivoExterno,
+    ];
+    for (const caminho of caminhos) {
+      const urlFs = `/@fs/${caminho.replace(/\\/g, "/").replace(/^\/+/, "")}`;
+      const resposta = await fetch(`${endereco}${urlFs}`);
+      const corpo = await resposta.text();
+      assert.equal(resposta.status, 403, `${urlFs} deveria responder 403`);
+      assert.doesNotMatch(corpo, new RegExp(`${senhaTeste}|privado-wrangler|SELECT 1|segredo-externo`));
+    }
+  } finally {
+    await rm(pastaExterna, { recursive: true, force: true });
+  }
 }
 
 // muda a data vista pelo servidor sem mexer no relógio do computador

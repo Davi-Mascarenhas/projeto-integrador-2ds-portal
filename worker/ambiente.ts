@@ -7,19 +7,11 @@ export type AmbientePortal = {
   LIMITE_LOGIN?: {
     limit(opcoes: { key: string }): Promise<{ success: boolean }>;
   };
-  ASSETS?: Fetcher;
   DB?: D1Database;
   BUCKET?: R2Bucket;
   ADMIN_PASSWORD?: string;
   ADMIN_LOGIN?: string;
   SESSION_SECRET?: string;
-  IMAGES?: {
-    input(stream: ReadableStream): {
-      transform(options: Record<string, unknown>): {
-        output(options: { format: string; quality: number }): Promise<{ response(): Response }>;
-      };
-    };
-  };
 };
 
 // mantém os recursos corretos durante cada pedido
