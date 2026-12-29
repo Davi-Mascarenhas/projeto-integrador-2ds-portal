@@ -4,6 +4,8 @@ import { FormEvent, useEffect, useRef, useState } from "react";
 import { useLimiteNavegador } from "../lib/useLimiteNavegador";
 import type { EstadoLimite } from "../lib/limites-tipos";
 import AvisoLimite from "./AvisoLimite";
+import AvisoErro, { useErro } from "./AvisoErro";
+import { ErroRequisicao, requisitar, textoDoErro } from "../lib/requisicao";
 
 // guarda os tipos de contato disponíveis
 const tiposContato = [
@@ -19,7 +21,7 @@ export default function FormularioParticipacao() {
   // guarda o protocolo recebido
   const [protocolo, setProtocolo] = useState("");
   // guarda a mensagem de erro
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
   // controla o envio do formulário
   const [enviando, setEnviando] = useState(false);
   // guarda o tipo de contato
@@ -56,36 +58,40 @@ export default function FormularioParticipacao() {
 
     try {
       // envia os campos para a área administrativa
-      const resposta = await fetch("/api/mensagens", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          nome: anonimo ? "" : dados.get("nome"),
-          turma: anonimo ? "" : dados.get("turma"),
-          assunto: dados.get("assunto"),
-          titulo: dados.get("titulo"),
-          mensagem: dados.get("mensagem"),
-          tipoContato: anonimo ? "" : dados.get("tipoContato"),
-          contato: anonimo ? "" : dados.get("contato"),
-          anonimo,
-          site: dados.get("site"),
-        }),
-      });
-      // lê o protocolo ou o erro da resposta
-      const resultado = (await resposta.json()) as {
-        protocolo?: string;
-        erro?: string;
-        limite?: EstadoLimite;
-      };
+      const resultado = await requisitar<{ protocolo?: string; limite?: EstadoLimite }>(
+        "/api/mensagens",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            nome: anonimo ? "" : dados.get("nome"),
+            turma: anonimo ? "" : dados.get("turma"),
+            assunto: dados.get("assunto"),
+            titulo: dados.get("titulo"),
+            mensagem: dados.get("mensagem"),
+            tipoContato: anonimo ? "" : dados.get("tipoContato"),
+            contato: anonimo ? "" : dados.get("contato"),
+            anonimo,
+            site: dados.get("site"),
+          }),
+        },
+      );
       if (resultado.limite) receberLimite(resultado.limite);
-      if (!resposta.ok) throw new Error(resultado.erro || "Não foi possível enviar agora.");
       setProtocolo(resultado.protocolo ?? "Mensagem recebida");
       formulario.reset();
       setTipoContato("");
       setContato("");
       setAnonimo(false);
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível enviar agora.");
+      const recebido = falha instanceof ErroRequisicao ? falha : null;
+      const novoLimite = (recebido?.dados as { limite?: EstadoLimite } | null)?.limite;
+      if (novoLimite) receberLimite(novoLimite);
+      // sem uma resposta do portal não há como saber se a mensagem chegou
+      setErro(
+        recebido?.codigo === "rede" || recebido?.codigo === "resposta"
+          ? "Não foi possível confirmar se sua mensagem chegou. O texto continua aqui. Confira sua conexão e tente novamente."
+          : textoDoErro(falha, "Não foi possível enviar agora."),
+      );
     } finally {
       setEnviando(false);
     }
@@ -305,11 +311,7 @@ export default function FormularioParticipacao() {
         </p>
       )}
       {/* mensagem de erro */}
-      {erro && (
-        <p className="erro-formulario" role="alert">
-          {erro}
-        </p>
-      )}
+      <AvisoErro texto={erro} classe="erro-formulario" />
     </form>
   );
 }

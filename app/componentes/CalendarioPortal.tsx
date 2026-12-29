@@ -14,9 +14,10 @@ import {
 } from "../servicos/tipos";
 import GradeMesEscolar, { LegendaCalendario } from "./GradeMesEscolar";
 import CalculadoraFaltas from "./CalculadoraFaltas";
+import { EstadoErro } from "./EstadoConsultaPublica";
 
 export default function CalendarioPortal({ calendarios }: { calendarios: CalendarioEscolar[] }) {
-  const { dados: agenda, erro, carregando } = useConteudoPublico("agenda", []);
+  const { dados: agenda, erro, carregando, recarregar } = useConteudoPublico("agenda", []);
   const [ano, setAno] = useState(anoDoPortal());
   const [modalidade, setModalidade] = useState<ModalidadeCalendario>("anual");
   const [mes, setMes] = useState(hojeNoParana().slice(0, 7));
@@ -97,11 +98,7 @@ export default function CalendarioPortal({ calendarios }: { calendarios: Calenda
             </button>
           ))}
         </div>
-        {erro && (
-          <p role="alert" className="erro-painel">
-            {erro}
-          </p>
-        )}
+        {erro && !carregando && <EstadoErro mensagem={erro} tentarNovamente={recarregar} />}
         <div className="calendario-com-detalhes">
           <div>
             <GradeMesEscolar
@@ -147,12 +144,12 @@ export default function CalendarioPortal({ calendarios }: { calendarios: Calenda
                     )}
                   </article>
                 ))
-              : !carregando && <p>Nenhum compromisso publicado para este dia.</p>}
+              : !carregando && !erro && <p>Nenhum compromisso publicado para este dia.</p>}
           </aside>
         </div>
         <div className="agenda-mes">
           <h3>Compromissos deste mês</h3>
-          {!carregando && !doMes.length && <p>Nenhum compromisso publicado neste mês.</p>}
+          {!carregando && !erro && !doMes.length && <p>Nenhum compromisso publicado neste mês.</p>}
           {doMes.map((item) => (
             <article key={item.id}>
               <div>

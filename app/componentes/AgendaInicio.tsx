@@ -8,7 +8,8 @@ import { useConsultaPublica } from "../eventos/useConsultaPublica";
 // mostra os próximos eventos na tela inicial
 export default function AgendaInicio() {
   // busca somente registros publicados na nova central
-  const { dados, carregando, erro } = useConsultaPublica<CentralEventos>("/api/eventos?central=1");
+  const { dados, carregando, erro, recarregar } =
+    useConsultaPublica<CentralEventos>("/api/eventos?central=1");
   // separa os três primeiros eventos
   const eventos = dados?.proximosEventos.slice(0, 3) ?? [];
 
@@ -34,7 +35,12 @@ export default function AgendaInicio() {
               Carregando próximos eventos…
             </p>
           ) : erro ? (
-            <p className="agenda-vazia">A agenda está temporariamente indisponível.</p>
+            <div className="agenda-vazia" role="alert">
+              <p>A agenda está temporariamente indisponível.</p>
+              <button type="button" className="botao-claro" onClick={recarregar}>
+                Tentar novamente
+              </button>
+            </div>
           ) : eventos.length ? (
             eventos.map((evento) => {
               /* separa as partes da data */

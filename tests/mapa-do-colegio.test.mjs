@@ -796,6 +796,10 @@ async function importarInterfaceMapa(sufixo) {
       'from "../mapa/busca-publica"',
       `from "${pathToFileURL(path.join(raiz, "app/mapa/busca-publica.ts")).href}"`,
     )
+    .replace(
+      'from "../lib/requisicao"',
+      `from "${pathToFileURL(path.join(raiz, "app/lib/requisicao.ts")).href}"`,
+    )
     .replace("function BuscaTurma(", "export function BuscaTurma(")
     .replace("function CartaoResultadoTurma(", "export function CartaoResultadoTurma(")
     .replace("function CartaoResultadoLocal(", "export function CartaoResultadoLocal(");

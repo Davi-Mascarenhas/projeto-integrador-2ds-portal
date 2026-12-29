@@ -3,6 +3,9 @@
 import { confirmarNoPainel } from "./confirmacao-painel";
 
 import { useEffect } from "react";
+import { enviando } from "../lib/envios";
+import { requisitar } from "../lib/requisicao";
+import AvisoErro, { AvisoLista } from "./AvisoErro";
 
 export type Identificador = number | string;
 export type RegistroFlexivel = Record<string, unknown> & { id: Identificador };
@@ -23,20 +26,6 @@ export const niveisPainel = [
   ["medio", "Ensino Médio"],
   ["outro", "Outro"],
 ] as const;
-
-export async function requisitarPainel<T>(url: string, opcoes?: RequestInit): Promise<T> {
-  const resposta = await fetch(url, opcoes);
-  const tipo = resposta.headers.get("content-type") ?? "";
-  const resultado = tipo.includes("application/json")
-    ? ((await resposta.json()) as T & { erro?: string; mensagem?: string })
-    : ({} as T & { erro?: string; mensagem?: string });
-  if (!resposta.ok) {
-    throw new Error(
-      resultado.erro || resultado.mensagem || "Não foi possível concluir a operação.",
-    );
-  }
-  return resultado;
-}
 
 export function corpoJson(valor: unknown): RequestInit {
   return {
@@ -67,7 +56,7 @@ export async function requisitarTodasPaginasPainel<T>(
   let pagina = 1;
   while (pagina <= 10_000) {
     const separador = url.includes("?") ? "&" : "?";
-    const resultado = await requisitarPainel<unknown>(
+    const resultado = await requisitar<unknown>(
       `${url}${separador}pagina=${pagina}&limite=${limite}`,
     );
     const lote = extrairLista<T>(resultado, chaves);
@@ -194,12 +183,23 @@ export function useAvisoMudancas(mudou: boolean, aoMudarEstadoSujo?: AoMudarEsta
 }
 
 export async function confirmarSaida(mudou: boolean) {
-  return (
-    !mudou ||
-    (await confirmarNoPainel(
-      "Alterações não salvas",
-      "Se continuar, as alterações não salvas serão descartadas.",
-    ))
+  if (!mudou) return true;
+  // o formulário espera a resposta do envio
+  if (enviando()) return false;
+  return confirmarNoPainel(
+    "Alterações não salvas",
+    "Se continuar, as alterações não salvas serão descartadas.",
+  );
+}
+
+// permite sair do painel mesmo que a resposta do envio nunca chegue
+export async function confirmarSaidaDoPainel() {
+  if (!enviando()) return confirmarSaida(true);
+  return confirmarNoPainel(
+    "O envio ainda não terminou",
+    "O portal ainda não confirmou se a alteração foi salva. Se sair agora, confira depois se ela aparece no painel.",
+    "Sair mesmo assim",
+    "Continuar aqui",
   );
 }
 
@@ -217,19 +217,31 @@ export async function enviarArquivoPainel(
   const dados = new FormData();
   dados.append("arquivo", arquivo);
   dados.append("visibilidade", visibilidade);
-  return requisitarPainel<{ url: string; nome?: string }>("/api/arquivos", {
+  return requisitar<{ url: string; nome?: string }>("/api/arquivos", {
     method: "POST",
     body: dados,
+    precisa: "url",
   });
 }
 
-export function MensagensPainel({ erro, sucesso }: { erro?: string; sucesso?: string }) {
+export function MensagensPainel({
+  erro,
+  sucesso,
+  erroLista,
+  tentarNovamente,
+  carregando,
+}: {
+  erro?: string;
+  sucesso?: string;
+  erroLista?: string;
+  tentarNovamente?: () => void;
+  carregando?: boolean;
+}) {
   return (
     <div className="pev-mensagens" aria-live="polite">
-      {erro && (
-        <p className="pev-aviso pev-aviso--erro" role="alert">
-          {erro}
-        </p>
+      <AvisoErro texto={erro} classe="pev-aviso pev-aviso--erro" />
+      {tentarNovamente && (
+        <AvisoLista texto={erroLista} tentarNovamente={tentarNovamente} ocupado={carregando} />
       )}
       {sucesso && (
         <p className="pev-aviso pev-aviso--sucesso" role="status">

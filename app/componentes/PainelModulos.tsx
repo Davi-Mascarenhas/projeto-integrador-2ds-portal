@@ -11,6 +11,8 @@ import {
 import { useResultadoPublicacao } from "./ResultadoPublicacao";
 import { confirmarNoPainel } from "./confirmacao-painel";
 import { confirmarSaida, type AoMudarEstadoSujo } from "./painel-eventos-comum";
+import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
+import { requisitar, textoDoErro } from "../lib/requisicao";
 
 export default function PainelModulos({
   aoMudarEstadoSujo,
@@ -22,20 +24,26 @@ export default function PainelModulos({
   const [modulos, setModulos] = useState<ModulosPortal | null>(null);
   const [sujo, setSujo] = useState(false);
   const [salvando, setSalvando] = useState(false);
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
+  const [erroLista, setErroLista] = useState("");
+  const [tentativa, setTentativa] = useState(0);
   const mostrarResultado = useResultadoPublicacao();
   useEffect(() => {
     const controle = new AbortController();
-    fetch("/api/modulos", { signal: controle.signal, cache: "no-store" })
-      .then(async (resposta) => {
-        if (!resposta.ok) throw new Error("Não foi possível carregar as páginas.");
-        setModulos((await resposta.json()).modulos);
+    requisitar<{ modulos: ModulosPortal }>("/api/modulos", {
+      signal: controle.signal,
+      cache: "no-store",
+    })
+      .then((dados) => {
+        setModulos(dados.modulos);
+        setErroLista("");
       })
       .catch((falha) => {
-        if (!controle.signal.aborted) setErro(falha.message);
+        if (!controle.signal.aborted)
+          setErroLista(textoDoErro(falha, "Não foi possível carregar as páginas."));
       });
     return () => controle.abort();
-  }, []);
+  }, [tentativa]);
   useEffect(() => {
     aoMudarEstadoSujo(sujo);
   }, [sujo, aoMudarEstadoSujo]);
@@ -52,13 +60,12 @@ export default function PainelModulos({
     setSalvando(true);
     setErro("");
     try {
-      const resposta = await fetch("/api/modulos", {
+      const dados = await requisitar<{ modulos: ModulosPortal }>("/api/modulos", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ modulos }),
+        precisa: "modulos",
       });
-      const dados = await resposta.json();
-      if (!resposta.ok) throw new Error(dados.erro);
       setModulos(dados.modulos);
       setSujo(false);
       mostrarResultado({
@@ -67,7 +74,7 @@ export default function PainelModulos({
       });
       window.dispatchEvent(new Event("gecep-modulos-atualizados"));
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível salvar.");
+      setErro(textoDoErro(falha, "Não foi possível salvar."));
     } finally {
       setSalvando(false);
     }
@@ -82,11 +89,8 @@ export default function PainelModulos({
         </div>
       </header>
       {somenteConsulta && <p>Somente consulta. Este acesso não permite mudanças.</p>}
-      {erro && (
-        <p role="alert" className="erro-painel">
-          {erro}
-        </p>
-      )}
+      <AvisoErro texto={erro} />
+      <AvisoLista texto={erroLista} tentarNovamente={() => setTentativa((valor) => valor + 1)} />
       {modulos && (
         <>
           <div className="lista-modulos">
@@ -133,10 +137,15 @@ export default function PainelModulos({
                 disabled={!sujo || salvando}
                 onClick={async () => {
                   if (!(await confirmarSaida(sujo))) return;
-                  const resposta = await fetch("/api/modulos", { cache: "no-store" });
-                  if (resposta.ok) {
-                    setModulos((await resposta.json()).modulos);
+                  setErro("");
+                  try {
+                    const dados = await requisitar<{ modulos: ModulosPortal }>("/api/modulos", {
+                      cache: "no-store",
+                    });
+                    setModulos(dados.modulos);
                     setSujo(false);
+                  } catch (falha) {
+                    setErro(textoDoErro(falha, "Não foi possível desfazer as alterações."));
                   }
                 }}
               >

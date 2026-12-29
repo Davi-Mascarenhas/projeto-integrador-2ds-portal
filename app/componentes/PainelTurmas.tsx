@@ -12,7 +12,6 @@ import {
   Campo,
   MensagensPainel,
   confirmarSaida,
-  requisitarPainel,
   useAvisoMudancas,
   type AoMudarEstadoSujo,
 } from "./painel-eventos-comum";
@@ -21,6 +20,11 @@ import { useResultadoPublicacao } from "./ResultadoPublicacao";
 import { anoDoPortal } from "../conteudo/periodos";
 import ArquivoAnual from "./ArquivoAnual";
 import HistoricoTurmaPainel from "./HistoricoTurmaPainel";
+import { depoisDoAviso, useErro } from "./AvisoErro";
+import { requisitar, textoDoErro } from "../lib/requisicao";
+import { conflitosDaSala } from "../mapa/conflitos";
+
+type RespostaTurma = { item?: TurmaAtividadeMapa };
 const turmaVazia = {
   ano: anoDoPortal(),
   nome: "",
@@ -58,7 +62,8 @@ export default function PainelTurmas({
   const [arquivoAberto, setArquivoAberto] = useState(false);
   const [busca, setBusca] = useState("");
   const [visao, setVisao] = useState("ativas");
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
+  const [erroLista, setErroLista] = useState("");
   const [sucesso, setSucesso] = useState("");
   const mostrarResultado = useResultadoPublicacao();
   const [salvando, setSalvando] = useState(false);
@@ -75,9 +80,10 @@ export default function PainelTurmas({
   // carrega os cadastros internos junto com as salas disponíveis
   const carregar = useCallback(async () => {
     try {
-      setDados(await requisitarPainel<DadosMapa>("/api/mapa?todos=1"));
+      setDados(await requisitar<DadosMapa>("/api/mapa?todos=1"));
+      setErroLista("");
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível carregar as turmas.");
+      setErroLista(textoDoErro(falha, "Não foi possível carregar as turmas."));
     } finally {
       setCarregando(false);
     }
@@ -88,6 +94,10 @@ export default function PainelTurmas({
     }, 0);
     return () => clearTimeout(inicio);
   }, [carregar]);
+  function tentarNovamente() {
+    setCarregando(true);
+    void carregar();
+  }
   // pede confirmação antes de descartar alterações do formulário
   async function fechar() {
     if (salvando || !(await confirmarSaida(mudou))) return false;
@@ -112,7 +122,7 @@ export default function PainelTurmas({
     if (salvando || !turma) return;
     if (turma.turnoParcial && !turma.diasSemana.length) {
       setErro("Selecione pelo menos um dia da semana para o turno parcial.");
-      primeiroDia.current?.focus();
+      depoisDoAviso(() => primeiroDia.current?.focus());
       return;
     }
     const vaiPublicar = turma.ativo && turma.publicado && turma.ano === anoDoPortal();
@@ -131,7 +141,7 @@ export default function PainelTurmas({
         : vinculoAtual?.localId === Number(salaId)
           ? {}
           : { salaId: Number(salaId) };
-      const resposta = await fetch("/api/mapa", {
+      const resultado = await requisitar<RespostaTurma>("/api/mapa", {
         method: turma.id ? "PUT" : "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -145,19 +155,15 @@ export default function PainelTurmas({
           },
         }),
       });
-      const resultado = await resposta.json();
-      if (resposta.status === 409 && resultado.conflitos?.length) {
-        setConflitos(resultado.conflitos);
-        return;
-      }
-      if (!resposta.ok) throw new Error(resultado.erro || "Não foi possível salvar a turma.");
       setTurma(null);
       setMudou(false);
       if (resultado.item?.ativo && resultado.item.publicado) mostrarResultado(turma.nome);
       else setSucesso("Turma salva fora do público.");
       await carregar();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível salvar.");
+      const ocupacoes = conflitosDaSala(falha);
+      if (ocupacoes) setConflitos(ocupacoes);
+      else setErro(textoDoErro(falha, "Não foi possível salvar a turma."));
     } finally {
       setSalvando(false);
     }
@@ -187,7 +193,7 @@ export default function PainelTurmas({
     setErro("");
     setSucesso("");
     try {
-      const resposta = await fetch(
+      const resultado = await requisitar<RespostaTurma>(
         acao === "excluir" ? `/api/mapa?entidade=turmas&id=${item.id}` : "/api/mapa",
         {
           method: acao === "excluir" ? "DELETE" : "PUT",
@@ -203,19 +209,6 @@ export default function PainelTurmas({
               }),
         },
       );
-      const resultado = await resposta.json();
-      if (resposta.status === 409 && resultado.conflitos?.length) {
-        const vinculo = dados.ensalamentos.find(
-          (registro) => registro.turmaAtividadeId === item.id && registro.ativo && registro.localId,
-        );
-        setTurma({ ...item, ativo: true, publicado: true });
-        setVincularSala(Boolean(vinculo));
-        setSalaId(String(vinculo?.localId || ""));
-        setMudou(true);
-        setConflitos(resultado.conflitos);
-        return;
-      }
-      if (!resposta.ok) throw new Error(resultado.erro || "Não foi possível alterar a turma.");
       setSucesso(
         acao === "excluir"
           ? "Turma excluída. Os registros históricos foram preservados."
@@ -226,7 +219,19 @@ export default function PainelTurmas({
       if (acao === "publicar" && resultado.item?.publicado) mostrarResultado(item.nome);
       await carregar();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível alterar a turma.");
+      const ocupacoes = conflitosDaSala(falha);
+      if (!ocupacoes) {
+        setErro(textoDoErro(falha, "Não foi possível alterar a turma."));
+        return;
+      }
+      const vinculo = dados.ensalamentos.find(
+        (registro) => registro.turmaAtividadeId === item.id && registro.ativo && registro.localId,
+      );
+      setTurma({ ...item, ativo: true, publicado: true });
+      setVincularSala(Boolean(vinculo));
+      setSalaId(String(vinculo?.localId || ""));
+      setMudou(true);
+      setConflitos(ocupacoes);
     } finally {
       setSalvando(false);
     }
@@ -261,16 +266,23 @@ export default function PainelTurmas({
         .toLocaleLowerCase("pt-BR")
         .includes(termo),
   );
+  const semDados = Boolean(erroLista) && !dados.turmas.length;
   return (
     <section className="pev-painel painel-turmas">
       <CabecalhoPainel
         rotulo="COMUNIDADE ESCOLAR"
         titulo="Turmas"
         descricao="Cadastre turmas, defina o turno e vincule cada uma a uma sala publicada no mapa."
-        acao={turma ? undefined : () => void editarTurma()}
+        acao={turma || semDados ? undefined : () => void editarTurma()}
         nomeAcao="+ Cadastrar turma"
       />
-      <MensagensPainel erro={erro} sucesso={sucesso} />
+      <MensagensPainel
+        erro={erro}
+        sucesso={sucesso}
+        erroLista={turma ? "" : erroLista}
+        tentarNovamente={tentarNovamente}
+        carregando={carregando}
+      />
       {arquivoAberto && (
         <ArquivoAnual
           titulo="Turmas arquivadas"
@@ -290,6 +302,8 @@ export default function PainelTurmas({
             }))}
           detalhar={(item) => <HistoricoTurmaPainel id={item.id} />}
           fechar={() => setArquivoAberto(false)}
+          erro={erroLista}
+          tentarNovamente={tentarNovamente}
         />
       )}
       {/* mostra a ocupação existente antes de trocar uma turma de sala */}
@@ -354,9 +368,11 @@ export default function PainelTurmas({
           {carregando ? (
             <p role="status">Carregando turmas...</p>
           ) : (
-            <p className="ajuda-busca">
-              {turmas.length} {turmas.length === 1 ? "turma encontrada" : "turmas encontradas"}
-            </p>
+            !semDados && (
+              <p className="ajuda-busca">
+                {turmas.length} {turmas.length === 1 ? "turma encontrada" : "turmas encontradas"}
+              </p>
+            )
           )}
           <div className="pev-lista">
             {turmas.map((item) => {
@@ -458,7 +474,7 @@ export default function PainelTurmas({
               );
             })}
           </div>
-          {!carregando && !turmas.length && (
+          {!carregando && !erroLista && !turmas.length && (
             <p>Nenhuma turma encontrada. Altere os filtros ou cadastre uma turma.</p>
           )}
         </>
@@ -472,7 +488,7 @@ export default function PainelTurmas({
         >
           <div className="pev-formulario__topo">
             <h2>Cadastro da turma</h2>
-            <button className="pev-botao" type="button" onClick={fechar}>
+            <button className="pev-botao" type="button" onClick={fechar} disabled={salvando}>
               Fechar
             </button>
           </div>
@@ -722,7 +738,7 @@ export default function PainelTurmas({
             </fieldset>
           )}
           <div className="pev-acoes-formulario">
-            <button className="pev-botao" type="button" onClick={fechar}>
+            <button className="pev-botao" type="button" onClick={fechar} disabled={salvando}>
               Cancelar
             </button>
             <button className="pev-botao pev-botao--primario" type="submit" disabled={salvando}>

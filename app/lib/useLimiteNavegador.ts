@@ -3,6 +3,7 @@
 
 import { useCallback, useEffect, useState } from "react";
 import type { AcaoLimitada, EstadoLimite } from "./limites-tipos";
+import { requisitar } from "./requisicao";
 
 // consulta o servidor e libera o formulário quando a espera termina
 export function useLimiteNavegador(acao: AcaoLimitada) {
@@ -22,10 +23,9 @@ export function useLimiteNavegador(acao: AcaoLimitada) {
     setCarregando(true);
     setErroConsulta("");
     try {
-      const resposta = await fetch(`/api/limites?acao=${acao}`, { cache: "no-store" });
-      if (!resposta.ok)
-        throw new Error("Não foi possível verificar a disponibilidade. Tente novamente.");
-      const dados = (await resposta.json()) as { limite: EstadoLimite };
+      const dados = await requisitar<{ limite: EstadoLimite }>(`/api/limites?acao=${acao}`, {
+        cache: "no-store",
+      });
       receberLimite(dados.limite);
     } catch {
       setErroConsulta("Não foi possível verificar a disponibilidade. Tente novamente.");

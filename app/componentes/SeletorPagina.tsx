@@ -4,6 +4,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { anoDoPortal } from "../conteudo/periodos";
+import { AvisoLista } from "./AvisoErro";
+import { requisitar, textoDoErro } from "../lib/requisicao";
 
 type Destino = { id?: number; url: string; nome: string };
 type Grupo = { chave: string; nome: string; url: string };
@@ -28,23 +30,28 @@ export default function SeletorPagina({
   const [total, setTotal] = useState(0);
   const [carregando, setCarregando] = useState(false);
   const [erro, setErro] = useState("");
+  const [erroPaginas, setErroPaginas] = useState("");
+  const [tentativa, setTentativa] = useState(0);
   const [nomeSelecionado, setNomeSelecionado] = useState("");
   const janela = useRef<HTMLDialogElement>(null);
   const tituloId = useId();
   useEffect(() => {
     const controle = new AbortController();
-    fetch("/api/paginas", { signal: controle.signal, cache: "no-store" })
-      .then(async (resposta) => {
-        if (!resposta.ok) throw new Error("Não foi possível carregar as páginas.");
-        const dados = await resposta.json();
+    requisitar<{ itens: Destino[]; grupos?: Grupo[] }>("/api/paginas", {
+      signal: controle.signal,
+      cache: "no-store",
+    })
+      .then((dados) => {
         setPaginas(dados.itens);
         setGrupos(dados.grupos || []);
+        setErroPaginas("");
       })
       .catch((falha) => {
-        if (!controle.signal.aborted) setErro(falha.message);
+        if (!controle.signal.aborted)
+          setErroPaginas(textoDoErro(falha, "Não foi possível carregar as páginas."));
       });
     return () => controle.abort();
-  }, []);
+  }, [tentativa]);
   useEffect(() => {
     if (grupo) {
       janela.current?.showModal();
@@ -62,16 +69,21 @@ export default function SeletorPagina({
       pagina: String(pagina),
     });
     if (campeonato) parametros.set("campeonato", String(campeonato.id));
-    fetch(`/api/paginas?${parametros}`, { signal: controle.signal, cache: "no-store" })
-      .then(async (resposta) => {
-        const dados = await resposta.json();
-        if (!resposta.ok) throw new Error(dados.erro);
+    requisitar<{ itens: Destino[]; total: number }>(`/api/paginas?${parametros}`, {
+      signal: controle.signal,
+      cache: "no-store",
+    })
+      .then((dados) => {
         setItens(dados.itens);
         setTotal(dados.total);
         setErro("");
       })
       .catch((falha) => {
-        if (!controle.signal.aborted) setErro(falha.message);
+        if (controle.signal.aborted) return;
+        // a lista anterior era de outra busca
+        setItens([]);
+        setTotal(0);
+        setErro(textoDoErro(falha, "Não foi possível carregar as publicações."));
       })
       .finally(() => {
         clearTimeout(inicio);
@@ -81,7 +93,7 @@ export default function SeletorPagina({
       clearTimeout(inicio);
       controle.abort();
     };
-  }, [grupo, campeonato, ano, consulta, pagina]);
+  }, [grupo, campeonato, ano, consulta, pagina, tentativa]);
   function abrir(item: Grupo) {
     setGrupo(item);
     setCampeonato(null);
@@ -90,6 +102,8 @@ export default function SeletorPagina({
     setConsulta("");
     setPagina(1);
     setItens([]);
+    setTotal(0);
+    setErro("");
   }
   function fechar() {
     janela.current?.close();
@@ -136,7 +150,12 @@ export default function SeletorPagina({
           Escolher publicação
         </button>
       )}
-      {erro && !grupo && <small role="alert">{erro}</small>}
+      {!grupo && (
+        <AvisoLista
+          texto={erroPaginas}
+          tentarNovamente={() => setTentativa((valor) => valor + 1)}
+        />
+      )}
       {grupo &&
         createPortal(
           <dialog
@@ -208,11 +227,11 @@ export default function SeletorPagina({
                 ‹ Voltar aos campeonatos
               </button>
             )}
-            {erro && (
-              <p role="alert" className="erro-painel">
-                {erro}
-              </p>
-            )}
+            <AvisoLista
+              texto={erro}
+              ocupado={carregando}
+              tentarNovamente={() => setTentativa((valor) => valor + 1)}
+            />
             {carregando ? (
               <p role="status">Carregando publicações…</p>
             ) : (
@@ -245,7 +264,7 @@ export default function SeletorPagina({
                     </div>
                   </article>
                 ))}
-                {!itens.length && <p>Nenhuma publicação encontrada neste grupo e ano.</p>}
+                {!itens.length && !erro && <p>Nenhuma publicação encontrada neste grupo e ano.</p>}
               </div>
             )}
             <div className="acoes-dialogo-anonimato">

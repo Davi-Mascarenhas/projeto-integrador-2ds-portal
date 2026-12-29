@@ -23,6 +23,18 @@ import CheckboxComAjuda from "./CheckboxComAjuda";
 import { confirmarSaida, type AoMudarEstadoSujo } from "./painel-eventos-comum";
 import { confirmarNoPainel, confirmarPublicacao } from "./confirmacao-painel";
 import { useResultadoPublicacao } from "./ResultadoPublicacao";
+import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
+import { requisitar, textoDoErro } from "../lib/requisicao";
+
+// as regras do calendário já explicam em português o que corrigir
+function avisoDaRegra(regra: () => void) {
+  try {
+    regra();
+    return "";
+  } catch (falha) {
+    return (falha as Error).message;
+  }
+}
 
 export default function PainelCalendarioEscolar({
   aoMudarEstadoSujo,
@@ -48,31 +60,35 @@ export default function PainelCalendarioEscolar({
   const [comAula, setComAula] = useState(true);
   const [sujo, setSujo] = useState(false);
   const [diaSujo, setDiaSujo] = useState(false);
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
+  const [erroLista, setErroLista] = useState("");
+  const [tentativa, setTentativa] = useState(0);
   const [aviso, setAviso] = useState("");
   const [salvando, setSalvando] = useState(false);
   const [carregando, setCarregando] = useState(true);
   useEffect(() => {
     const controle = new AbortController();
-    fetch("/api/calendario?todos=1", { cache: "no-store", signal: controle.signal })
-      .then(async (resposta) => {
-        const dados = await resposta.json();
-        if (!resposta.ok) throw new Error(dados.erro);
+    requisitar<{ itens: CalendarioEscolar[] }>("/api/calendario?todos=1", {
+      cache: "no-store",
+      signal: controle.signal,
+    })
+      .then((dados) => {
+        setErroLista("");
         setSalvos(dados.itens);
         setCalendario(
-          dados.itens.find(
-            (item: CalendarioEscolar) => item.ano === anoDoPortal() && item.modalidade === "anual",
-          ) || calendarioVazio(anoDoPortal(), "anual"),
+          dados.itens.find((item) => item.ano === anoDoPortal() && item.modalidade === "anual") ||
+            calendarioVazio(anoDoPortal(), "anual"),
         );
       })
       .catch((falha) => {
-        if (!controle.signal.aborted) setErro(falha.message);
+        if (!controle.signal.aborted)
+          setErroLista(textoDoErro(falha, "Não foi possível carregar os calendários."));
       })
       .finally(() => {
         if (!controle.signal.aborted) setCarregando(false);
       });
     return () => controle.abort();
-  }, []);
+  }, [tentativa]);
   useEffect(() => {
     aoMudarEstadoSujo(sujo || diaSujo);
   }, [sujo, diaSujo, aoMudarEstadoSujo]);
@@ -113,15 +129,17 @@ export default function PainelCalendarioEscolar({
     }
   }
   function selecionarIntervalo() {
-    try {
-      const datas = datasEntre(inicio, fim);
-      if (datas.some((data) => data.slice(0, 4) !== String(calendario?.ano)))
-        throw new Error("Selecione datas do ano aberto.");
-      setSelecionados(datas.filter((data) => !uteis || ![0, 6].includes(diaDaSemana(data))));
-      setErro("");
-    } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Confira as datas.");
+    let datas: string[] = [];
+    const aviso = avisoDaRegra(() => {
+      datas = datasEntre(inicio, fim);
+    });
+    if (!aviso && datas.some((data) => data.slice(0, 4) !== String(calendario?.ano))) {
+      setErro("Selecione datas do ano aberto.");
+      return;
     }
+    setErro(aviso);
+    if (!aviso)
+      setSelecionados(datas.filter((data) => !uteis || ![0, 6].includes(diaDaSemana(data))));
   }
   function aplicar() {
     if (!calendario || !selecionados.length) return;
@@ -143,10 +161,14 @@ export default function PainelCalendarioEscolar({
   }
   async function salvar() {
     if (!calendario) return;
+    const aviso = diaSujo
+      ? "Aplique a marcação às datas selecionadas antes de salvar o calendário."
+      : avisoDaRegra(() => validarCalendario(calendario));
+    if (aviso) {
+      setErro(aviso);
+      return;
+    }
     try {
-      if (diaSujo)
-        throw new Error("Aplique a marcação às datas selecionadas antes de salvar o calendário.");
-      validarCalendario(calendario);
       const nome = `Calendário ${calendario.modalidade} de ${calendario.ano}`;
       const dias = `${calendario.dias.filter((dia) => dia.letivo).length} dias letivos`;
       const confirmado = calendario.publicado
@@ -160,13 +182,12 @@ export default function PainelCalendarioEscolar({
       if (!confirmado) return;
       setSalvando(true);
       setErro("");
-      const resposta = await fetch("/api/calendario", {
+      const dados = await requisitar<{ item: CalendarioEscolar }>("/api/calendario", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ calendario }),
+        precisa: "item",
       });
-      const dados = await resposta.json();
-      if (!resposta.ok) throw new Error(dados.erro);
       setSalvos((atuais) => [
         ...atuais.filter(
           (item) => item.ano !== calendario.ano || item.modalidade !== calendario.modalidade,
@@ -184,7 +205,7 @@ export default function PainelCalendarioEscolar({
         });
       }
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível salvar.");
+      setErro(textoDoErro(falha, "Não foi possível salvar."));
     } finally {
       setSalvando(false);
     }
@@ -209,12 +230,9 @@ export default function PainelCalendarioEscolar({
     setErro("");
     setAviso("");
     try {
-      const resposta = await fetch(
-        `/api/calendario?ano=${salvo.ano}&modalidade=${salvo.modalidade}`,
-        { method: "DELETE" },
-      );
-      const dados = await resposta.json();
-      if (!resposta.ok) throw new Error(dados.erro);
+      await requisitar(`/api/calendario?ano=${salvo.ano}&modalidade=${salvo.modalidade}`, {
+        method: "DELETE",
+      });
       setSalvos((atuais) =>
         atuais.filter((item) => item.ano !== salvo.ano || item.modalidade !== salvo.modalidade),
       );
@@ -224,7 +242,7 @@ export default function PainelCalendarioEscolar({
       setDiaSujo(false);
       setAviso("Rascunho excluído.");
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível excluir o rascunho.");
+      setErro(textoDoErro(falha, "Não foi possível excluir o rascunho."));
     } finally {
       setSalvando(false);
     }
@@ -268,17 +286,21 @@ export default function PainelCalendarioEscolar({
         <button
           className="botao-secundario"
           type="button"
-          disabled={carregando || salvando}
+          disabled={carregando || salvando || Boolean(erroLista)}
           onClick={() => void abrir()}
         >
           Abrir calendário
         </button>
       </div>
-      {erro && (
-        <p role="alert" className="erro-painel">
-          {erro}
-        </p>
-      )}
+      <AvisoErro texto={erro} />
+      <AvisoLista
+        texto={erroLista}
+        ocupado={carregando}
+        tentarNovamente={() => {
+          setCarregando(true);
+          setTentativa((valor) => valor + 1);
+        }}
+      />
       {aviso && (
         <p role="status" className="resultado-faltas">
           {aviso}

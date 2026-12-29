@@ -3,6 +3,7 @@
 // consulta o arquivo por ano e permite abrir um registro sem perder a busca
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { anoDoPortal } from "../conteudo/periodos";
+import { AvisoLista } from "./AvisoErro";
 
 export type ItemArquivoAnual = {
   id: string | number;
@@ -17,11 +18,15 @@ export default function ArquivoAnual({
   itens,
   fechar,
   detalhar,
+  erro = "",
+  tentarNovamente,
 }: {
   titulo: string;
   itens: ItemArquivoAnual[];
   fechar: () => void;
   detalhar?: (item: ItemArquivoAnual) => ReactNode;
+  erro?: string;
+  tentarNovamente?: () => void;
 }) {
   const anos = [...new Set([anoDoPortal(), ...itens.map((item) => item.ano)])].sort(
     (a, b) => b - a,
@@ -108,10 +113,13 @@ export default function ArquivoAnual({
               </select>
             </label>
           </div>
-          <p aria-live="polite">
-            {filtrados.length}{" "}
-            {filtrados.length === 1 ? "registro encontrado" : "registros encontrados"}
-          </p>
+          {tentarNovamente && <AvisoLista texto={erro} tentarNovamente={tentarNovamente} />}
+          {(!erro || Boolean(itens.length)) && (
+            <p aria-live="polite">
+              {filtrados.length}{" "}
+              {filtrados.length === 1 ? "registro encontrado" : "registros encontrados"}
+            </p>
+          )}
           <div className="lista-arquivo-anual">
             {filtrados.slice((pagina - 1) * 20, pagina * 20).map((item) => (
               <article key={item.id}>
@@ -139,7 +147,7 @@ export default function ArquivoAnual({
               </article>
             ))}
           </div>
-          {!filtrados.length && <p>Nenhum registro para esta busca e ano.</p>}
+          {!filtrados.length && !erro && <p>Nenhum registro para esta busca e ano.</p>}
         </>
       )}
       <div className="acoes-dialogo-anonimato">

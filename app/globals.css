@@ -6011,6 +6011,30 @@ html:has(#topo.texto-maior) {
   font-size: 0.75rem;
 }
 
+.erro-lista {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 16px;
+  align-items: center;
+  justify-content: space-between;
+  margin: 0 0 18px;
+}
+
+.erro-lista button {
+  min-height: 44px;
+  padding: 9px 15px;
+  border: 1px solid #9a4c45;
+  color: #7e352f;
+  background: #ffffff;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.erro-lista button[aria-disabled="true"] {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 /* estado desativado de botão de formulário de participação */
 .formulario-participacao button:disabled,
 .formulario-painel button:disabled {

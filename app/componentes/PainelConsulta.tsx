@@ -11,6 +11,8 @@ import { anoDoRegistro } from "../conteudo/ciclos";
 import { anoDoPortal, situacaoDoAno } from "../conteudo/periodos";
 import ArquivoMovimentos from "./ArquivoMovimentos";
 import "./painel-consulta.css";
+import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
+import { requisitar, textoDoErro } from "../lib/requisicao";
 
 type Registro = Record<string, unknown>;
 type Filtros = { busca: string; estado: string; ano: string };
@@ -25,6 +27,13 @@ const tiposConteudo = [
   "cantina",
 ];
 const porPagina = 20;
+type RespostaConsulta = Partial<
+  Record<"itens" | "mensagens" | "locais" | "turmas" | "ensalamentos", Registro[]>
+> & {
+  total?: number;
+  totalPaginas?: number;
+  paginacao?: { total?: number; totalPaginas?: number };
+};
 const recursosAnuais = [
   "noticias",
   "projetos",
@@ -63,6 +72,9 @@ export default function PainelConsulta({
     ano: String(anoDoPortal()),
   });
   const [consulta, setConsulta] = useState(filtros);
+  const [erroDetalhe, setErroDetalhe] = useErro();
+  // consulta que trouxe a lista atual
+  const consultaAtual = useRef("");
   const [tentativa, setTentativa] = useState(0);
   const painelDetalhe = useRef<HTMLDivElement>(null);
   const noticiaPrivada = recurso === "noticias" && !publicos;
@@ -77,9 +89,10 @@ export default function PainelConsulta({
     const controle = new AbortController();
     const inicio = setTimeout(() => {
       setCarregando(true);
-      setErro("");
+      setErroDetalhe("");
       setDetalhe(null);
     }, 0);
+    let endereco = "";
     async function carregar() {
       const parametros = new URLSearchParams();
       if (!publicos) parametros.set("todos", "1");
@@ -112,12 +125,11 @@ export default function PainelConsulta({
         );
         caminho = "/api/conteudo";
       } else caminho = `/api/${recurso}`;
-      const resposta = await fetch(`${caminho}?${parametros}`, {
+      endereco = `${caminho}?${parametros}`;
+      const dados = await requisitar<RespostaConsulta>(endereco, {
         cache: "no-store",
         signal: controle.signal,
       });
-      const dados = await resposta.json();
-      if (!resposta.ok) throw new Error(dados.erro || "Não foi possível consultar os registros.");
       const recebidos: Registro[] =
         recurso === "mensagens"
           ? dados.mensagens || []
@@ -139,6 +151,8 @@ export default function PainelConsulta({
                 : { nome: "Sem sala definida", turno: vinculo.turno };
             });
       if (controle.signal.aborted) return;
+      consultaAtual.current = endereco;
+      setErro("");
       setItens(
         recebidos.map((item) =>
           temAno
@@ -167,10 +181,10 @@ export default function PainelConsulta({
     }
     void carregar()
       .catch((falha) => {
-        if (!controle.signal.aborted)
-          setErro(
-            falha instanceof Error ? falha.message : "Não foi possível consultar os registros.",
-          );
+        if (controle.signal.aborted) return;
+        // mantém a lista somente quando ela é da mesma consulta
+        if (consultaAtual.current !== endereco) setItens([]);
+        setErro(textoDoErro(falha, "Não foi possível consultar os registros."));
       })
       .finally(() => {
         if (!controle.signal.aborted) {
@@ -192,6 +206,7 @@ export default function PainelConsulta({
     temAno,
     tentativa,
     tipoEquipe,
+    setErroDetalhe,
   ]);
 
   // aproxima o detalhe depois de abrir sem acionar nenhuma alteração
@@ -199,16 +214,14 @@ export default function PainelConsulta({
     if (detalhe) painelDetalhe.current?.scrollIntoView({ behavior: "smooth", block: "start" });
   }, [detalhe]);
   async function abrir(item: Registro) {
-    setErro("");
+    setErroDetalhe("");
     setAbrindo(true);
     try {
       if (["eventos", "interclasses", "reunioes", "representantes"].includes(recurso)) {
-        const resposta = await fetch(
+        const dados = await requisitar<Record<string, unknown>>(
           `/api/${recurso}/${encodeURIComponent(String(item.id))}${publicos ? "" : "?todos=1"}`,
           { cache: "no-store" },
         );
-        const dados = await resposta.json();
-        if (!resposta.ok) throw new Error(dados.erro || "Não foi possível abrir os detalhes.");
         // reuniões e campeonatos também possuem listas de documentos e registros relacionados
         setDetalhe(
           ["reunioes", "interclasses"].includes(recurso)
@@ -220,7 +233,7 @@ export default function PainelConsulta({
         );
       } else setDetalhe(dadosRegistro(item));
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível abrir os detalhes.");
+      setErroDetalhe(textoDoErro(falha, "Não foi possível abrir os detalhes."));
     } finally {
       setAbrindo(false);
     }
@@ -294,18 +307,12 @@ export default function PainelConsulta({
           </div>
         )}
       </header>
-      {erro && (
-        <p className="erro-painel" role="alert">
-          {erro}{" "}
-          <button
-            className="pev-botao"
-            type="button"
-            onClick={() => setTentativa((valor) => valor + 1)}
-          >
-            Tentar novamente
-          </button>
-        </p>
-      )}
+      <AvisoErro texto={erroDetalhe} />
+      <AvisoLista
+        texto={erro}
+        ocupado={carregando}
+        tentarNovamente={() => setTentativa((valor) => valor + 1)}
+      />
       {recurso === "arquivos" ? (
         <ListaBiblioteca />
       ) : (

@@ -3,8 +3,10 @@
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { obterCargo } from "../lib/cargos";
 import { ajudaSenha, padraoSenha, type PedidoSenha } from "../lib/regras-acesso";
-import { corpoJson, requisitarPainel } from "./painel-eventos-comum";
+import { corpoJson } from "./painel-eventos-comum";
 import "./aprovacao-senha.css";
+import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
+import { requisitar, textoDoErro } from "../lib/requisicao";
 
 type Acao = "aprovar" | "recusar" | "cancelar" | "ativar";
 const titulos = {
@@ -39,7 +41,7 @@ function ConfirmarDecisao({
   aoFechar: (mensagem?: string) => void;
 }) {
   const janela = useRef<HTMLDialogElement>(null);
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
   const [ocupado, setOcupado] = useState(false);
   useEffect(() => {
     janela.current?.showModal();
@@ -52,7 +54,7 @@ function ConfirmarDecisao({
     setOcupado(true);
     setErro("");
     try {
-      await requisitarPainel("/api/senha-geral", {
+      await requisitar("/api/senha-geral", {
         method: "POST",
         ...corpoJson({
           ...Object.fromEntries(formulario),
@@ -78,7 +80,7 @@ function ConfirmarDecisao({
             : "Solicitação cancelada. Nenhum acesso foi alterado.",
       );
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Tente novamente.");
+      setErro(textoDoErro(falha, "Tente novamente."));
       setOcupado(false);
     }
   }
@@ -142,11 +144,7 @@ function ConfirmarDecisao({
             </label>
           </>
         )}
-        {erro && (
-          <p className="erro-painel" role="alert">
-            {erro}
-          </p>
-        )}
+        <AvisoErro texto={erro} />
         <div className="acoes-dialogo-anonimato">
           <button
             className="botao-secundario"
@@ -229,17 +227,18 @@ export default function AprovacaoSenha({
   useEffect(() => {
     if (provisoria) return;
     let controle: AbortController | undefined;
-    async function atualizar() {
+    async function atualizar(silenciosa: boolean) {
       if (document.hidden) return;
       controle?.abort();
       const solicitacao = new AbortController();
       controle = solicitacao;
       try {
-        const dados = await requisitarPainel<{ pedido: PedidoSenha | null; anterior: string }>(
+        const dados = await requisitar<{ pedido: PedidoSenha | null; anterior: string }>(
           "/api/senha-geral",
           {
             cache: "no-store",
             signal: solicitacao.signal,
+            silenciosa,
           },
         );
         if (!solicitacao.signal.aborted) {
@@ -253,15 +252,17 @@ export default function AprovacaoSenha({
         if (!solicitacao.signal.aborted) setErro("Não foi possível atualizar as aprovações.");
       }
     }
-    void atualizar();
-    const intervalo = window.setInterval(atualizar, 45000);
-    document.addEventListener("visibilitychange", atualizar);
-    window.addEventListener("focus", atualizar);
+    // só a primeira leitura pode avisar que a sessão terminou
+    const repetir = () => void atualizar(true);
+    void atualizar(false);
+    const intervalo = window.setInterval(repetir, 45000);
+    document.addEventListener("visibilitychange", repetir);
+    window.addEventListener("focus", repetir);
     return () => {
       controle?.abort();
       window.clearInterval(intervalo);
-      document.removeEventListener("visibilitychange", atualizar);
-      window.removeEventListener("focus", atualizar);
+      document.removeEventListener("visibilitychange", repetir);
+      window.removeEventListener("focus", repetir);
     };
   }, [revisao, leitura, provisoria]);
 
@@ -279,11 +280,7 @@ export default function AprovacaoSenha({
   const meuVoto = pedido?.votos.find((voto) => voto.meu);
   return (
     <>
-      {erro && (
-        <p className="erro-painel" role="alert">
-          {erro}
-        </p>
-      )}
+      <AvisoLista texto={erro} tentarNovamente={() => setLeitura((valor) => valor + 1)} />
       {aviso && (
         <p role="status" className="aviso-decisao">
           {aviso}

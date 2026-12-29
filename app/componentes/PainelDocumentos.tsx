@@ -7,11 +7,12 @@ import EscolherArquivo, { ListaBiblioteca } from "./BibliotecaArquivos";
 import type { DocumentoOficial } from "../arquivos/documentos-oficiais";
 import {
   enviarArquivoPainel,
-  requisitarPainel,
   corpoJson,
   MensagensPainel,
   useAvisoMudancas,
 } from "./painel-eventos-comum";
+import { useErro } from "./AvisoErro";
+import { foiCancelada, requisitar, textoDoErro } from "../lib/requisicao";
 
 // mantém os uploads privados e separa a troca dos dois documentos oficiais
 export default function PainelDocumentos({
@@ -25,24 +26,29 @@ export default function PainelDocumentos({
   const [alterados, setAlterados] = useState<Record<string, boolean>>({});
   const [atualizacao, setAtualizacao] = useState(0);
   const [enviando, setEnviando] = useState(false);
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
+  const [erroLista, setErroLista] = useState("");
+  const [tentativa, setTentativa] = useState(0);
   const [sucesso, setSucesso] = useState("");
   const mostrarResultado = useResultadoPublicacao();
   useAvisoMudancas(enviando || Object.values(alterados).some(Boolean), aoMudarEstadoSujo);
   useEffect(() => {
     if (aba !== "normas") return;
     const controle = new AbortController();
-    fetch("/api/documentos-oficiais?todos=1", { cache: "no-store", signal: controle.signal })
-      .then(async (resposta) => {
-        const dados = await resposta.json();
-        if (!resposta.ok) throw new Error("Não foi possível consultar os documentos oficiais.");
+    requisitar<{ itens: DocumentoOficial[] }>("/api/documentos-oficiais?todos=1", {
+      cache: "no-store",
+      signal: controle.signal,
+    })
+      .then((dados) => {
         setDocumentos(dados.itens);
+        setErroLista("");
       })
       .catch((falha) => {
-        if (falha.name !== "AbortError") setErro(falha.message);
+        if (!foiCancelada(falha))
+          setErroLista(textoDoErro(falha, "Não foi possível consultar os documentos oficiais."));
       });
     return () => controle.abort();
-  }, [aba]);
+  }, [aba, tentativa]);
   function alterar(chave: string, campo: "arquivoUrl" | "versao", valor: string) {
     setDocumentos((atuais) =>
       atuais.map((item) => (item.chave === chave ? { ...item, [campo]: valor } : item)),
@@ -73,7 +79,7 @@ export default function PainelDocumentos({
           : `“${arquivo.name}” foi guardado na biblioteca e continua privado.`,
       );
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível enviar o arquivo.");
+      setErro(textoDoErro(falha, "Não foi possível enviar o arquivo."));
     } finally {
       setEnviando(false);
     }
@@ -89,11 +95,12 @@ export default function PainelDocumentos({
     setErro("");
     setSucesso("");
     try {
-      const resultado = await requisitarPainel<{ itens: DocumentoOficial[] }>(
+      const resultado = await requisitar<{ itens: DocumentoOficial[] }>(
         "/api/documentos-oficiais",
         {
           method: "PUT",
           ...corpoJson({ chave: item.chave, arquivoUrl: item.arquivoUrl, versao: item.versao }),
+          precisa: "itens",
         },
       );
       setDocumentos((atuais) =>
@@ -109,14 +116,19 @@ export default function PainelDocumentos({
         mensagem: `A nova versão de “${item.titulo}” já está disponível no portal.`,
       });
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível salvar a versão.");
+      setErro(textoDoErro(falha, "Não foi possível salvar a versão."));
     } finally {
       setEnviando(false);
     }
   }
   return (
     <section className="painel-documentos">
-      <MensagensPainel erro={erro} sucesso={sucesso} />
+      <MensagensPainel
+        erro={erro}
+        sucesso={sucesso}
+        erroLista={erroLista}
+        tentarNovamente={() => setTentativa((valor) => valor + 1)}
+      />
       {aba === "arquivos" ? (
         <>
           <label className="biblioteca-envio">

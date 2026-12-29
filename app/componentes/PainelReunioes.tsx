@@ -38,7 +38,6 @@ import {
   obterBooleano,
   obterNumero,
   obterTexto,
-  requisitarPainel,
   requisitarTodasPaginasPainel,
   statusLegivel,
   turnosPainel,
@@ -46,6 +45,8 @@ import {
   type AoMudarEstadoSujo,
   type Identificador,
 } from "./painel-eventos-comum";
+import { useErro } from "./AvisoErro";
+import { requisitar, textoDoErro } from "../lib/requisicao";
 
 type DocumentoReuniao = {
   jaPublicado?: boolean;
@@ -278,7 +279,8 @@ export default function PainelReunioes({
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [enviando, setEnviando] = useState(false);
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
+  const [erroLista, setErroLista] = useState("");
   const [sucesso, setSucesso] = useState("");
   const mostrarResultado = useResultadoPublicacao();
   const [mudou, setMudou] = useState(false);
@@ -304,15 +306,15 @@ export default function PainelReunioes({
 
   const carregar = useCallback(async () => {
     setCarregando(true);
-    setErro("");
     try {
       const itens = await requisitarTodasPaginasPainel<Record<string, unknown>>(
         "/api/reunioes?todos=1",
         ["reunioes"],
       );
       setItens(itens.map(normalizarReuniao));
+      setErroLista("");
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Erro inesperado ao carregar as reuniões.");
+      setErroLista(textoDoErro(falha, "Não foi possível carregar as reuniões."));
     } finally {
       setCarregando(false);
     }
@@ -394,9 +396,9 @@ export default function PainelReunioes({
     setCarregando(true);
     setErro("");
     try {
-      const resultado = await requisitarPainel<unknown>(
+      const resultado = await requisitar<unknown>(
         `/api/reunioes/${encodeURIComponent(String(item.id))}?todos=1`,
-      ).catch(() => ({ item }));
+      );
       const objeto = montarDetalheReuniao(resultado, item as unknown as Record<string, unknown>);
       const completo = normalizarReuniao(objeto);
       const {
@@ -424,7 +426,7 @@ export default function PainelReunioes({
       window.scrollTo({ top: 0, behavior: "smooth" });
       return true;
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível abrir a reunião.");
+      setErro(textoDoErro(falha, "Não foi possível abrir a reunião."));
     } finally {
       setCarregando(false);
     }
@@ -460,9 +462,10 @@ export default function PainelReunioes({
         ),
         documentosNovos,
       };
-      const { item } = await requisitarPainel<{ item: Reuniao }>("/api/reunioes", {
+      const { item } = await requisitar<{ item: Reuniao }>("/api/reunioes", {
         method: idEditando === null ? "POST" : "PUT",
         ...corpoJson(idEditando === null ? { dados } : { id: idEditando, dados }),
+        precisa: "item",
       });
       setMudou(false);
       setDocumentosNovos([]);
@@ -480,7 +483,7 @@ export default function PainelReunioes({
         );
       await carregar();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível salvar a reunião.");
+      setErro(textoDoErro(falha, "Não foi possível salvar a reunião."));
     } finally {
       setSalvando(false);
     }
@@ -509,15 +512,14 @@ export default function PainelReunioes({
     setSucesso("");
     try {
       if (acao === "cancelar")
-        await requisitarPainel("/api/reunioes", {
+        await requisitar("/api/reunioes", {
           method: "PUT",
           ...corpoJson({ id: item.id, dados: { situacao: "cancelada" } }),
         });
       else
-        await requisitarPainel(
-          `/api/reunioes?id=${encodeURIComponent(String(item.id))}&acao=${acao}`,
-          { method: "DELETE" },
-        );
+        await requisitar(`/api/reunioes?id=${encodeURIComponent(String(item.id))}&acao=${acao}`, {
+          method: "DELETE",
+        });
       setSucesso(
         acao === "arquivar"
           ? "Reunião arquivada."
@@ -528,7 +530,7 @@ export default function PainelReunioes({
       if (vaiPublicar) mostrarResultado(item.titulo);
       await carregar();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível concluir a ação.");
+      setErro(textoDoErro(falha, "Não foi possível concluir a ação."));
     } finally {
       setSalvando(false);
     }
@@ -551,14 +553,14 @@ export default function PainelReunioes({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel(
+      await requisitar(
         `/api/reunioes?entidade=${entidade}&id=${encodeURIComponent(String(item.id))}&acao=${acao}`,
         { method: "DELETE" },
       );
       setSucesso(item.jaPublicado ? "Registro arquivado." : "Rascunho excluído.");
       await recarregarDetalhes();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível remover o registro.");
+      setErro(textoDoErro(falha, "Não foi possível remover o registro."));
     } finally {
       setSalvando(false);
     }
@@ -566,9 +568,15 @@ export default function PainelReunioes({
 
   async function recarregarDetalhes() {
     if (!detalhes) return;
-    const resultado = await requisitarPainel<unknown>(
+    const resultado = await requisitar<unknown>(
       `/api/reunioes/${encodeURIComponent(String(detalhes.id))}?todos=1`,
-    );
+    ).catch(() => null);
+    if (!resultado) {
+      setErro(
+        "A alteração foi salva, mas não foi possível atualizar a tela. Reabra a reunião para conferir.",
+      );
+      return;
+    }
     setDetalhes(
       normalizarReuniao(
         montarDetalheReuniao(resultado, detalhes as unknown as Record<string, unknown>),
@@ -588,7 +596,7 @@ export default function PainelReunioes({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel("/api/reunioes", {
+      await requisitar("/api/reunioes", {
         method: documento.id ? "PUT" : "POST",
         ...corpoJson({
           entidade: "documentos",
@@ -603,7 +611,7 @@ export default function PainelReunioes({
       else setSucesso("Documento salvo com sucesso.");
       await recarregarDetalhes();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível salvar o documento.");
+      setErro(textoDoErro(falha, "Não foi possível salvar o documento."));
     } finally {
       setSalvando(false);
     }
@@ -629,7 +637,7 @@ export default function PainelReunioes({
         "Arquivo enviado como privado. Ao salvar, o servidor só liberará o acesso se a reunião e o documento estiverem autorizados para publicação.",
       );
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível enviar o arquivo.");
+      setErro(textoDoErro(falha, "Não foi possível enviar o arquivo."));
     } finally {
       setEnviando(false);
     }
@@ -656,7 +664,7 @@ export default function PainelReunioes({
         setMudou(true);
       }
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível enviar o anexo.");
+      setErro(textoDoErro(falha, "Não foi possível enviar o anexo."));
     } finally {
       setEnviando(false);
     }
@@ -680,7 +688,7 @@ export default function PainelReunioes({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel("/api/reunioes", {
+      await requisitar("/api/reunioes", {
         method: votacao.id ? "PUT" : "POST",
         ...corpoJson({
           entidade: "votacoes",
@@ -705,7 +713,7 @@ export default function PainelReunioes({
       else setSucesso("Votação salva com sucesso.");
       await recarregarDetalhes();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível salvar a votação.");
+      setErro(textoDoErro(falha, "Não foi possível salvar a votação."));
     } finally {
       setSalvando(false);
     }
@@ -724,7 +732,7 @@ export default function PainelReunioes({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel("/api/reunioes", {
+      await requisitar("/api/reunioes", {
         method: itemReuniao.id ? "PUT" : "POST",
         ...corpoJson({
           entidade: "itens",
@@ -739,9 +747,7 @@ export default function PainelReunioes({
       else setSucesso("Item da reunião salvo com sucesso.");
       await recarregarDetalhes();
     } catch (falha) {
-      setErro(
-        falha instanceof Error ? falha.message : "Não foi possível salvar o item da reunião.",
-      );
+      setErro(textoDoErro(falha, "Não foi possível salvar o item da reunião."));
     } finally {
       setSalvando(false);
     }
@@ -762,16 +768,14 @@ export default function PainelReunioes({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel("/api/reunioes", {
+      await requisitar("/api/reunioes", {
         method: "PUT",
         ...corpoJson({ acao: "gerar_presencas", id: idEditando, filtros: filtrosGeracao }),
       });
       setSucesso("Lista inicial de presença gerada. Agora revise e marque as situações.");
       await recarregarDetalhes();
     } catch (falha) {
-      setErro(
-        falha instanceof Error ? falha.message : "Não foi possível gerar a lista de presença.",
-      );
+      setErro(textoDoErro(falha, "Não foi possível gerar a lista de presença."));
     } finally {
       setSalvando(false);
     }
@@ -796,7 +800,7 @@ export default function PainelReunioes({
     setErro("");
     setSucesso("");
     try {
-      await requisitarPainel("/api/reunioes", {
+      await requisitar("/api/reunioes", {
         method: "POST",
         ...corpoJson({ entidade: "presencas", reuniaoId: idEditando, dados: presencaManual }),
       });
@@ -806,9 +810,7 @@ export default function PainelReunioes({
       else setSucesso("Membro adicionado à lista histórica de presença.");
       await recarregarDetalhes();
     } catch (falha) {
-      setErro(
-        falha instanceof Error ? falha.message : "Não foi possível adicionar o membro à presença.",
-      );
+      setErro(textoDoErro(falha, "Não foi possível adicionar o membro à presença."));
     } finally {
       setSalvando(false);
     }
@@ -837,7 +839,7 @@ export default function PainelReunioes({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel("/api/reunioes", {
+      await requisitar("/api/reunioes", {
         method: "PUT",
         ...corpoJson({ acao: "status_presencas", id: idEditando, ids, situacao }),
       });
@@ -846,7 +848,7 @@ export default function PainelReunioes({
       if (vaiPublicar) mostrarResultado(titulo);
       await recarregarDetalhes();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível atualizar as presenças.");
+      setErro(textoDoErro(falha, "Não foi possível atualizar as presenças."));
     } finally {
       setSalvando(false);
     }
@@ -877,7 +879,7 @@ export default function PainelReunioes({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel("/api/reunioes", {
+      await requisitar("/api/reunioes", {
         method: "PUT",
         ...corpoJson({ acao: "publicacao_presencas", id: idEditando, ids, publicado }),
       });
@@ -886,11 +888,7 @@ export default function PainelReunioes({
       else setSucesso("Visibilidade das presenças atualizada.");
       await recarregarDetalhes();
     } catch (falha) {
-      setErro(
-        falha instanceof Error
-          ? falha.message
-          : "Não foi possível alterar a publicação das presenças.",
-      );
+      setErro(textoDoErro(falha, "Não foi possível alterar a publicação das presenças."));
     } finally {
       setSalvando(false);
     }
@@ -984,7 +982,13 @@ export default function PainelReunioes({
         acao={formulario ? undefined : novo}
         nomeAcao="+ Nova reunião"
       />
-      <MensagensPainel erro={erro} sucesso={sucesso} />
+      <MensagensPainel
+        erro={erro}
+        sucesso={sucesso}
+        erroLista={formulario ? "" : erroLista}
+        tentarNovamente={() => void carregar()}
+        carregando={carregando}
+      />
       {formulario && idEditando !== null && (
         <ArquivoPublicacao area="reunioes" id={idEditando} cadastro={detalhes} />
       )}
@@ -1163,7 +1167,7 @@ export default function PainelReunioes({
               texto="Aguarde enquanto consultamos atas e listas de presença."
             />
           )}
-          {!carregando && !filtrados.length && (
+          {!carregando && !erroLista && !filtrados.length && (
             <EstadoVazio
               titulo={itens.length ? "Nenhuma reunião encontrada" : "Nenhuma reunião cadastrada"}
               texto={
@@ -1200,13 +1204,19 @@ export default function PainelReunioes({
                   </small>
                 </div>
                 <div className="pev-cartao__acoes">
-                  <button type="button" className="pev-botao" onClick={() => void editar(item)}>
+                  <button
+                    type="button"
+                    className="pev-botao"
+                    disabled={salvando}
+                    onClick={() => void editar(item)}
+                  >
                     Editar
                   </button>
                   {!item.arquivado && item.situacao !== "cancelada" && (
                     <button
                       type="button"
                       className="pev-botao"
+                      disabled={salvando}
                       onClick={() => void executarAcao(item, "cancelar")}
                     >
                       Cancelar reunião
@@ -1217,6 +1227,7 @@ export default function PainelReunioes({
                         <button
                           type="button"
                           className="pev-botao pev-botao--perigoso"
+                          disabled={salvando}
                           onClick={() => void executarAcao(item, "arquivar")}
                         >
                           Arquivar
@@ -1278,7 +1289,12 @@ function FormularioInformacoes({
             {idEditando === null ? "Cadastrar reunião" : formulario.titulo}
           </h2>
         </div>
-        <button type="button" className="pev-botao pev-botao--texto" onClick={fechar}>
+        <button
+          type="button"
+          className="pev-botao pev-botao--texto"
+          onClick={fechar}
+          disabled={salvando || enviando}
+        >
           Fechar
         </button>
       </div>
@@ -1518,7 +1534,12 @@ function FormularioInformacoes({
       </div>
       {mudou && <p className="pev-alteracoes">Há mudanças não salvas.</p>}
       <div className="pev-acoes-formulario">
-        <button type="button" className="pev-botao" onClick={fechar}>
+        <button
+          type="button"
+          className="pev-botao"
+          onClick={fechar}
+          disabled={salvando || enviando}
+        >
           Cancelar
         </button>
         <button
@@ -1708,6 +1729,7 @@ function PainelItens({
             type="button"
             className="pev-botao pev-botao--texto"
             onClick={() => setItem(null)}
+            disabled={salvando}
           >
             Fechar
           </button>
@@ -1775,7 +1797,12 @@ function PainelItens({
           </p>
         </div>
         <div className="pev-acoes-formulario">
-          <button type="button" className="pev-botao" onClick={() => setItem(null)}>
+          <button
+            type="button"
+            className="pev-botao"
+            onClick={() => setItem(null)}
+            disabled={salvando}
+          >
             Cancelar
           </button>
           <button type="submit" className="pev-botao pev-botao--primario" disabled={salvando}>
@@ -1870,6 +1897,7 @@ function PainelVotacoes({
             type="button"
             className="pev-botao pev-botao--texto"
             onClick={() => setVotacao(null)}
+            disabled={salvando}
           >
             Fechar
           </button>
@@ -2013,7 +2041,12 @@ function PainelVotacoes({
           <p>Não cadastre votos individuais. Somente totais e resultado geral serão publicados.</p>
         </div>
         <div className="pev-acoes-formulario">
-          <button type="button" className="pev-botao" onClick={() => setVotacao(null)}>
+          <button
+            type="button"
+            className="pev-botao"
+            onClick={() => setVotacao(null)}
+            disabled={salvando}
+          >
             Cancelar
           </button>
           <button type="submit" className="pev-botao pev-botao--primario" disabled={salvando}>
@@ -2117,6 +2150,7 @@ function PainelDocumentos({
             type="button"
             className="pev-botao pev-botao--texto"
             onClick={() => setDocumento(null)}
+            disabled={salvando || enviando}
           >
             Fechar
           </button>
@@ -2220,7 +2254,12 @@ function PainelDocumentos({
           </p>
         </div>
         <div className="pev-acoes-formulario">
-          <button type="button" className="pev-botao" onClick={() => setDocumento(null)}>
+          <button
+            type="button"
+            className="pev-botao"
+            onClick={() => setDocumento(null)}
+            disabled={salvando || enviando}
+          >
             Cancelar
           </button>
           <button
@@ -2363,6 +2402,7 @@ function PainelPresencas({
             type="button"
             className="pev-botao pev-botao--texto"
             onClick={fecharPresencaManual}
+            disabled={salvando}
           >
             Fechar
           </button>
@@ -2470,7 +2510,12 @@ function PainelPresencas({
           <p>Por padrão, o registro fica oculto. A publicação exige confirmação ao salvar.</p>
         </div>
         <div className="pev-acoes-formulario">
-          <button type="button" className="pev-botao" onClick={fecharPresencaManual}>
+          <button
+            type="button"
+            className="pev-botao"
+            onClick={fecharPresencaManual}
+            disabled={salvando}
+          >
             Cancelar
           </button>
           <button type="submit" className="pev-botao pev-botao--primario" disabled={salvando}>

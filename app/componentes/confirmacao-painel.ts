@@ -13,6 +13,7 @@ export function confirmarNoPainel(
     const anterior = document.activeElement;
     const dialogo = document.createElement("dialog");
     dialogo.className = "dialogo-anonimato";
+    dialogo.dataset.confirmacao = "";
     const cabecalho = document.createElement("h2");
     cabecalho.id = `confirmacao-${identificadorLocal()}`;
     cabecalho.textContent = titulo;

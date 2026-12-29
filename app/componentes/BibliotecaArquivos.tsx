@@ -3,6 +3,7 @@
 import ImagemPortal from "./ImagemPortal";
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
+import { foiCancelada, requisitar, textoDoErro } from "../lib/requisicao";
 
 export type ArquivoBiblioteca = {
   chave: string;
@@ -36,17 +37,18 @@ export function ListaBiblioteca({
   // carrega apenas os nomes e metadados disponíveis para a sessão da gestão
   useEffect(() => {
     const controle = new AbortController();
-    fetch("/api/arquivos", { cache: "no-store", signal: controle.signal })
-      .then(async (resposta) => {
-        const dados = await resposta.json().catch(() => null);
-        if (!resposta.ok || !dados)
-          throw new Error(dados?.erro || "Não foi possível carregar os arquivos.");
+    requisitar<{ itens: ArquivoBiblioteca[]; cursor: string | null }>("/api/arquivos", {
+      cache: "no-store",
+      signal: controle.signal,
+    })
+      .then((dados) => {
         setItens(dados.itens);
         setCursor(dados.cursor);
         setErro("");
       })
       .catch((falha) => {
-        if (falha.name !== "AbortError") setErro(falha.message);
+        if (!foiCancelada(falha))
+          setErro(textoDoErro(falha, "Não foi possível carregar os arquivos."));
       })
       .finally(() => {
         if (!controle.signal.aborted) setCarregando(false);
@@ -59,21 +61,17 @@ export function ListaBiblioteca({
     setCarregando(true);
     setErro("");
     try {
-      const resposta = await fetch(`/api/arquivos?cursor=${encodeURIComponent(cursor)}`, {
-        cache: "no-store",
-      });
-      const dados = await resposta.json().catch(() => null);
-      if (!resposta.ok || !dados)
-        throw new Error(dados?.erro || "Não foi possível carregar mais arquivos.");
+      const dados = await requisitar<{ itens: ArquivoBiblioteca[]; cursor: string | null }>(
+        `/api/arquivos?cursor=${encodeURIComponent(cursor)}`,
+        { cache: "no-store" },
+      );
       setItens((atuais) => [
         ...atuais,
-        ...dados.itens.filter(
-          (item: ArquivoBiblioteca) => !atuais.some((atual) => atual.chave === item.chave),
-        ),
+        ...dados.itens.filter((item) => !atuais.some((atual) => atual.chave === item.chave)),
       ]);
       setCursor(dados.cursor);
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Erro ao carregar arquivos.");
+      setErro(textoDoErro(falha, "Não foi possível carregar mais arquivos."));
     } finally {
       setCarregando(false);
     }

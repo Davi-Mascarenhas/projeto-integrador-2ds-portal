@@ -4,6 +4,7 @@ import { useState } from "react";
 import EscolherArquivo from "./BibliotecaArquivos";
 import FotoEquipe from "./FotoEquipe";
 import type { FotoChapa, LinkChapa } from "../conteudo/tipos";
+import { requisitar, textoDoErro } from "../lib/requisicao";
 
 // reúne os materiais opcionais sem deixar o cadastro principal comprido
 export default function CamposMidiaChapa({
@@ -35,12 +36,14 @@ export default function CamposMidiaChapa({
     try {
       const corpo = new FormData();
       corpo.append("arquivo", arquivo);
-      const resposta = await fetch("/api/arquivos", { method: "POST", body: corpo });
-      const dados = await resposta.json();
-      if (!resposta.ok) throw new Error(dados.erro || "Não foi possível enviar a foto.");
+      const dados = await requisitar<{ url: string }>("/api/arquivos", {
+        method: "POST",
+        body: corpo,
+        precisa: "url",
+      });
       foto(indice, { url: dados.url });
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível enviar a foto.");
+      setErro(textoDoErro(falha, "Não foi possível enviar a foto."));
     } finally {
       setEnviando(false);
       aoOcupar(false);

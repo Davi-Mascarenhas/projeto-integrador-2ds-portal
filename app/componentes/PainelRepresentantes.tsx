@@ -23,7 +23,6 @@ import {
   obterBooleano,
   obterNumero,
   obterTexto,
-  requisitarPainel,
   requisitarTodasPaginasPainel,
   turnosPainel,
   useAvisoMudancas,
@@ -37,6 +36,8 @@ import { nomesContatosRepresentante } from "../eventos/contatos-representante";
 import ArquivoAnual from "./ArquivoAnual";
 import { confirmarNoPainel, confirmarPublicacao } from "./confirmacao-painel";
 import { useResultadoPublicacao } from "./ResultadoPublicacao";
+import { useErro } from "./AvisoErro";
+import { requisitar, textoDoErro } from "../lib/requisicao";
 
 type Representante = {
   ano: number;
@@ -112,7 +113,8 @@ export default function PainelRepresentantes({
   const [encerramento, setEncerramento] = useState<Encerramento | null>(null);
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
+  const [erroLista, setErroLista] = useState("");
   const [sucesso, setSucesso] = useState("");
   const mostrarResultado = useResultadoPublicacao();
   const [mudou, setMudou] = useState(false);
@@ -128,22 +130,20 @@ export default function PainelRepresentantes({
 
   const carregar = useCallback(async () => {
     setCarregando(true);
-    setErro("");
     try {
       const [resultado, mapa] = await Promise.all([
         requisitarTodasPaginasPainel<Record<string, unknown>>("/api/representantes?todos=1", [
           "representantes",
         ]),
-        requisitarPainel<{ turmas: TurmaAtividadeMapaPublica[] }>("/api/mapa", {
+        requisitar<{ turmas: TurmaAtividadeMapaPublica[] }>("/api/mapa", {
           cache: "no-store",
         }),
       ]);
       setItens(resultado.map(normalizarRepresentante));
       setTurmasPublicadas(mapa.turmas);
+      setErroLista("");
     } catch (falha) {
-      setErro(
-        falha instanceof Error ? falha.message : "Erro inesperado ao carregar representantes.",
-      );
+      setErroLista(textoDoErro(falha, "Não foi possível carregar os representantes."));
     } finally {
       setCarregando(false);
     }
@@ -287,9 +287,10 @@ export default function PainelRepresentantes({
     setSucesso("");
     try {
       const dados = { ...formulario, nomeExibicao: formulario.nomeExibicao || formulario.nome };
-      const { item } = await requisitarPainel<{ item: Representante }>("/api/representantes", {
+      const { item } = await requisitar<{ item: Representante }>("/api/representantes", {
         method: idEditando === null ? "POST" : "PUT",
         ...corpoJson(idEditando === null ? { dados } : { id: idEditando, dados }),
+        precisa: "item",
       });
       setFormulario(null);
       setIdEditando(null);
@@ -302,7 +303,7 @@ export default function PainelRepresentantes({
       else setSucesso("Cadastro salvo fora do público.");
       await carregar();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível salvar o representante.");
+      setErro(textoDoErro(falha, "Não foi possível salvar o representante."));
     } finally {
       setSalvando(false);
     }
@@ -338,7 +339,7 @@ export default function PainelRepresentantes({
     setErro("");
     setSucesso("");
     try {
-      await requisitarPainel("/api/representantes", {
+      await requisitar("/api/representantes", {
         method: "PUT",
         ...corpoJson({
           id: item.id,
@@ -353,7 +354,7 @@ export default function PainelRepresentantes({
       setSucesso("Mandato encerrado. A vaga da turma está disponível para um novo cadastro.");
       await carregar();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível encerrar o mandato.");
+      setErro(textoDoErro(falha, "Não foi possível encerrar o mandato."));
     } finally {
       setSalvando(false);
     }
@@ -364,7 +365,7 @@ export default function PainelRepresentantes({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel("/api/representantes", {
+      await requisitar("/api/representantes", {
         method: "PUT",
         ...corpoJson({ id: item.id, dados: { ativo: true } }),
       });
@@ -375,7 +376,7 @@ export default function PainelRepresentantes({
       });
       await carregar();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível reativar o registro.");
+      setErro(textoDoErro(falha, "Não foi possível reativar o registro."));
     } finally {
       setSalvando(false);
     }
@@ -396,18 +397,21 @@ export default function PainelRepresentantes({
     setErro("");
     setSucesso("");
     try {
-      await requisitarPainel(
+      await requisitar(
         `/api/representantes?id=${encodeURIComponent(String(item.id))}&acao=excluir`,
         { method: "DELETE" },
       );
       setSucesso("Rascunho excluído.");
       await carregar();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível excluir o rascunho.");
+      setErro(textoDoErro(falha, "Não foi possível excluir o rascunho."));
     } finally {
       setSalvando(false);
     }
   }
+
+  // sem nenhuma lista carregada os totais seriam falsos
+  const semDados = Boolean(erroLista) && !itens.length;
 
   function exportarCsv() {
     const celula = (valor: string | number | boolean) => `"${String(valor).replaceAll('"', '""')}"`;
@@ -470,10 +474,16 @@ export default function PainelRepresentantes({
         rotulo="COMUNIDADE ESCOLAR"
         titulo="Representantes"
         descricao="Gerencie os mandatos e os contatos dos representantes de turma."
-        acao={formulario || encerramento ? undefined : () => novo()}
+        acao={formulario || encerramento || semDados ? undefined : () => novo()}
         nomeAcao="+ Cadastrar representante"
       />
-      <MensagensPainel erro={erro} sucesso={sucesso} />
+      <MensagensPainel
+        erro={erro}
+        sucesso={sucesso}
+        erroLista={formulario || encerramento ? "" : erroLista}
+        tentarNovamente={() => void carregar()}
+        carregando={carregando}
+      />
       {arquivoAberto && (
         <ArquivoAnual
           titulo="Representantes arquivados"
@@ -487,6 +497,8 @@ export default function PainelRepresentantes({
               observacao: item.observacaoPublica,
             }))}
           fechar={() => setArquivoAberto(false)}
+          erro={erroLista}
+          tentarNovamente={() => void carregar()}
         />
       )}
 
@@ -545,7 +557,12 @@ export default function PainelRepresentantes({
               <small>{idEditando === null ? "NOVO MANDATO" : "EDITANDO MANDATO"}</small>
               <h2>{idEditando === null ? "Cadastrar representante" : formulario.nome}</h2>
             </div>
-            <button type="button" className="pev-botao pev-botao--texto" onClick={fechar}>
+            <button
+              type="button"
+              className="pev-botao pev-botao--texto"
+              onClick={fechar}
+              disabled={salvando}
+            >
               Fechar
             </button>
           </div>
@@ -715,7 +732,7 @@ export default function PainelRepresentantes({
             </p>
           )}
           <div className="pev-acoes-formulario">
-            <button type="button" className="pev-botao" onClick={fechar}>
+            <button type="button" className="pev-botao" onClick={fechar} disabled={salvando}>
               Cancelar
             </button>
             <button type="submit" className="pev-botao pev-botao--primario" disabled={salvando}>
@@ -732,7 +749,11 @@ export default function PainelRepresentantes({
               aria-pressed={visao === "todos"}
               onClick={() => setVisao("todos")}
             >
-              <strong>{itens.filter((item) => item.ativo && mandatoVigenteEm(item)).length}</strong>
+              <strong>
+                {semDados
+                  ? "—"
+                  : itens.filter((item) => item.ativo && mandatoVigenteEm(item)).length}
+              </strong>
               <span>Mandatos ativos</span>
             </button>
             <button
@@ -740,7 +761,7 @@ export default function PainelRepresentantes({
               aria-pressed={visao === "duplicacoes"}
               onClick={() => setVisao("duplicacoes")}
             >
-              <strong>{chavesDuplicadas.size}</strong>
+              <strong>{semDados ? "—" : chavesDuplicadas.size}</strong>
               <span>Possíveis duplicações</span>
             </button>
             <button
@@ -748,7 +769,7 @@ export default function PainelRepresentantes({
               aria-pressed={visao === "sem-representante"}
               onClick={() => setVisao("sem-representante")}
             >
-              <strong>{semRepresentante.length}</strong>
+              <strong>{semDados ? "—" : semRepresentante.length}</strong>
               <span>Turmas sem titular</span>
             </button>
           </div>
@@ -814,16 +835,19 @@ export default function PainelRepresentantes({
             </div>
           )}
           {visao === "sem-representante" ? (
-            <ListaTurmasSemRepresentante
-              turmas={semRepresentante}
-              carregando={carregando}
-              cadastrar={novo}
-            />
+            semDados && !carregando ? null : (
+              <ListaTurmasSemRepresentante
+                turmas={semRepresentante}
+                carregando={carregando}
+                cadastrar={novo}
+              />
+            )
           ) : (
             <>
               <div className="pev-barra-resultados barra-representantes">
                 <p aria-live="polite">
-                  {filtrados.length} {filtrados.length === 1 ? "registro" : "registros"}
+                  {!semDados &&
+                    `${filtrados.length} ${filtrados.length === 1 ? "registro" : "registros"}`}
                 </p>
                 <div
                   className="acoes-lista-representantes"
@@ -853,7 +877,7 @@ export default function PainelRepresentantes({
                   texto="Aguarde enquanto consultamos os mandatos."
                 />
               )}
-              {!carregando && !filtrados.length && (
+              {!carregando && !erroLista && !filtrados.length && (
                 <EstadoVazio
                   titulo={
                     visao === "duplicacoes"

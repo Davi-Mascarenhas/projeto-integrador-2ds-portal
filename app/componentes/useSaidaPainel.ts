@@ -4,7 +4,7 @@ import { identificadorLocal } from "./identificador-local";
 
 // protege os links e o botão voltar enquanto há alterações no editor
 import { useEffect } from "react";
-import { confirmarSaida, autorizarNavegacaoPainel } from "./painel-eventos-comum";
+import { confirmarSaidaDoPainel, autorizarNavegacaoPainel } from "./painel-eventos-comum";
 
 export function useSaidaPainel(mudou: boolean) {
   useEffect(() => {
@@ -19,7 +19,11 @@ export function useSaidaPainel(mudou: boolean) {
 
     // retira a proteção sem disparar uma navegação do roteador para a mesma página
     function removerProtecao(continuar?: () => void) {
-      if (removendo) return;
+      // o envio pode terminar enquanto a confirmação está aberta
+      if (removendo) {
+        continuar?.();
+        return;
+      }
       removendo = true;
       saindo = true;
       document.removeEventListener("click", protegerLink, true);
@@ -65,7 +69,7 @@ export function useSaidaPainel(mudou: boolean) {
         return;
       evento.preventDefault();
       evento.stopImmediatePropagation();
-      if (!(await confirmarSaida(true))) return;
+      if (!(await confirmarSaidaDoPainel())) return;
       autorizarNavegacaoPainel();
       removerProtecao(() => window.location.assign(destino.href));
     }
@@ -81,7 +85,7 @@ export function useSaidaPainel(mudou: boolean) {
         return;
       evento.preventDefault();
       evento.stopImmediatePropagation();
-      if (!(await confirmarSaida(true))) return;
+      if (!(await confirmarSaidaDoPainel())) return;
       autorizarNavegacaoPainel();
       removerProtecao(() => formulario.submit());
     }
@@ -91,10 +95,10 @@ export function useSaidaPainel(mudou: boolean) {
       if (saindo) return;
       evento.stopImmediatePropagation();
       window.history.pushState(estadoGuardado, "", endereco);
-      if (!(await confirmarSaida(true))) return;
+      if (!(await confirmarSaidaDoPainel())) return;
       saindo = true;
       autorizarNavegacaoPainel();
-      window.history.go(-2);
+      window.history.go(removendo ? -1 : -2);
     }
     document.addEventListener("click", protegerLink, true);
     document.addEventListener("submit", protegerSaida, true);

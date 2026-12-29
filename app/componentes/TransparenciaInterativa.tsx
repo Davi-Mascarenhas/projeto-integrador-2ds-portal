@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useConteudoPublico } from "../conteudo/useConteudoPublico";
 // mostra o exercício atual da transparência
 import { anoDoPortal } from "../conteudo/periodos";
+import { EstadoErro } from "./EstadoConsultaPublica";
 
 // mostra os dados de transparência
 export default function TransparenciaInterativa() {
@@ -11,7 +12,7 @@ export default function TransparenciaInterativa() {
   const [filtro, setFiltro] = useState("todos");
   const ano = anoDoPortal();
   // busca os movimentos publicados
-  const { dados: doPeriodo, carregando, erro } = useConteudoPublico("movimentos", []);
+  const { dados: doPeriodo, carregando, erro, recarregar } = useConteudoPublico("movimentos", []);
   // prepara valores no formato brasileiro
   const formatarDinheiro = new Intl.NumberFormat("pt-BR", {
     style: "currency",
@@ -34,7 +35,7 @@ export default function TransparenciaInterativa() {
 
   // espera os registros do banco para não apresentar números antigos
   if (carregando) return <p role="status">Carregando as movimentações publicadas…</p>;
-  if (erro) return <p role="alert">{erro}</p>;
+  if (erro) return <EstadoErro mensagem={erro} tentarNovamente={recarregar} />;
 
   return (
     <>

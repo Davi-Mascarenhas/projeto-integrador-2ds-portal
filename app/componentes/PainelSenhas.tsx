@@ -15,6 +15,8 @@ import {
   titularDaSenha,
   type PedidoSenha,
 } from "../lib/regras-acesso";
+import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
+import { foiCancelada, requisitar, textoDoErro } from "../lib/requisicao";
 
 type Acesso = {
   id: number;
@@ -27,6 +29,7 @@ type Acesso = {
   atualizadoEm: string;
 };
 type Historico = { autor: string; acao: string; cargo: string; criadoEm: string };
+type ConsultaAcessos = { itens: Acesso[]; historico: Historico[]; acessoAtual: number };
 type Operacao = {
   tipo: "POST" | "PUT" | "DELETE";
   cargo: CargoPainel;
@@ -47,7 +50,10 @@ export default function PainelSenhas({
   const [historico, setHistorico] = useState<Historico[]>([]);
   const [acessoAtual, setAcessoAtual] = useState(0);
   const [busca, setBusca] = useState("");
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
+  const [erroLista, setErroLista] = useState("");
+  const [tentativa, setTentativa] = useState(0);
+  const [carregado, setCarregado] = useState(false);
   const [ocupado, setOcupado] = useState(false);
   const [operacao, setOperacao] = useState<Operacao | null>(null);
   const [etapa, setEtapa] = useState<"editar" | "revisar" | "resultado">("editar");
@@ -80,28 +86,27 @@ export default function PainelSenhas({
   const [mudou, setMudou] = useState(false);
   useAvisoMudancas(Boolean(mudou && operacao && etapa !== "resultado"), aoMudarEstadoSujo);
   async function carregar() {
-    const resposta = await fetch("/api/acessos", { cache: "no-store" });
-    const dados = await resposta.json();
-    if (!resposta.ok) throw new Error(dados.erro || "Não foi possível consultar os acessos.");
+    const dados = await requisitar<ConsultaAcessos>("/api/acessos", { cache: "no-store" });
     setItens(dados.itens);
     setHistorico(dados.historico);
     setAcessoAtual(dados.acessoAtual);
   }
   useEffect(() => {
     const controle = new AbortController();
-    fetch("/api/acessos", { cache: "no-store", signal: controle.signal })
-      .then(async (resposta) => {
-        const dados = await resposta.json();
-        if (!resposta.ok) throw new Error(dados.erro || "Não foi possível consultar os acessos.");
+    requisitar<ConsultaAcessos>("/api/acessos", { cache: "no-store", signal: controle.signal })
+      .then((dados) => {
+        setErroLista("");
+        setCarregado(true);
         setItens(dados.itens);
         setHistorico(dados.historico);
         setAcessoAtual(dados.acessoAtual);
       })
       .catch((falha) => {
-        if (falha.name !== "AbortError") setErro(falha.message);
+        if (!foiCancelada(falha))
+          setErroLista(textoDoErro(falha, "Não foi possível consultar os acessos."));
       });
     return () => controle.abort();
-  }, []);
+  }, [tentativa]);
   useEffect(() => {
     if (operacao) janela.current?.showModal();
   }, [operacao]);
@@ -149,7 +154,7 @@ export default function PainelSenhas({
     setOcupado(true);
     setErro("");
     try {
-      const resposta = await fetch("/api/acessos", {
+      const dados = await requisitar<{ senha?: string; sair?: boolean }>("/api/acessos", {
         method: operacao.tipo,
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -165,8 +170,6 @@ export default function PainelSenhas({
           confirmado: true,
         }),
       });
-      const dados = await resposta.json();
-      if (!resposta.ok) throw new Error(dados.erro || "Não foi possível alterar o acesso.");
       setSenhaGerada(dados.senha || "");
       setSenhaAtual("");
       setNovaSenha("");
@@ -182,7 +185,7 @@ export default function PainelSenhas({
           setErro("Operação salva. Atualize o painel para ver a lista."),
         );
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível salvar.");
+      setErro(textoDoErro(falha, "Não foi possível alterar o acesso."));
       setEtapa("editar");
     } finally {
       setOcupado(false);
@@ -207,11 +210,8 @@ export default function PainelSenhas({
           )}
         </div>
       </header>
-      {erro && !operacao && (
-        <p className="erro-painel" role="alert">
-          {erro}
-        </p>
-      )}
+      {!operacao && <AvisoErro texto={erro} />}
+      <AvisoLista texto={erroLista} tentarNovamente={() => setTentativa((valor) => valor + 1)} />
       {trocaGeral ? (
         <AprovacaoSenha
           aoConcluir={concluirPedido}
@@ -265,7 +265,7 @@ export default function PainelSenhas({
                     <button
                       type="button"
                       className="botao-secundario"
-                      onClick={() => void carregar().catch((erro) => setErro(erro.message))}
+                      onClick={() => setTentativa((valor) => valor + 1)}
                     >
                       Atualizar
                     </button>
@@ -278,129 +278,138 @@ export default function PainelSenhas({
       ) : (
         <>
           <AprovacaoSenha aoAbrir={() => abrirSenhas("troca")} revisao={revisao} />
-          <label className="busca-cargos">
-            Localizar cargo
-            <input
-              type="search"
-              value={busca}
-              onChange={(evento) => setBusca(evento.target.value)}
-              placeholder="Ex.: esporte, tesoureiro ou secretário"
-            />
-          </label>
-          <div className="grade-senhas">
-            {cargosPainel
-              .filter((cargo) =>
-                `${cargo.nome} ${cargo.descricao}`
-                  .toLocaleLowerCase("pt-BR")
-                  .includes(busca.toLocaleLowerCase("pt-BR")),
-              )
-              .map((cargo) => {
-                const acessos = itens.filter((item) => item.cargo === cargo.chave);
-                const maximo = cargo.chave === "geral" ? 3 : 2;
-                return (
-                  <article
-                    key={cargo.chave}
-                    className={cargo.chave === "geral" ? "cargo-geral" : ""}
-                  >
-                    <span className="rotulo-secao">
-                      {cargo.artigo} · {acessos.length}/{maximo} senhas
-                    </span>
-                    <h2>{cargo.nome}</h2>
-                    <p>{cargo.descricao}</p>
-                    {cargo.chave === "geral" && (
-                      <button
-                        type="button"
-                        className="pev-botao"
-                        onClick={() => abrirSenhas("troca")}
+          {!carregado && !erroLista && <p role="status">Carregando registros…</p>}
+          {carregado && (
+            <>
+              <label className="busca-cargos">
+                Localizar cargo
+                <input
+                  type="search"
+                  value={busca}
+                  onChange={(evento) => setBusca(evento.target.value)}
+                  placeholder="Ex.: esporte, tesoureiro ou secretário"
+                />
+              </label>
+              <div className="grade-senhas">
+                {cargosPainel
+                  .filter((cargo) =>
+                    `${cargo.nome} ${cargo.descricao}`
+                      .toLocaleLowerCase("pt-BR")
+                      .includes(busca.toLocaleLowerCase("pt-BR")),
+                  )
+                  .map((cargo) => {
+                    const acessos = itens.filter((item) => item.cargo === cargo.chave);
+                    const maximo = cargo.chave === "geral" ? 3 : 2;
+                    return (
+                      <article
+                        key={cargo.chave}
+                        className={cargo.chave === "geral" ? "cargo-geral" : ""}
                       >
-                        Senha do administrador
-                      </button>
-                    )}
-                    {cargosAprovadores.includes(cargo.chave) && (
-                      <p>
-                        O titular da primeira vaga define sua senha pessoal e participa da aprovação
-                        da senha geral.
-                      </p>
-                    )}
-                    {acessos.map((item) => (
-                      <div className="senha-cadastrada" key={item.id}>
-                        <strong>
-                          {item.nome}
-                          {item.id === acessoAtual ? " · seu acesso" : ""}
-                        </strong>
-                        <small>
-                          Login: {item.login}
-                          {item.loginAmbiente ? " · definido na configuração" : ""}
-                        </small>
-                        <small>
-                          {titularDaSenha(item.cargo, item.vaga)
-                            ? item.provisoria
-                              ? "Titular · aguarda senha pessoal"
-                              : "Titular · pode aprovar"
-                            : `Senha ${item.vaga} · protegida, não pode ser consultada`}
-                        </small>
-                        <div>
-                          {(item.cargo !== "geral" || item.id !== acessoAtual) && (
-                            <button
-                              type="button"
-                              disabled={
-                                !prontos &&
-                                (item.cargo === "geral" ||
-                                  (titularDaSenha(item.cargo, item.vaga) && !item.provisoria))
-                              }
-                              onClick={() => abrir("PUT", cargo, item)}
-                            >
-                              {item.cargo === "geral"
-                                ? "Solicitar troca de senha"
-                                : item.provisoria
-                                  ? "Reemitir senha provisória"
-                                  : titularDaSenha(item.cargo, item.vaga)
-                                    ? "Solicitar alteração do titular"
-                                    : "Editar login e senha"}
-                            </button>
-                          )}
-                          {!item.loginAmbiente && !titularDaSenha(item.cargo, item.vaga) && (
-                            <button
-                              type="button"
-                              onClick={() => abrir("DELETE", cargo, item)}
-                              disabled={
-                                cargo.chave === "geral" && (!prontos || acessos.length === 1)
-                              }
-                            >
-                              {cargo.chave === "geral" ? "Solicitar revogação" : "Revogar acesso"}
-                            </button>
-                          )}
-                        </div>
-                      </div>
+                        <span className="rotulo-secao">
+                          {cargo.artigo} · {acessos.length}/{maximo} senhas
+                        </span>
+                        <h2>{cargo.nome}</h2>
+                        <p>{cargo.descricao}</p>
+                        {cargo.chave === "geral" && (
+                          <button
+                            type="button"
+                            className="pev-botao"
+                            onClick={() => abrirSenhas("troca")}
+                          >
+                            Senha do administrador
+                          </button>
+                        )}
+                        {cargosAprovadores.includes(cargo.chave) && (
+                          <p>
+                            O titular da primeira vaga define sua senha pessoal e participa da
+                            aprovação da senha geral.
+                          </p>
+                        )}
+                        {acessos.map((item) => (
+                          <div className="senha-cadastrada" key={item.id}>
+                            <strong>
+                              {item.nome}
+                              {item.id === acessoAtual ? " · seu acesso" : ""}
+                            </strong>
+                            <small>
+                              Login: {item.login}
+                              {item.loginAmbiente ? " · definido na configuração" : ""}
+                            </small>
+                            <small>
+                              {titularDaSenha(item.cargo, item.vaga)
+                                ? item.provisoria
+                                  ? "Titular · aguarda senha pessoal"
+                                  : "Titular · pode aprovar"
+                                : `Senha ${item.vaga} · protegida, não pode ser consultada`}
+                            </small>
+                            <div>
+                              {(item.cargo !== "geral" || item.id !== acessoAtual) && (
+                                <button
+                                  type="button"
+                                  disabled={
+                                    !prontos &&
+                                    (item.cargo === "geral" ||
+                                      (titularDaSenha(item.cargo, item.vaga) && !item.provisoria))
+                                  }
+                                  onClick={() => abrir("PUT", cargo, item)}
+                                >
+                                  {item.cargo === "geral"
+                                    ? "Solicitar troca de senha"
+                                    : item.provisoria
+                                      ? "Reemitir senha provisória"
+                                      : titularDaSenha(item.cargo, item.vaga)
+                                        ? "Solicitar alteração do titular"
+                                        : "Editar login e senha"}
+                                </button>
+                              )}
+                              {!item.loginAmbiente && !titularDaSenha(item.cargo, item.vaga) && (
+                                <button
+                                  type="button"
+                                  onClick={() => abrir("DELETE", cargo, item)}
+                                  disabled={
+                                    cargo.chave === "geral" && (!prontos || acessos.length === 1)
+                                  }
+                                >
+                                  {cargo.chave === "geral"
+                                    ? "Solicitar revogação"
+                                    : "Revogar acesso"}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        ))}
+                        <button
+                          type="button"
+                          className="pev-botao"
+                          disabled={
+                            acessos.length >= maximo || (cargo.chave === "geral" && !prontos)
+                          }
+                          onClick={() => abrir("POST", cargo)}
+                        >
+                          {cargo.chave === "geral" ? "Solicitar novo acesso geral" : "Criar senha"}
+                        </button>
+                      </article>
+                    );
+                  })}
+              </div>
+              <details className="historico-senhas">
+                <summary>Últimas alterações de acesso</summary>
+                {historico.length ? (
+                  <ul>
+                    {historico.map((item, indice) => (
+                      <li key={indice}>
+                        {item.autor} {item.acao} ·{" "}
+                        {cargosPainel.find((cargo) => cargo.chave === item.cargo)?.nome} ·{" "}
+                        {item.criadoEm}
+                      </li>
                     ))}
-                    <button
-                      type="button"
-                      className="pev-botao"
-                      disabled={acessos.length >= maximo || (cargo.chave === "geral" && !prontos)}
-                      onClick={() => abrir("POST", cargo)}
-                    >
-                      {cargo.chave === "geral" ? "Solicitar novo acesso geral" : "Criar senha"}
-                    </button>
-                  </article>
-                );
-              })}
-          </div>
-          <details className="historico-senhas">
-            <summary>Últimas alterações de acesso</summary>
-            {historico.length ? (
-              <ul>
-                {historico.map((item, indice) => (
-                  <li key={indice}>
-                    {item.autor} {item.acao} ·{" "}
-                    {cargosPainel.find((cargo) => cargo.chave === item.cargo)?.nome} ·{" "}
-                    {item.criadoEm}
-                  </li>
-                ))}
-              </ul>
-            ) : (
-              <p>Nenhuma alteração registrada ainda.</p>
-            )}
-          </details>
+                  </ul>
+                ) : (
+                  <p>Nenhuma alteração registrada ainda.</p>
+                )}
+              </details>
+            </>
+          )}
         </>
       )}
       {operacao && (
@@ -430,11 +439,7 @@ export default function PainelSenhas({
                       ? "Trocar senha"
                       : "Criar senha"}
           </h2>
-          {erro && (
-            <p role="alert" className="erro-painel">
-              {erro}
-            </p>
-          )}
+          <AvisoErro texto={erro} />
           {etapa === "editar" ? (
             <form
               onChangeCapture={() => setMudou(true)}

@@ -3,6 +3,8 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { anoDoPortal } from "../conteudo/periodos";
+import AvisoErro, { useErro } from "./AvisoErro";
+import { requisitar, textoDoErro } from "../lib/requisicao";
 
 // mantém o ano atual como padrão e pede a senha geral para preparar o próximo
 export default function PeriodoGestao({
@@ -62,7 +64,7 @@ function ConfirmarAno({
   const janela = useRef<HTMLDialogElement>(null);
   const titulo = useId();
   const [senha, setSenha] = useState("");
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
   const [ocupado, setOcupado] = useState(false);
   useEffect(() => {
     const elemento = janela.current!;
@@ -73,17 +75,15 @@ function ConfirmarAno({
     setOcupado(true);
     setErro("");
     try {
-      const resposta = await fetch("/api/equipe/proximo-ano", {
+      const dados = await requisitar<{ ano: number }>("/api/equipe/proximo-ano", {
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ senha }),
       });
-      const dados = await resposta.json();
-      if (!resposta.ok) throw new Error(dados.erro || "Não foi possível confirmar.");
-      if (dados.ano !== ano) throw new Error("O ano mudou. Feche e abra o cadastro novamente.");
-      confirmar(senha);
+      if (dados.ano === ano) confirmar(senha);
+      else setErro("O ano mudou. Feche e abra o cadastro novamente.");
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível confirmar.");
+      setErro(textoDoErro(falha, "Não foi possível confirmar."));
     } finally {
       setOcupado(false);
     }
@@ -123,11 +123,7 @@ function ConfirmarAno({
             disabled={ocupado}
           />
         </label>
-        {erro && (
-          <p className="erro-painel" role="alert">
-            {erro}
-          </p>
-        )}
+        <AvisoErro texto={erro} />
         <div className="acoes-dialogo-anonimato">
           <button type="button" className="botao-secundario" onClick={fechar} disabled={ocupado}>
             Cancelar

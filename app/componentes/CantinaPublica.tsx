@@ -13,6 +13,7 @@ import {
 } from "../servicos/calendario";
 import { nomesModulos, type ModulosPortal, type ItemCardapio } from "../servicos/tipos";
 import SeletorAno from "./SeletorAno";
+import { EstadoErro } from "./EstadoConsultaPublica";
 
 export default function CantinaPublica({ modulos }: { modulos: ModulosPortal }) {
   const setores = (["merenda", "apmf", "gecep", "robotica"] as const).filter(
@@ -21,7 +22,7 @@ export default function CantinaPublica({ modulos }: { modulos: ModulosPortal }) 
   const [setor, setSetor] = useState<string>(setores[0] || "");
   const [data, setData] = useState(hojeNoParana());
   const [turno, setTurno] = useState("");
-  const { dados, carregando, erro } = useConteudoPublico("cardapios", []);
+  const { dados, carregando, erro, recarregar } = useConteudoPublico("cardapios", []);
   const itens = dados.filter(
     (item) =>
       item.categoria === setor && (!turno || item.turno === "todos" || item.turno === turno),
@@ -100,13 +101,9 @@ export default function CantinaPublica({ modulos }: { modulos: ModulosPortal }) 
             alterar={mudarAno}
             aceitarTodos={false}
           />
-          {erro && (
-            <p className="erro-painel" role="alert">
-              {erro}
-            </p>
-          )}
+          {erro && !carregando && <EstadoErro mensagem={erro} tentarNovamente={recarregar} />}
           {carregando && <p role="status">Carregando cardápio…</p>}
-          {setor === "merenda" ? (
+          {erro ? null : setor === "merenda" ? (
             <>
               <div className="semana-cantina">
                 <button

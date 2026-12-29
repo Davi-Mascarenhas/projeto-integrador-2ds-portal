@@ -5,6 +5,8 @@ import { useEffect, useRef, useState } from "react";
 import { cargosPainel, type CargoPainel, type RecursoPainel } from "../lib/cargos";
 import { confirmarSaida, useAvisoMudancas, type AoMudarEstadoSujo } from "./painel-eventos-comum";
 import "./painel-cargos.css";
+import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
+import { foiCancelada, requisitar, textoDoErro } from "../lib/requisicao";
 
 type CargoConfigurado = CargoPainel & { personalizado: boolean; protegido: boolean };
 type Menu = { chave: RecursoPainel; nome: string };
@@ -39,7 +41,9 @@ export default function PainelCargos({
   const [busca, setBusca] = useState("");
   const [editando, setEditando] = useState<CargoConfigurado | null>(null);
   const [escolhas, setEscolhas] = useState<Escolhas>({});
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
+  const [erroLista, setErroLista] = useState("");
+  const [tentativa, setTentativa] = useState(0);
   const [sucesso, setSucesso] = useState("");
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
@@ -56,21 +60,21 @@ export default function PainelCargos({
   // carrega os acessos efetivos e os nomes dos menus disponíveis
   useEffect(() => {
     const controle = new AbortController();
-    fetch("/api/cargos", { cache: "no-store", signal: controle.signal })
-      .then(async (resposta) => {
-        const dados = (await resposta.json()) as Consulta;
-        if (!resposta.ok) throw new Error(dados.erro || "Não foi possível carregar os cargos.");
+    requisitar<Consulta>("/api/cargos", { cache: "no-store", signal: controle.signal })
+      .then((dados) => {
+        setErroLista("");
         setItens(dados.itens);
         setMenus(dados.menus.filter((menu) => menu.chave !== "geral"));
       })
       .catch((falha) => {
-        if (falha.name !== "AbortError") setErro(falha.message);
+        if (!foiCancelada(falha))
+          setErroLista(textoDoErro(falha, "Não foi possível carregar os cargos."));
       })
       .finally(() => {
         if (!controle.signal.aborted) setCarregando(false);
       });
     return () => controle.abort();
-  }, []);
+  }, [tentativa]);
 
   // mantém a senha apenas durante a revisão no popup do site
   useEffect(() => {
@@ -121,7 +125,7 @@ export default function PainelCargos({
     setSalvando(true);
     setErro("");
     try {
-      const resposta = await fetch("/api/cargos", {
+      await requisitar("/api/cargos", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -137,15 +141,16 @@ export default function PainelCargos({
           confirmado: true,
         }),
       });
-      const resultado = await resposta.json();
-      if (!resposta.ok) throw new Error(resultado.erro || "Não foi possível salvar os acessos.");
-      const consulta = await fetch("/api/cargos", { cache: "no-store" });
-      const dados = (await consulta.json()) as Consulta;
-      if (!consulta.ok)
-        throw new Error(
-          dados.erro ||
-            "Os acessos foram salvos, mas não foi possível atualizar a lista. Reabra este menu para conferir.",
+      const dados = await requisitar<Consulta>("/api/cargos", { cache: "no-store" }).catch(
+        () => null,
+      );
+      if (!dados) {
+        setErro(
+          "Os acessos foram salvos, mas não foi possível atualizar a lista. Reabra este menu para conferir.",
         );
+        setSenhaAtual("");
+        return;
+      }
       setItens(dados.itens);
       setMenus(dados.menus.filter((menu) => menu.chave !== "geral"));
       setSucesso(
@@ -156,7 +161,7 @@ export default function PainelCargos({
       setEditando(null);
       setEscolhas({});
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível salvar os acessos.");
+      setErro(textoDoErro(falha, "Não foi possível salvar os acessos."));
       setSenhaAtual("");
     } finally {
       setSalvando(false);
@@ -187,10 +192,16 @@ export default function PainelCargos({
           </p>
         </div>
       </header>
-      {erro && !revisao && (
-        <p role="alert" className="erro-painel">
-          {erro}
-        </p>
+      {!revisao && <AvisoErro texto={erro} />}
+      {!editando && (
+        <AvisoLista
+          texto={erroLista}
+          ocupado={carregando}
+          tentarNovamente={() => {
+            setCarregando(true);
+            setTentativa((valor) => valor + 1);
+          }}
+        />
       )}
       {sucesso && (
         <p role="status" className="sucesso-painel">
@@ -215,10 +226,12 @@ export default function PainelCargos({
           {carregando ? (
             <p role="status">Carregando cargos...</p>
           ) : (
-            <p className="cargos-total">
-              {encontrados.length}{" "}
-              {encontrados.length === 1 ? "cargo encontrado" : "cargos encontrados"}
-            </p>
+            !erroLista && (
+              <p className="cargos-total">
+                {encontrados.length}{" "}
+                {encontrados.length === 1 ? "cargo encontrado" : "cargos encontrados"}
+              </p>
+            )
           )}
           <div className="cargos-grade">
             {encontrados.map((cargo) => {
@@ -267,7 +280,9 @@ export default function PainelCargos({
               );
             })}
           </div>
-          {!carregando && !encontrados.length && <p>Nenhum cargo encontrado. Altere a busca.</p>}
+          {!carregando && !erroLista && !encontrados.length && (
+            <p>Nenhum cargo encontrado. Altere a busca.</p>
+          )}
         </>
       ) : (
         <div className="cargos-editor">
@@ -371,11 +386,7 @@ export default function PainelCargos({
             </p>
           </>
         )}
-        {erro && (
-          <p role="alert" className="erro-painel">
-            {erro}
-          </p>
-        )}
+        {revisao && <AvisoErro texto={erro} />}
         <form
           onSubmit={(evento) => {
             evento.preventDefault();

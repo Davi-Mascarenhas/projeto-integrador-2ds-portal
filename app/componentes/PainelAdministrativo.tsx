@@ -60,6 +60,10 @@ import { contatosDoMembro, type ContatoEquipe } from "../conteudo/contatos-equip
 import { apresentacaoMembro, cargoDaFicha } from "../lib/equipe";
 import { enquadramentoDaFoto, enquadramentoInicial } from "../conteudo/foto-equipe";
 import { confirmarSaida, useAvisoMudancas } from "./painel-eventos-comum";
+import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
+import SessaoEncerrada from "./SessaoEncerrada";
+import { enviando } from "../lib/envios";
+import { requisitar, textoDoErro } from "../lib/requisicao";
 
 // define os valores aceitos nos campos
 type ValorCampo = string | number | boolean;
@@ -134,7 +138,12 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   // controla o carregamento
   const [carregando, setCarregando] = useState(true);
   // guarda a mensagem de erro
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
+  // separa a falha da lista para uma ação não esconder o aviso
+  const [erroLista, setErroLista] = useState("");
+  const [tentativa, setTentativa] = useState(0);
+  // mostra qual registro está sendo alterado na lista
+  const [acaoLista, setAcaoLista] = useState<{ id: number; excluir: boolean } | null>(null);
   // guarda os campos do formulário
   const [formulario, setFormulario] = useState<Record<string, ValorCampo> | null>(null);
   const [contatosEquipe, setContatosEquipe] = useState<ContatoEquipe[]>([]);
@@ -154,6 +163,18 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
 
   const estadoSujo = conteudoSujo || painelFilhoSujo;
   useAvisoMudancas(estadoSujo);
+
+  // mantém a janela aberta enquanto o envio não termina
+  useEffect(() => {
+    function segurarEsc(evento: KeyboardEvent) {
+      if (evento.key !== "Escape" || !enviando()) return;
+      // os avisos abertos por cima continuam fechando
+      const alvo = evento.target instanceof Element ? evento.target : null;
+      if (!alvo?.closest("[data-confirmacao], .dialogo-sessao")) evento.preventDefault();
+    }
+    document.addEventListener("keydown", segurarEsc, true);
+    return () => document.removeEventListener("keydown", segurarEsc, true);
+  }, []);
 
   // escolhe a configuração da seção
   const configuracao = configuracaoPainel[tipo];
@@ -175,15 +196,15 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     // evita atualizar a tela depois de sair
     let ativo = true;
     // consulta todos os registros do tipo
-    fetch(`/api/conteudo?tipo=${tipo}&todos=1`)
-      .then(async (resposta) => {
-        // lê e ordena os registros recebidos
-        const dados = (await resposta.json()) as { itens?: RegistroConteudo[]; erro?: string };
-        if (!resposta.ok) throw new Error(dados.erro || "Não foi possível carregar os registros.");
-        if (ativo) setItens(ordenarRegistrosMaisRecentes(dados.itens ?? []));
+    requisitar<{ itens?: RegistroConteudo[] }>(`/api/conteudo?tipo=${tipo}&todos=1`)
+      .then((dados) => {
+        if (!ativo) return;
+        setItens(ordenarRegistrosMaisRecentes(dados.itens ?? []));
+        setErroLista("");
       })
       .catch(
-        (falha) => ativo && setErro(falha instanceof Error ? falha.message : "Erro inesperado."),
+        (falha) =>
+          ativo && setErroLista(textoDoErro(falha, "Não foi possível carregar os registros.")),
       )
       .finally(() => ativo && setCarregando(false));
     return () => {
@@ -200,6 +221,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     secaoServico,
     mapaAberto,
     mensagensAbertas,
+    tentativa,
   ]);
 
   // no celular o conteúdo fica abaixo do menu; leva a tela até o título sem alterar o foco
@@ -231,6 +253,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     if (!(await prepararTroca())) return;
     setCarregando(true);
     setErro("");
+    setErroLista("");
     setMensagensAbertas(false);
     setMapaAberto(false);
     setSecaoEventos(null);
@@ -455,7 +478,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
           : tipo === "chapas"
             ? { ...formulario, fotos: fotosChapa, links: linksChapa }
             : formulario;
-      const resposta = await fetch("/api/conteudo", {
+      const resultado = await requisitar<{ item?: RegistroConteudo }>("/api/conteudo", {
         method: idEditando ? "PUT" : "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({
@@ -466,10 +489,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
           senhaProximaGestao,
         }),
       });
-      // lê o registro salvo
-      const resultado = (await resposta.json()) as { item?: RegistroConteudo; erro?: string };
-      if (!resposta.ok || !resultado.item)
-        throw new Error(resultado.erro || "Não foi possível salvar.");
+      if (!resultado.item) throw new Error("resposta sem o registro");
       // atualiza e reordena a lista na tela
       setItens((atuais) =>
         ordenarRegistrosMaisRecentes(
@@ -507,7 +527,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
         } else mostrarResultado(resultado.item.titulo);
       }
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Erro inesperado.");
+      setErro(textoDoErro(falha, "Não foi possível salvar."));
     } finally {
       setSalvando(false);
     }
@@ -516,6 +536,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   // exclui um registro após confirmação
   async function excluir(item: RegistroConteudo) {
     if (
+      salvando ||
       !(await confirmarNoPainel(
         "Excluir registro?",
         `Excluir “${item.titulo}”? Esta ação não pode ser desfeita.`,
@@ -524,14 +545,24 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
       ))
     )
       return;
-    const resposta = await fetch(`/api/conteudo?id=${item.id}`, { method: "DELETE" });
-    if (resposta.ok) setItens((atuais) => atuais.filter((registro) => registro.id !== item.id));
-    else setErro("Não foi possível excluir o registro.");
+    setSalvando(true);
+    setAcaoLista({ id: item.id, excluir: true });
+    setErro("");
+    try {
+      await requisitar(`/api/conteudo?id=${item.id}`, { method: "DELETE" });
+      setItens((atuais) => atuais.filter((registro) => registro.id !== item.id));
+    } catch (falha) {
+      setErro(textoDoErro(falha, "Não foi possível excluir o registro."));
+    } finally {
+      setSalvando(false);
+      setAcaoLista(null);
+    }
   }
 
   // retira a publicação do portal e mantém o registro na lista
   async function arquivar(item: RegistroConteudo) {
     if (
+      salvando ||
       !(await confirmarNoPainel(
         "Arquivar registro?",
         `“${item.titulo}” sairá do portal e continuará guardado no painel.`,
@@ -540,24 +571,25 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
       ))
     )
       return;
+    setSalvando(true);
+    setAcaoLista({ id: item.id, excluir: false });
     setErro("");
     try {
-      const resposta = await fetch("/api/conteudo", {
+      const resultado = await requisitar<{ item?: RegistroConteudo }>("/api/conteudo", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id: item.id, acao: "arquivar" }),
       });
-      const resultado = (await resposta.json()) as { item?: RegistroConteudo; erro?: string };
-      if (!resposta.ok || !resultado.item)
-        throw new Error(resultado.erro || "Não foi possível tirar o registro do público.");
+      if (!resultado.item) throw new Error("resposta sem o registro");
       const atualizado = resultado.item;
       setItens((atuais) =>
         atuais.map((registro) => (registro.id === atualizado.id ? atualizado : registro)),
       );
     } catch (falha) {
-      setErro(
-        falha instanceof Error ? falha.message : "Não foi possível tirar o registro do público.",
-      );
+      setErro(textoDoErro(falha, "Não foi possível tirar o registro do público."));
+    } finally {
+      setSalvando(false);
+      setAcaoLista(null);
     }
   }
 
@@ -570,13 +602,14 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     dados.append("arquivo", arquivo);
     try {
       // envia o arquivo para o servidor
-      const resposta = await fetch("/api/arquivos", { method: "POST", body: dados });
-      const resultado = (await resposta.json()) as { url?: string; erro?: string };
-      if (!resposta.ok || !resultado.url)
-        throw new Error(resultado.erro || "Não foi possível enviar o arquivo.");
+      const resultado = await requisitar<{ url?: string }>("/api/arquivos", {
+        method: "POST",
+        body: dados,
+      });
+      if (!resultado.url) throw new Error("resposta sem o endereço");
       await mudarFormulario(campo, resultado.url);
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Erro ao enviar arquivo.");
+      setErro(textoDoErro(falha, "Não foi possível enviar o arquivo."));
     } finally {
       setSalvando(false);
     }
@@ -599,6 +632,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   }
 
   async function fecharFormulario() {
+    if (salvando) return;
     if (tipo === "noticias" && conteudoSujo) {
       setCancelarNoticia(true);
       return;
@@ -666,6 +700,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   );
   return (
     <div className="painel-administrativo">
+      <SessaoEncerrada />
       {!senhasAbertas && (usuario.titular || usuario.cargo === "geral") && (
         <AprovacaoSenha provisoria={usuario.provisoria} aoAbrir={() => abrirSenhas("troca")} />
       )}
@@ -1046,10 +1081,16 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
             </header>
 
             {/* aviso de erro */}
-            {erro && (
-              <p className="erro-painel" role="alert">
-                {erro}
-              </p>
+            <AvisoErro texto={erro} />
+            {!formulario && (tipo !== "documentos" || abaDocumentos === "publicacoes") && (
+              <AvisoLista
+                texto={erroLista}
+                ocupado={carregando}
+                tentarNovamente={() => {
+                  setCarregando(true);
+                  setTentativa((valor) => valor + 1);
+                }}
+              />
             )}
 
             {!formulario && tiposComAno.includes(tipo) && (
@@ -1150,7 +1191,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                       {idEditando ? "Atualizar" : "Adicionar"} {configuracao.singular}
                     </h2>
                   </div>
-                  <button type="button" onClick={fecharFormulario}>
+                  <button type="button" onClick={fecharFormulario} disabled={salvando}>
                     Fechar
                   </button>
                 </div>
@@ -1292,7 +1333,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                 )}
                 {/* botões do formulário */}
                 <div className="acoes-formulario-painel">
-                  <button type="button" onClick={fecharFormulario}>
+                  <button type="button" onClick={fecharFormulario} disabled={salvando}>
                     Cancelar
                   </button>
                   {tipo === "noticias" && !noticiaJaPublicada && (
@@ -1323,7 +1364,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
               <div className="lista-painel">
                 {/* estados da lista */}
                 {carregando && <p>Carregando registros...</p>}
-                {!carregando && !itensDoPeriodo.length && (
+                {!carregando && !erroLista && !itensDoPeriodo.length && (
                   <div className="vazio-painel">
                     <strong>Nenhum registro</strong>
                     <p>
@@ -1354,18 +1395,36 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                         <p>Atualizado em {formatarData(item.atualizadoEm)}</p>
                       </div>
                       <div className="acoes-item-painel">
-                        <button type="button" onClick={() => editarRegistro(item)}>
+                        <button
+                          type="button"
+                          disabled={salvando}
+                          onClick={() => editarRegistro(item)}
+                        >
                           Editar
                         </button>
                         {item.publicado && (
-                          <button type="button" onClick={() => void arquivar(item)}>
-                            Arquivar
+                          <button
+                            type="button"
+                            disabled={salvando}
+                            onClick={() => void arquivar(item)}
+                          >
+                            {acaoLista?.id === item.id && !acaoLista.excluir
+                              ? "Arquivando…"
+                              : "Arquivar"}
                           </button>
                         )}
                         {((!item.jaPublicado && !item.publicado) ||
                           tiposConteudoRemoviveis.includes(item.tipo)) && (
-                          <button type="button" onClick={() => void excluir(item)}>
-                            {item.jaPublicado || item.publicado ? "Excluir" : "Excluir rascunho"}
+                          <button
+                            type="button"
+                            disabled={salvando}
+                            onClick={() => void excluir(item)}
+                          >
+                            {acaoLista?.id === item.id && acaoLista.excluir
+                              ? "Excluindo…"
+                              : item.jaPublicado || item.publicado
+                                ? "Excluir"
+                                : "Excluir rascunho"}
                           </button>
                         )}
                       </div>

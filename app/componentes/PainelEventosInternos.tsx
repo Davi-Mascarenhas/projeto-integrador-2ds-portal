@@ -36,7 +36,6 @@ import {
   normalizarBusca,
   obterBooleano,
   obterTexto,
-  requisitarPainel,
   requisitarTodasPaginasPainel,
   statusLegivel,
   turnosPainel,
@@ -44,6 +43,8 @@ import {
   type AoMudarEstadoSujo,
   type Identificador,
 } from "./painel-eventos-comum";
+import AvisoErro, { useErro } from "./AvisoErro";
+import { requisitar, textoDoErro } from "../lib/requisicao";
 
 type EventoInterno = {
   areaResponsavel: string;
@@ -141,7 +142,8 @@ export default function PainelEventosInternos({
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [enviando, setEnviando] = useState("");
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
+  const [erroLista, setErroLista] = useState("");
   const [sucesso, setSucesso] = useState("");
   const mostrarResultado = useResultadoPublicacao();
   const [mudou, setMudou] = useState(false);
@@ -162,15 +164,15 @@ export default function PainelEventosInternos({
 
   const carregar = useCallback(async () => {
     setCarregando(true);
-    setErro("");
     try {
       const itens = await requisitarTodasPaginasPainel<Record<string, unknown>>(
         "/api/eventos?todos=1",
         ["eventos", "eventosInternos"],
       );
       setItens(itens.map(normalizarEvento));
+      setErroLista("");
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Erro inesperado ao carregar os eventos.");
+      setErroLista(textoDoErro(falha, "Não foi possível carregar os eventos."));
     } finally {
       setCarregando(false);
     }
@@ -268,9 +270,10 @@ export default function PainelEventosInternos({
         publicado: vaiPublicar,
         ...(vaiPublicar ? { ativo: true, arquivado: false } : {}),
       };
-      const { item } = await requisitarPainel<{ item: EventoInterno }>("/api/eventos", {
+      const { item } = await requisitar<{ item: EventoInterno }>("/api/eventos", {
         method: idEditando === null ? "POST" : "PUT",
         ...corpoJson(idEditando === null ? { dados } : { id: idEditando, dados }),
+        precisa: "item",
       });
       setFormulario(null);
       setIdEditando(null);
@@ -279,7 +282,7 @@ export default function PainelEventosInternos({
       else setSucesso(item.jaPublicado ? "Evento arquivado." : "Rascunho salvo.");
       await carregar();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Erro inesperado ao salvar o evento.");
+      setErro(textoDoErro(falha, "Não foi possível salvar o evento."));
     } finally {
       setSalvando(false);
     }
@@ -297,7 +300,7 @@ export default function PainelEventosInternos({
     setErro("");
     setSucesso("");
     try {
-      await requisitarPainel("/api/eventos", {
+      await requisitar("/api/eventos", {
         method: "PUT",
         ...corpoJson({ id: item.id, dados: alteracoes }),
       });
@@ -306,7 +309,7 @@ export default function PainelEventosInternos({
       await carregar();
       return true;
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível atualizar o evento.");
+      setErro(textoDoErro(falha, "Não foi possível atualizar o evento."));
       return false;
     } finally {
       setSalvando(false);
@@ -345,14 +348,13 @@ export default function PainelEventosInternos({
     setErro("");
     setSucesso("");
     try {
-      await requisitarPainel(
-        `/api/eventos?id=${encodeURIComponent(String(item.id))}&acao=excluir`,
-        { method: "DELETE" },
-      );
+      await requisitar(`/api/eventos?id=${encodeURIComponent(String(item.id))}&acao=excluir`, {
+        method: "DELETE",
+      });
       setSucesso("Rascunho excluído.");
       await carregar();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível excluir o rascunho.");
+      setErro(textoDoErro(falha, "Não foi possível excluir o rascunho."));
     } finally {
       setSalvando(false);
     }
@@ -398,7 +400,7 @@ export default function PainelEventosInternos({
         `Arquivo “${resultado.nome || arquivo.name}” enviado. Salve o evento para confirmar a alteração.`,
       );
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível enviar o arquivo.");
+      setErro(textoDoErro(falha, "Não foi possível enviar o arquivo."));
     } finally {
       setEnviando("");
     }
@@ -419,7 +421,13 @@ export default function PainelEventosInternos({
         acao={formulario ? undefined : novo}
         nomeAcao="+ Novo evento"
       />
-      <MensagensPainel erro={erro} sucesso={sucesso} />
+      <MensagensPainel
+        erro={erro}
+        sucesso={sucesso}
+        erroLista={formulario ? "" : erroLista}
+        tentarNovamente={() => void carregar()}
+        carregando={carregando}
+      />
       {formulario && idEditando !== null && <ArquivoPublicacao area="eventos" id={idEditando} />}
 
       {formulario ? (
@@ -431,7 +439,12 @@ export default function PainelEventosInternos({
                 {idEditando === null ? "Cadastrar evento" : formulario.titulo}
               </h2>
             </div>
-            <button type="button" className="pev-botao pev-botao--texto" onClick={fechar}>
+            <button
+              type="button"
+              className="pev-botao pev-botao--texto"
+              onClick={fechar}
+              disabled={salvando || Boolean(enviando)}
+            >
               Fechar
             </button>
           </div>
@@ -720,7 +733,12 @@ export default function PainelEventosInternos({
             </p>
           )}
           <div className="pev-acoes-formulario">
-            <button type="button" className="pev-botao" onClick={fechar} disabled={salvando}>
+            <button
+              type="button"
+              className="pev-botao"
+              onClick={fechar}
+              disabled={salvando || Boolean(enviando)}
+            >
               Cancelar
             </button>
             <button type="submit" className="pev-botao" disabled={salvando}>
@@ -804,7 +822,7 @@ export default function PainelEventosInternos({
               texto="Aguarde enquanto consultamos os registros."
             />
           )}
-          {!carregando && !filtrados.length && (
+          {!carregando && !erroLista && !filtrados.length && (
             <EstadoVazio
               titulo={itens.length ? "Nenhum evento encontrado" : "Nenhum evento cadastrado"}
               texto={
@@ -924,7 +942,7 @@ export default function PainelEventosInternos({
               A situação aparece no portal quando o evento está publicado. Os demais dados continuam
               disponíveis em Editar.
             </p>
-            {erro && <p role="alert">{erro}</p>}
+            <AvisoErro texto={erro} classe="" />
             <div className="acoes-dialogo-anonimato">
               <button
                 type="button"

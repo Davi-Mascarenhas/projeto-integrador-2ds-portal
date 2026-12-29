@@ -4,6 +4,8 @@
 import { FormEvent, useEffect, useRef, useState } from "react";
 import type { MensagemParticipacao } from "../conteudo/tipos";
 import "./painel-mensagens.css";
+import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
+import { requisitar, textoDoErro } from "../lib/requisicao";
 
 const filtros = [
   { chave: "nova", nome: "Novas" },
@@ -21,7 +23,10 @@ export default function PainelMensagens({
   somenteConsulta?: boolean;
 }) {
   const [mensagens, setMensagens] = useState<MensagemParticipacao[]>([]);
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
+  const [erroLista, setErroLista] = useState("");
+  // consulta que trouxe a lista atual
+  const consultaAtual = useRef("");
   const [carregando, setCarregando] = useState(true);
   const [visao, setVisao] = useState<FiltroMensagem>("nova");
   const [busca, setBusca] = useState("");
@@ -32,12 +37,15 @@ export default function PainelMensagens({
   const [atualizacao, setAtualizacao] = useState(0);
   const [selecionada, setSelecionada] = useState<MensagemParticipacao | null>(null);
   const [alterando, setAlterando] = useState(false);
-  const [erroDetalhe, setErroDetalhe] = useState("");
+  const [erroDetalhe, setErroDetalhe] = useErro();
   const janela = useRef<HTMLDialogElement>(null);
   const painel = useRef<HTMLElement>(null);
+  // detalhe aberto no momento em que a resposta chega
+  const aberta = useRef<number | null>(null);
 
   // abre o detalhe com foco preso no popup e permite fechar com escape
   useEffect(() => {
+    aberta.current = selecionada?.id ?? null;
     if (selecionada && !janela.current?.open) janela.current?.showModal();
   }, [selecionada]);
 
@@ -46,27 +54,27 @@ export default function PainelMensagens({
     const controlador = new AbortController();
     const parametros = new URLSearchParams({ pagina: String(pagina), status: visao });
     if (buscaAplicada) parametros.set("busca", buscaAplicada);
-    fetch(`/api/mensagens?${parametros}`, { signal: controlador.signal })
-      .then(async (resposta) => {
-        const dados = (await resposta.json()) as {
-          mensagens?: MensagemParticipacao[];
-          pagina?: number;
-          total?: number;
-          totalPaginas?: number;
-          erro?: string;
-        };
-        if (!resposta.ok) throw new Error(dados.erro || "Não foi possível carregar as mensagens.");
+    const consulta = parametros.toString();
+    requisitar<{
+      mensagens?: MensagemParticipacao[];
+      pagina?: number;
+      total?: number;
+      totalPaginas?: number;
+    }>(`/api/mensagens?${consulta}`, { signal: controlador.signal })
+      .then((dados) => {
         if (controlador.signal.aborted) return;
+        consultaAtual.current = consulta;
+        setErroLista("");
         setMensagens(dados.mensagens ?? []);
         setPagina(dados.pagina ?? 1);
         setTotal(dados.total ?? 0);
         setTotalPaginas(dados.totalPaginas ?? 1);
       })
       .catch((falha) => {
-        if (!controlador.signal.aborted)
-          setErro(
-            falha instanceof Error ? falha.message : "Não foi possível carregar as mensagens.",
-          );
+        if (controlador.signal.aborted) return;
+        // mantém a lista somente quando ela é da mesma consulta
+        if (consultaAtual.current !== consulta) setMensagens([]);
+        setErroLista(textoDoErro(falha, "Não foi possível carregar as mensagens."));
       })
       .finally(() => {
         if (!controlador.signal.aborted) setCarregando(false);
@@ -127,22 +135,19 @@ export default function PainelMensagens({
     setErroDetalhe("");
     setAlterando(true);
     try {
-      const resposta = await fetch("/api/mensagens", {
+      await requisitar("/api/mensagens", {
         method: "PUT",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ id: mensagem.id, status }),
       });
-      const dados = (await resposta.json()) as { erro?: string };
-      if (!resposta.ok) throw new Error(dados.erro || "Não foi possível atualizar a mensagem.");
       setSelecionada((atual) =>
         atual?.id === mensagem.id ? { ...atual, status: novoStatus } : atual,
       );
       setCarregando(true);
       setAtualizacao((valor) => valor + 1);
     } catch (falha) {
-      const aviso =
-        falha instanceof Error ? falha.message : "Não foi possível atualizar a mensagem.";
-      if (selecionada?.id === mensagem.id) setErroDetalhe(aviso);
+      const aviso = textoDoErro(falha, "Não foi possível atualizar a mensagem.");
+      if (aberta.current === mensagem.id) setErroDetalhe(aviso);
       else setErro(aviso);
     } finally {
       setAlterando(false);
@@ -162,7 +167,11 @@ export default function PainelMensagens({
           <h2>Mensagens recebidas</h2>
           <p>Consulte as novas participações e acompanhe cada etapa do atendimento.</p>
         </div>
-        <strong aria-label={`${total} mensagens encontradas`}>{total}</strong>
+        {erroLista && !mensagens.length ? (
+          <strong aria-label="Total indisponível">—</strong>
+        ) : (
+          <strong aria-label={`${total} mensagens encontradas`}>{total}</strong>
+        )}
       </div>
       {/* os filtros preservam o protocolo e sempre começam pelas novas */}
       <div className="ferramentas-mensagens">
@@ -199,23 +208,18 @@ export default function PainelMensagens({
           </div>
         </form>
       </div>
-      {erro && (
-        <p className="erro-painel" role="alert">
-          {erro}{" "}
-          <button
-            type="button"
-            onClick={() => {
-              setErro("");
-              setCarregando(true);
-              setAtualizacao((valor) => valor + 1);
-            }}
-          >
-            Tentar novamente
-          </button>
-        </p>
-      )}
+      {!selecionada && <AvisoErro texto={erro} />}
+      <AvisoLista
+        texto={erroLista}
+        ocupado={carregando}
+        tentarNovamente={() => {
+          setErro("");
+          setCarregando(true);
+          setAtualizacao((valor) => valor + 1);
+        }}
+      />
       {carregando && <p role="status">Carregando mensagens…</p>}
-      {!carregando && !erro && !mensagens.length && (
+      {!carregando && !erroLista && !mensagens.length && (
         <div className="vazio-painel">
           <strong>Nenhuma mensagem encontrada</strong>
           <p>
@@ -230,7 +234,6 @@ export default function PainelMensagens({
       {/* o cartão inteiro de leitura abre a mensagem sem alterar sua etapa */}
       <div className="lista-mensagens-painel" aria-busy={carregando}>
         {!carregando &&
-          !erro &&
           mensagens.map((mensagem) => (
             <article key={mensagem.id}>
               <button
@@ -377,11 +380,7 @@ export default function PainelMensagens({
               A identidade foi preservada no envio. Esta mensagem não possui dados para resposta.
             </p>
           )}
-          {erroDetalhe && (
-            <p className="erro-painel" role="alert">
-              {erroDetalhe}
-            </p>
-          )}
+          <AvisoErro texto={erroDetalhe} />
           <footer>
             {!somenteConsulta && (
               <label>

@@ -15,6 +15,7 @@ import type {
   LocalMapaPublico as LocalMapa,
   TurmaAtividadeMapaPublica as TurmaAtividadeMapa,
 } from "../mapa/tipos";
+import { foiCancelada, requisitar, textoDoErro } from "../lib/requisicao";
 
 // guarda o texto usado para dados ausentes
 const informacaoAusente = "Informação ainda não cadastrada.";
@@ -68,23 +69,14 @@ export default function MapaColegioInterativo({ turmaInicial }: { turmaInicial?:
     const controle = new AbortController();
 
     // consulta o mapa publicado
-    fetch("/api/mapa", { cache: "no-store", signal: controle.signal })
-      .then(async (resposta) => {
-        // lê e valida a resposta
-        const resultado = (await resposta.json().catch(() => null)) as
-          | (DadosMapa & { erro?: string })
-          | null;
-        if (!resposta.ok)
-          throw new Error(resultado?.erro || "Não foi possível carregar o mapa do colégio.");
-        if (!dadosMapaValidos(resultado))
-          throw new Error("Os dados do mapa estão em um formato inválido.");
-        setDados(resultado);
+    requisitar<DadosMapa>("/api/mapa", { cache: "no-store", signal: controle.signal })
+      .then((resultado) => {
+        if (dadosMapaValidos(resultado)) setDados(resultado);
+        else setErro("Os dados do mapa estão em um formato inválido.");
       })
       .catch((falha) => {
-        if (falha instanceof Error && falha.name === "AbortError") return;
-        setErro(
-          falha instanceof Error ? falha.message : "Não foi possível carregar o mapa do colégio.",
-        );
+        if (foiCancelada(falha)) return;
+        setErro(textoDoErro(falha, "Não foi possível carregar o mapa do colégio."));
       })
       .finally(() => {
         if (!controle.signal.aborted) setCarregando(false);

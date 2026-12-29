@@ -35,7 +35,6 @@ import {
   obterBooleano,
   obterNumero,
   obterTexto,
-  requisitarPainel,
   requisitarTodasPaginasPainel,
   statusLegivel,
   turnosPainel,
@@ -43,6 +42,8 @@ import {
   type AoMudarEstadoSujo,
   type Identificador,
 } from "./painel-eventos-comum";
+import { depoisDoAviso, useErro } from "./AvisoErro";
+import { ErroRequisicao, requisitar, textoDoErro } from "../lib/requisicao";
 
 type Participante = {
   id?: Identificador;
@@ -296,7 +297,8 @@ export default function PainelInterclasses({
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [enviando, setEnviando] = useState<"capa" | "documento" | "">("");
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
+  const [erroLista, setErroLista] = useState("");
   const [sucesso, setSucesso] = useState("");
   const [alterouCadastro, setMudou] = useState(false);
   const [busca, setBusca] = useState("");
@@ -317,17 +319,15 @@ export default function PainelInterclasses({
 
   const carregar = useCallback(async () => {
     setCarregando(true);
-    setErro("");
     try {
       const itens = await requisitarTodasPaginasPainel<Record<string, unknown>>(
         "/api/interclasses?todos=1",
         ["campeonatos", "interclasses"],
       );
       setItens(itens.map(normalizarCampeonato));
+      setErroLista("");
     } catch (falha) {
-      setErro(
-        falha instanceof Error ? falha.message : "Erro inesperado ao carregar os campeonatos.",
-      );
+      setErroLista(textoDoErro(falha, "Não foi possível carregar os campeonatos."));
     } finally {
       setCarregando(false);
     }
@@ -399,7 +399,7 @@ export default function PainelInterclasses({
       mudar("imagemCapaUrl", resultado.url);
       setSucesso("Imagem enviada como privada. Salve o campeonato para associá-la ao registro.");
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível enviar a imagem de capa.");
+      setErro(textoDoErro(falha, "Não foi possível enviar a imagem de capa."));
     } finally {
       setEnviando("");
     }
@@ -426,7 +426,7 @@ export default function PainelInterclasses({
         "Arquivo enviado como privado. O servidor definirá a visibilidade depois que o documento for salvo.",
       );
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível enviar o documento.");
+      setErro(textoDoErro(falha, "Não foi possível enviar o documento."));
     } finally {
       setEnviando("");
     }
@@ -475,7 +475,7 @@ export default function PainelInterclasses({
     setSucesso("");
     try {
       const editando = documento.id !== undefined;
-      await requisitarPainel("/api/interclasses", {
+      await requisitar("/api/interclasses", {
         method: editando ? "PUT" : "POST",
         ...corpoJson({
           entidade: "documentos",
@@ -495,7 +495,7 @@ export default function PainelInterclasses({
         );
       await atualizarDetalhes();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível salvar o documento.");
+      setErro(textoDoErro(falha, "Não foi possível salvar o documento."));
     } finally {
       setSalvando(false);
     }
@@ -512,14 +512,14 @@ export default function PainelInterclasses({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel(
+      await requisitar(
         `/api/interclasses?entidade=documentos&id=${encodeURIComponent(String(item.id))}&acao=${acao}`,
         { method: "DELETE" },
       );
       setSucesso(item.jaPublicado ? "Registro arquivado." : "Rascunho excluído.");
       await atualizarDetalhes();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível remover o registro.");
+      setErro(textoDoErro(falha, "Não foi possível remover o registro."));
     } finally {
       setSalvando(false);
     }
@@ -555,7 +555,7 @@ export default function PainelInterclasses({
     setSucesso("");
     try {
       const editando = id !== undefined;
-      await requisitarPainel("/api/interclasses", {
+      await requisitar("/api/interclasses", {
         method: editando ? "PUT" : "POST",
         ...corpoJson({
           entidade: "atualizacoes",
@@ -577,7 +577,7 @@ export default function PainelInterclasses({
         );
       await atualizarDetalhes();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível salvar a atualização.");
+      setErro(textoDoErro(falha, "Não foi possível salvar a atualização."));
     } finally {
       setSalvando(false);
     }
@@ -594,14 +594,14 @@ export default function PainelInterclasses({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel(
+      await requisitar(
         `/api/interclasses?entidade=atualizacoes&id=${encodeURIComponent(String(item.id))}&acao=${acao}`,
         { method: "DELETE" },
       );
       setSucesso(item.jaPublicado ? "Registro arquivado." : "Rascunho excluído.");
       await atualizarDetalhes();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível remover o registro.");
+      setErro(textoDoErro(falha, "Não foi possível remover o registro."));
     } finally {
       setSalvando(false);
     }
@@ -632,7 +632,7 @@ export default function PainelInterclasses({
   }
 
   async function carregarDetalhes(id: Identificador) {
-    const resposta = await requisitarPainel<Record<string, unknown>>(
+    const resposta = await requisitar<Record<string, unknown>>(
       `/api/interclasses/${encodeURIComponent(String(id))}?todos=1`,
     );
     return normalizarDetalhes(resposta);
@@ -682,7 +682,7 @@ export default function PainelInterclasses({
       setMudou(false);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível abrir o campeonato.");
+      setErro(textoDoErro(falha, "Não foi possível abrir o campeonato."));
     } finally {
       setCarregando(false);
     }
@@ -690,8 +690,12 @@ export default function PainelInterclasses({
 
   async function atualizarDetalhes() {
     if (idEditando === null) return null;
-    const completo = await carregarDetalhes(idEditando);
-    setDetalhes(completo);
+    const completo = await carregarDetalhes(idEditando).catch(() => null);
+    if (completo) setDetalhes(completo);
+    else
+      setErro(
+        "A alteração foi salva, mas não foi possível atualizar a tela. Reabra o campeonato para conferir.",
+      );
     return completo;
   }
 
@@ -780,12 +784,16 @@ export default function PainelInterclasses({
               })
             : undefined,
       };
-      const { item } = await requisitarPainel<{ item: Campeonato }>("/api/interclasses", {
+      const { item } = await requisitar<{ item: Campeonato }>("/api/interclasses", {
         method: idEditando === null ? "POST" : "PUT",
         ...corpoJson(idEditando === null ? { dados } : { id: idEditando, dados }),
       });
       if (!item?.id || (publicar && !item.publicado))
-        throw new Error("O servidor não confirmou a gravação do campeonato.");
+        throw new ErroRequisicao(
+          "O servidor não confirmou a gravação do campeonato.",
+          0,
+          "resposta",
+        );
       const novoId = item.id;
       setMudou(false);
       setSucesso(
@@ -806,7 +814,16 @@ export default function PainelInterclasses({
         });
       await carregar();
       if (idEditando === null) {
-        const completo = await carregarDetalhes(novoId);
+        const completo = await carregarDetalhes(novoId).catch(() => null);
+        if (!completo) {
+          // sai do editor para o mesmo campeonato não ser criado de novo
+          voltarVisaoGeral();
+          setSucesso("");
+          setErro(
+            "O campeonato foi salvo, mas não foi possível abrir a próxima etapa. Abra o cadastro pela lista para continuar.",
+          );
+          return null;
+        }
         setIdEditando(novoId);
         setDetalhes(completo);
         const {
@@ -825,7 +842,7 @@ export default function PainelInterclasses({
       }
       return novoId;
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível salvar o campeonato.");
+      setErro(textoDoErro(falha, "Não foi possível salvar o campeonato."));
       return null;
     } finally {
       setSalvando(false);
@@ -877,14 +894,13 @@ export default function PainelInterclasses({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel(
-        `/api/interclasses?id=${encodeURIComponent(String(item.id))}&acao=${acao}`,
-        { method: "DELETE" },
-      );
+      await requisitar(`/api/interclasses?id=${encodeURIComponent(String(item.id))}&acao=${acao}`, {
+        method: "DELETE",
+      });
       setSucesso(arquivar ? "Campeonato arquivado." : "Rascunho excluído.");
       await carregar();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível remover o campeonato.");
+      setErro(textoDoErro(falha, "Não foi possível remover o campeonato."));
     } finally {
       setSalvando(false);
     }
@@ -920,7 +936,7 @@ export default function PainelInterclasses({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel("/api/interclasses", {
+      await requisitar("/api/interclasses", {
         method: "PUT",
         ...corpoJson({
           entidade: "participantes",
@@ -934,7 +950,7 @@ export default function PainelInterclasses({
       if (campeonatoPublico) mostrarResultado(lista);
       await atualizarDetalhes();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível remover o participante.");
+      setErro(textoDoErro(falha, "Não foi possível remover o participante."));
     } finally {
       setSalvando(false);
     }
@@ -973,7 +989,7 @@ export default function PainelInterclasses({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel("/api/interclasses", {
+      await requisitar("/api/interclasses", {
         method: "PUT",
         ...corpoJson({
           entidade: "participantes",
@@ -986,7 +1002,7 @@ export default function PainelInterclasses({
       if (campeonatoPublico) mostrarResultado(lista);
       await atualizarDetalhes();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível renomear o participante.");
+      setErro(textoDoErro(falha, "Não foi possível renomear o participante."));
     } finally {
       setSalvando(false);
     }
@@ -1043,16 +1059,17 @@ export default function PainelInterclasses({
       return false;
     setSalvando(true);
     try {
-      const resposta = await requisitarPainel<Record<string, unknown>>("/api/interclasses", {
+      const resposta = await requisitar<Record<string, unknown>>("/api/interclasses", {
         method: "POST",
         ...corpoJson({ acao: "adicionar_turmas", id: idEditando, turmas }),
+        precisa: "item",
       });
       setDetalhes(normalizarDetalhes(resposta));
       setSucesso(`${mensagem} Gere a chave para incluir todas nos confrontos.`);
       if (campeonatoPublico) mostrarResultado(lista);
       return true;
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível adicionar as turmas.");
+      setErro(textoDoErro(falha, "Não foi possível adicionar as turmas."));
       return false;
     } finally {
       setSalvando(false);
@@ -1088,15 +1105,16 @@ export default function PainelInterclasses({
     setSalvando(true);
     setErro("");
     try {
-      const resposta = await requisitarPainel<Record<string, unknown>>("/api/interclasses", {
+      const resposta = await requisitar<Record<string, unknown>>("/api/interclasses", {
         method: "PUT",
         ...corpoJson({ acao: "trocar_turmas", id: idEditando, origem, destino }),
+        precisa: "item",
       });
       setDetalhes(normalizarDetalhes(resposta));
       setSucesso("Posições trocadas. As folgas e os avanços foram atualizados.");
       if (chavePublica) mostrarResultado(nomeChave);
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível trocar as posições.");
+      setErro(textoDoErro(falha, "Não foi possível trocar as posições."));
     } finally {
       setSalvando(false);
     }
@@ -1123,9 +1141,10 @@ export default function PainelInterclasses({
     setSalvando(true);
     setErro("");
     try {
-      const resposta = await requisitarPainel<Record<string, unknown>>("/api/interclasses", {
+      const resposta = await requisitar<Record<string, unknown>>("/api/interclasses", {
         method: "PUT",
         ...corpoJson({ acao: "gerar_chave", id, confirmar: substituir }),
+        precisa: "item",
       });
       const completo = normalizarDetalhes(resposta);
       setDetalhes(completo);
@@ -1138,7 +1157,7 @@ export default function PainelInterclasses({
       setEtapaLiberada((atual) => Math.max(2, atual));
       setEtapa(2);
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível gerar a chave.");
+      setErro(textoDoErro(falha, "Não foi possível gerar a chave."));
     } finally {
       setSalvando(false);
     }
@@ -1152,7 +1171,7 @@ export default function PainelInterclasses({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel("/api/interclasses", {
+      await requisitar("/api/interclasses", {
         method: fase.id === undefined ? "POST" : "PUT",
         ...corpoJson({
           entidade: "fases",
@@ -1167,7 +1186,7 @@ export default function PainelInterclasses({
       else setSucesso(fase.id === undefined ? "Fase adicionada." : "Fase atualizada.");
       await atualizarDetalhes();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível adicionar a fase.");
+      setErro(textoDoErro(falha, "Não foi possível adicionar a fase."));
     } finally {
       setSalvando(false);
     }
@@ -1189,7 +1208,7 @@ export default function PainelInterclasses({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel("/api/interclasses", {
+      await requisitar("/api/interclasses", {
         method: "POST",
         ...corpoJson({ entidade: "partidas", campeonatoId: idEditando, dados: partida }),
       });
@@ -1199,7 +1218,7 @@ export default function PainelInterclasses({
       else setSucesso("Jogo adicionado à chave.");
       await atualizarDetalhes();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível adicionar o jogo.");
+      setErro(textoDoErro(falha, "Não foi possível adicionar o jogo."));
     } finally {
       setSalvando(false);
     }
@@ -1315,7 +1334,7 @@ export default function PainelInterclasses({
     setErro("");
     try {
       if (!atualizandoJogos && !resultadoFinal && !corrigindo) {
-        await requisitarPainel("/api/interclasses", {
+        await requisitar("/api/interclasses", {
           method: "PUT",
           ...corpoJson({
             entidade: "partidas",
@@ -1350,61 +1369,58 @@ export default function PainelInterclasses({
         await atualizarDetalhes();
         return;
       }
-      const resposta = await fetch("/api/interclasses", {
-        method: "PUT",
-        ...corpoJson({
-          acao: atualizandoJogos ? "atualizar_jogo" : "registrar_resultado",
-          id: idEditando,
-          partidaId: partidaResultado.id,
-          confirmarImpacto,
-          motivo: resultado.motivo,
-          dados: {
-            ...resultado,
-            proximaPartidaId: resultado.proximaPartidaId || null,
-            proximaPosicao: resultado.proximaPartidaId ? resultado.proximaPosicao : "",
-            placarA: podeTerPlacar && resultado.placarA !== "" ? Number(resultado.placarA) : null,
-            placarB: podeTerPlacar && resultado.placarB !== "" ? Number(resultado.placarB) : null,
-            vencedorId:
-              resultadoFinal && resultado.vencedorId ? Number(resultado.vencedorId) : null,
-            formaVitoria: resultadoFinal ? resultado.formaVitoria : "",
-          },
-        }),
-      });
-      const dados = (await resposta.json()) as {
-        erro?: string;
-        mensagem?: string;
-        impacto?: {
+      try {
+        await requisitar("/api/interclasses", {
+          method: "PUT",
+          ...corpoJson({
+            acao: atualizandoJogos ? "atualizar_jogo" : "registrar_resultado",
+            id: idEditando,
+            partidaId: partidaResultado.id,
+            confirmarImpacto,
+            motivo: resultado.motivo,
+            dados: {
+              ...resultado,
+              proximaPartidaId: resultado.proximaPartidaId || null,
+              proximaPosicao: resultado.proximaPartidaId ? resultado.proximaPosicao : "",
+              placarA: podeTerPlacar && resultado.placarA !== "" ? Number(resultado.placarA) : null,
+              placarB: podeTerPlacar && resultado.placarB !== "" ? Number(resultado.placarB) : null,
+              vencedorId:
+                resultadoFinal && resultado.vencedorId ? Number(resultado.vencedorId) : null,
+              formaVitoria: resultadoFinal ? resultado.formaVitoria : "",
+            },
+          }),
+        });
+      } catch (falha) {
+        // a correção que muda outros jogos precisa ser confirmada
+        const recebido =
+          falha instanceof ErroRequisicao && falha.codigo === "servidor" ? falha : null;
+        const dados = (recebido?.dados ?? {}) as {
+          impacto?: {
+            mensagem?: string;
+            partidasAfetadas?: Array<{ fase?: string; resultadoPosteriorPreenchido?: boolean }>;
+          };
+          exigeConfirmacao?: boolean;
           mensagem?: string;
-          partidasAfetadas?: Array<{
-            fase?: string;
-            participanteAtual?: string;
-            resultadoPosteriorPreenchido?: boolean;
-          }>;
         };
-        exigeConfirmacao?: boolean;
-      };
-      if (!resposta.ok) {
-        const exige = resposta.status === 409 || dados.exigeConfirmacao || dados.impacto;
-        if (exige && !confirmarImpacto) {
-          const afetadas = dados.impacto?.partidasAfetadas
-            ?.map(
-              (item) =>
-                `${item.fase || "Fase seguinte"}${item.resultadoPosteriorPreenchido ? " (já possui resultado)" : ""}`,
-            )
-            .join("\n");
-          const confirmar = await confirmarNoPainel(
-            "Revisar jogos seguintes?",
-            `${dados.impacto?.mensagem || dados.mensagem || dados.erro || "Esta correção afeta jogos posteriores."}${afetadas ? `\n\nJogos afetados:\n${afetadas}` : ""}`,
-            "Confirmar correção",
-            "Voltar",
-          );
-          if (confirmar) {
-            setSalvando(false);
-            await registrarResultado(evento, true);
-          }
-          return;
+        const exige = recebido?.status === 409 || dados.exigeConfirmacao || dados.impacto;
+        if (!exige || confirmarImpacto) throw falha;
+        const afetadas = dados.impacto?.partidasAfetadas
+          ?.map(
+            (item) =>
+              `${item.fase || "Fase seguinte"}${item.resultadoPosteriorPreenchido ? " (já possui resultado)" : ""}`,
+          )
+          .join("\n");
+        const confirmar = await confirmarNoPainel(
+          "Revisar jogos seguintes?",
+          `${dados.impacto?.mensagem || dados.mensagem || recebido?.message || "Esta correção afeta jogos posteriores."}${afetadas ? `\n\nJogos afetados:\n${afetadas}` : ""}`,
+          "Confirmar correção",
+          "Voltar",
+        );
+        if (confirmar) {
+          setSalvando(false);
+          await registrarResultado(evento, true);
         }
-        throw new Error(dados.erro || dados.mensagem || "Não foi possível registrar o resultado.");
+        return;
       }
       // mostra a confirmação somente depois que o servidor salvar
       if (atualizandoJogos) {
@@ -1436,7 +1452,7 @@ export default function PainelInterclasses({
           atual ? { ...atual, faseAtual: completo.item.faseAtual } : atual,
         );
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível registrar o resultado.");
+      setErro(textoDoErro(falha, "Não foi possível registrar o resultado."));
     } finally {
       setSalvando(false);
     }
@@ -1460,7 +1476,7 @@ export default function PainelInterclasses({
     setSalvando(true);
     setErro("");
     try {
-      await requisitarPainel("/api/interclasses", {
+      await requisitar("/api/interclasses", {
         method: "PUT",
         ...corpoJson({
           acao: "definir_campeao",
@@ -1477,7 +1493,7 @@ export default function PainelInterclasses({
         mostrarResultado(titulo);
       }
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível encerrar o campeonato.");
+      setErro(textoDoErro(falha, "Não foi possível encerrar o campeonato."));
     } finally {
       setSalvando(false);
     }
@@ -1491,7 +1507,7 @@ export default function PainelInterclasses({
     >("input, select, textarea");
     for (const campo of campos || [])
       if (etapa === 0 && !campo.closest("form") && !campo.disabled && !campo.checkValidity()) {
-        campo.reportValidity();
+        depoisDoAviso(() => campo.reportValidity());
         setErro("Preencha e confira os campos desta etapa antes de continuar.");
         return false;
       }
@@ -1563,7 +1579,13 @@ export default function PainelInterclasses({
         acao={formulario ? undefined : novo}
         nomeAcao="+ Novo campeonato"
       />
-      <MensagensPainel erro={erro} sucesso={sucesso} />
+      <MensagensPainel
+        erro={erro}
+        sucesso={sucesso}
+        erroLista={formulario ? "" : erroLista}
+        tentarNovamente={() => void carregar()}
+        carregando={carregando}
+      />
       {formulario && idEditando !== null && (
         <ArquivoPublicacao area="interclasses" id={idEditando} cadastro={detalhes} />
       )}
@@ -1643,7 +1665,12 @@ export default function PainelInterclasses({
                     </small>
                     <h2 id="titulo-painel-interclasses">{nomesEtapas[etapa]}</h2>
                   </div>
-                  <button type="button" className="pev-botao pev-botao--texto" onClick={fechar}>
+                  <button
+                    type="button"
+                    className="pev-botao pev-botao--texto"
+                    onClick={fechar}
+                    disabled={salvando || Boolean(enviando)}
+                  >
                     Fechar
                   </button>
                 </div>
@@ -1771,6 +1798,7 @@ export default function PainelInterclasses({
                       type="button"
                       className="pev-botao"
                       onClick={() => (etapa === 0 ? fechar() : irEtapa(etapa - 1))}
+                      disabled={salvando || Boolean(enviando)}
                     >
                       {etapa === 0 ? "Cancelar" : "Voltar"}
                     </button>
@@ -1875,7 +1903,7 @@ export default function PainelInterclasses({
               texto="Aguarde enquanto consultamos chaves e resultados."
             />
           )}
-          {!carregando && !filtrados.length && (
+          {!carregando && !erroLista && !filtrados.length && (
             <EstadoVazio
               titulo={
                 itens.length ? "Nenhum campeonato encontrado" : "Nenhum campeonato cadastrado"
@@ -2319,6 +2347,7 @@ function GestaoConteudoInterclasse({
             type="button"
             className="pev-botao pev-botao--texto"
             onClick={() => setDocumento(null)}
+            disabled={salvando || enviandoDocumento}
           >
             Fechar
           </button>
@@ -2408,7 +2437,12 @@ function GestaoConteudoInterclasse({
           <p>Arquivos de rascunho permanecem privados. A publicação exige confirmação ao salvar.</p>
         </div>
         <div className="pev-acoes-formulario">
-          <button type="button" className="pev-botao" onClick={() => setDocumento(null)}>
+          <button
+            type="button"
+            className="pev-botao"
+            onClick={() => setDocumento(null)}
+            disabled={salvando || enviandoDocumento}
+          >
             Cancelar
           </button>
           <button
@@ -2434,6 +2468,7 @@ function GestaoConteudoInterclasse({
             type="button"
             className="pev-botao pev-botao--texto"
             onClick={() => setAtualizacao(null)}
+            disabled={salvando}
           >
             Fechar
           </button>
@@ -2493,7 +2528,12 @@ function GestaoConteudoInterclasse({
           </p>
         )}
         <div className="pev-acoes-formulario">
-          <button type="button" className="pev-botao" onClick={() => setAtualizacao(null)}>
+          <button
+            type="button"
+            className="pev-botao"
+            onClick={() => setAtualizacao(null)}
+            disabled={salvando}
+          >
             Cancelar
           </button>
           <button type="submit" className="pev-botao pev-botao--primario" disabled={salvando}>
@@ -3009,7 +3049,12 @@ function EtapaChave({
             </p>
           </div>
           <div>
-            <button type="button" className="pev-botao" onClick={() => setFase(null)}>
+            <button
+              type="button"
+              className="pev-botao"
+              onClick={() => setFase(null)}
+              disabled={salvando}
+            >
               Cancelar
             </button>
             <button type="submit" className="pev-botao pev-botao--primario" disabled={salvando}>
@@ -3141,7 +3186,12 @@ function EtapaChave({
             </p>
           </div>
           <div>
-            <button type="button" className="pev-botao" onClick={() => setPartida(null)}>
+            <button
+              type="button"
+              className="pev-botao"
+              onClick={() => setPartida(null)}
+              disabled={salvando}
+            >
               Cancelar
             </button>
             <button type="submit" className="pev-botao pev-botao--primario" disabled={salvando}>
@@ -3743,7 +3793,7 @@ function FormularioResultadoRapido({
             Ao enviar, os dados públicos deste jogo serão atualizados no portal.
           </p>
           <div className="pev-acoes-formulario">
-            <button type="button" className="pev-botao" onClick={fechar}>
+            <button type="button" className="pev-botao" onClick={fechar} disabled={salvando}>
               Cancelar
             </button>
             <button type="submit" className="pev-botao pev-botao--primario">
@@ -3816,7 +3866,12 @@ function FormularioResultado({
               {jogo.participanteANome || "A definir"} × {jogo.participanteBNome || "A definir"}
             </h3>
           </div>
-          <button type="button" className="pev-botao pev-botao--texto" onClick={fechar}>
+          <button
+            type="button"
+            className="pev-botao pev-botao--texto"
+            onClick={fechar}
+            disabled={salvando}
+          >
             Fechar
           </button>
         </div>
@@ -4102,7 +4157,7 @@ function FormularioResultado({
           )}
         </div>
         <div className="pev-acoes-formulario">
-          <button type="button" className="pev-botao" onClick={fechar}>
+          <button type="button" className="pev-botao" onClick={fechar} disabled={salvando}>
             Cancelar
           </button>
           <button type="submit" className="pev-botao pev-botao--primario" disabled={salvando}>

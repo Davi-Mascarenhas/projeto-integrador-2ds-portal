@@ -8,6 +8,8 @@ import CheckboxComAjuda, { descricaoCheckbox } from "./CheckboxComAjuda";
 // confirma o encerramento antecipado dos destaques
 import { useResultadoPublicacao } from "./ResultadoPublicacao";
 import { confirmarEncerramentoDestaque } from "./encerrar-destaque";
+import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
+import { foiCancelada, requisitar, textoDoErro } from "../lib/requisicao";
 
 type Noticia = RegistroConteudo<"noticias">;
 
@@ -26,12 +28,15 @@ export default function NoticiasPainel({
   const [pagina, setPagina] = useState(1);
   const [itens, setItens] = useState<Noticia[]>([]);
   const [total, setTotal] = useState(0);
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
+  const [erroLista, setErroLista] = useState("");
   const [carregando, setCarregando] = useState(true);
   const [revisao, setRevisao] = useState(0);
   const [acao, setAcao] = useState<{ item: Noticia; tipo: "excluir" | "arquivar" } | null>(null);
   const [salvando, setSalvando] = useState(false);
   const janela = useRef<HTMLDialogElement>(null);
+  // consulta que trouxe a lista atual
+  const consultaAtual = useRef("");
   useEffect(() => {
     const controle = new AbortController();
     const parametros = new URLSearchParams({
@@ -42,16 +47,25 @@ export default function NoticiasPainel({
       busca,
       pagina: String(pagina),
     });
-    fetch(`/api/conteudo?${parametros}`, { cache: "no-store", signal: controle.signal })
-      .then(async (resposta) => {
-        const dados = await resposta.json();
-        if (!resposta.ok) throw new Error(dados.erro || "Não foi possível consultar as notícias.");
+    const consulta = parametros.toString();
+    requisitar<{ itens: Noticia[]; total: number }>(`/api/conteudo?${consulta}`, {
+      cache: "no-store",
+      signal: controle.signal,
+    })
+      .then((dados) => {
         setItens(dados.itens);
         setTotal(dados.total);
-        setErro("");
+        consultaAtual.current = consulta;
+        setErroLista("");
       })
       .catch((falha) => {
-        if (falha.name !== "AbortError") setErro(falha.message);
+        if (foiCancelada(falha)) return;
+        // mantém a lista somente quando ela é da mesma consulta
+        if (consultaAtual.current !== consulta) {
+          setItens([]);
+          setTotal(0);
+        }
+        setErroLista(textoDoErro(falha, "Não foi possível consultar as notícias."));
       })
       .finally(() => {
         if (!controle.signal.aborted) setCarregando(false);
@@ -72,13 +86,11 @@ export default function NoticiasPainel({
     setErro("");
   }
   async function gravar(item: Noticia, dados: NoticiaGecep, publicado = item.publicado) {
-    const resposta = await fetch("/api/conteudo", {
+    await requisitar("/api/conteudo", {
       method: "PUT",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({ id: item.id, tipo: "noticias", dados, publicado }),
     });
-    const resultado = await resposta.json();
-    if (!resposta.ok) throw new Error(resultado.erro || "Não foi possível salvar a notícia.");
   }
   async function confirmar() {
     if (!acao) return;
@@ -86,23 +98,19 @@ export default function NoticiasPainel({
     setErro("");
     try {
       if (acao.tipo === "arquivar") {
-        const resposta = await fetch("/api/conteudo", {
+        await requisitar("/api/conteudo", {
           method: "PUT",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({ id: acao.item.id, acao: "arquivar" }),
         });
-        const dados = await resposta.json();
-        if (!resposta.ok) throw new Error(dados.erro || "Não foi possível arquivar.");
       } else {
-        const resposta = await fetch(`/api/conteudo?id=${acao.item.id}`, { method: "DELETE" });
-        const dados = await resposta.json();
-        if (!resposta.ok) throw new Error(dados.erro || "Não foi possível excluir.");
+        await requisitar(`/api/conteudo?id=${acao.item.id}`, { method: "DELETE" });
       }
       janela.current?.close();
       setAcao(null);
       atualizar();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível concluir.");
+      setErro(textoDoErro(falha, "Não foi possível concluir."));
     } finally {
       setSalvando(false);
     }
@@ -121,8 +129,12 @@ export default function NoticiasPainel({
             key={valor}
             aria-pressed={visao === valor}
             onClick={() => {
+              const anoAtual = String(anoDoPortal());
+              setErro("");
+              // a aba já aberta sem filtros não tem o que consultar
+              if (visao === valor && ano === anoAtual && !busca && pagina === 1) return;
               setVisao(valor);
-              setAno(String(anoDoPortal()));
+              setAno(anoAtual);
               setBusca("");
               setPagina(1);
               setCarregando(true);
@@ -168,16 +180,13 @@ export default function NoticiasPainel({
           </label>
         </div>
       )}
-      {erro && !acao && (
-        <p role="alert" className="erro-painel">
-          {erro}
-        </p>
-      )}
+      {!acao && <AvisoErro texto={erro} />}
+      <AvisoLista texto={erroLista} tentarNovamente={atualizar} ocupado={carregando} />
       {carregando ? (
         <p role="status">Carregando notícias…</p>
       ) : (
         <div className="lista-painel">
-          {!itens.length && <p>Nenhuma notícia nesta seção.</p>}
+          {!itens.length && !erroLista && <p>Nenhuma notícia nesta seção.</p>}
           {itens.map((item) => (
             <article key={item.id}>
               <span className={item.publicado ? "estado-publicado" : "estado-rascunho"}>
@@ -215,6 +224,7 @@ export default function NoticiasPainel({
                         )
                           return;
                         setSalvando(true);
+                        setErro("");
                         try {
                           await gravar(item, { ...item.dados, destaque: false });
                           atualizar();
@@ -223,11 +233,7 @@ export default function NoticiasPainel({
                             mensagem: `“${item.titulo}” continua disponível na página de notícias.`,
                           });
                         } catch (falha) {
-                          setErro(
-                            falha instanceof Error
-                              ? falha.message
-                              : "Não foi possível retirar o destaque.",
-                          );
+                          setErro(textoDoErro(falha, "Não foi possível retirar o destaque."));
                         } finally {
                           setSalvando(false);
                         }
@@ -238,7 +244,7 @@ export default function NoticiasPainel({
                 )}
               </div>
               <div className="acoes-item-painel">
-                <button type="button" onClick={() => editar(item)}>
+                <button type="button" onClick={() => editar(item)} disabled={salvando}>
                   Editar
                 </button>
                 {item.publicado && (
@@ -319,11 +325,7 @@ export default function NoticiasPainel({
               ? "A notícia deixará de ser pública e continuará disponível na aba Arquivadas."
               : "Esta exclusão é permanente."}
           </p>
-          {erro && (
-            <p role="alert" className="erro-painel">
-              {erro}
-            </p>
-          )}
+          {acao && <AvisoErro texto={erro} />}
           <div className="acoes-dialogo-anonimato">
             <button type="button" className="botao-secundario" onClick={fechar} disabled={salvando}>
               Cancelar

@@ -16,6 +16,9 @@ import { confirmarNoPainel, confirmarPublicacao } from "./confirmacao-painel";
 import { useResultadoPublicacao } from "./ResultadoPublicacao";
 import { dataDoPortal } from "../conteudo/periodos";
 import { rotuloDiasDeAula } from "../mapa/dias-de-aula";
+import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
+import { requisitar, textoDoErro } from "../lib/requisicao";
+import { conflitosDaSala } from "../mapa/conflitos";
 type ValorFormulario = string | number | boolean | null;
 type FormularioMapa = Record<string, ValorFormulario>;
 const dadosVazios: DadosMapa = { categorias: [], locais: [], turmas: [], ensalamentos: [] };
@@ -37,7 +40,8 @@ export default function PainelMapaColegio({
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [mudou, setMudou] = useState(false);
-  const [erro, setErro] = useState("");
+  const [erro, setErro] = useErro();
+  const [erroLista, setErroLista] = useState("");
   const [sucesso, setSucesso] = useState("");
   const mostrarResultado = useResultadoPublicacao();
   const [vincularTurma, setVincularTurma] = useState(false);
@@ -47,8 +51,9 @@ export default function PainelMapaColegio({
   const carregar = useCallback(async () => {
     try {
       setDados(await buscarDadosMapa());
+      setErroLista("");
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível carregar as salas.");
+      setErroLista(textoDoErro(falha, "Não foi possível carregar as salas."));
     } finally {
       setCarregando(false);
     }
@@ -169,36 +174,36 @@ export default function PainelMapaColegio({
       // revisa conflitos antes de salvar a sala e a ocupação juntas
       let substituicoes: number[] = [];
       while (true) {
-        const resposta = await fetch("/api/mapa", {
-          method: idEditando ? "PUT" : "POST",
-          headers: { "content-type": "application/json" },
-          body: JSON.stringify({
-            entidade: "locais",
-            id: idEditando,
-            dados: {
-              ...formulario,
-              ...(vincularTurma
-                ? { turmaId: Number(turmaId), substituirOcupacoes: substituicoes }
-                : {}),
-            },
-          }),
-        });
-        const resultado = await resposta.json();
-        if (resposta.status === 409 && resultado.conflitos?.length) {
+        try {
+          await requisitar("/api/mapa", {
+            method: idEditando ? "PUT" : "POST",
+            headers: { "content-type": "application/json" },
+            body: JSON.stringify({
+              entidade: "locais",
+              id: idEditando,
+              dados: {
+                ...formulario,
+                ...(vincularTurma
+                  ? { turmaId: Number(turmaId), substituirOcupacoes: substituicoes }
+                  : {}),
+              },
+            }),
+          });
+          break;
+        } catch (falha) {
+          const ocupacoes = conflitosDaSala(falha);
+          if (!ocupacoes) throw falha;
           if (
             !(await confirmarNoPainel(
               "Substituir a ocupação desta sala?",
-              `Os dias e horários coincidem com ${resultado.conflitos.map((item: { nome: string }) => item.nome).join(", ")}. A ocupação anterior ficará no histórico.`,
+              `Os dias e horários coincidem com ${ocupacoes.map((item) => item.nome).join(", ")}. A ocupação anterior ficará no histórico.`,
               "Substituir ocupação",
               "Continuar editando",
             ))
           )
             return;
-          substituicoes = resultado.conflitos.map((item: { id: number }) => item.id);
-          continue;
+          substituicoes = ocupacoes.map((item) => item.id);
         }
-        if (!resposta.ok) throw new Error(resultado.erro || "Não foi possível salvar a sala.");
-        break;
       }
       setFormulario(null);
       setMudou(false);
@@ -206,7 +211,7 @@ export default function PainelMapaColegio({
       else setSucesso("Sala salva fora do público.");
       await carregar();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível salvar a sala.");
+      setErro(textoDoErro(falha, "Não foi possível salvar a sala."));
     } finally {
       setSalvando(false);
     }
@@ -238,15 +243,11 @@ export default function PainelMapaColegio({
     setErro("");
     setSalvando(true);
     try {
-      const resposta = await fetch(`/api/mapa?entidade=locais&id=${local.id}`, {
-        method: "DELETE",
-      });
-      const resultado = await resposta.json();
-      if (!resposta.ok) throw new Error(resultado.erro || "Não foi possível excluir a sala.");
+      await requisitar(`/api/mapa?entidade=locais&id=${local.id}`, { method: "DELETE" });
       setSucesso("Sala excluída.");
       await carregar();
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível excluir a sala.");
+      setErro(textoDoErro(falha, "Não foi possível excluir a sala."));
     } finally {
       setSalvando(false);
     }
@@ -259,16 +260,20 @@ export default function PainelMapaColegio({
     try {
       const corpo = new FormData();
       corpo.append("arquivo", arquivo);
-      const resposta = await fetch("/api/arquivos", { method: "POST", body: corpo });
-      const resultado = await resposta.json();
-      if (!resposta.ok) throw new Error(resultado.erro || "Não foi possível enviar a imagem.");
+      const resultado = await requisitar<{ url: string }>("/api/arquivos", {
+        method: "POST",
+        body: corpo,
+        precisa: "url",
+      });
       mudar("imagemUrl", resultado.url);
     } catch (falha) {
-      setErro(falha instanceof Error ? falha.message : "Não foi possível enviar a imagem.");
+      setErro(textoDoErro(falha, "Não foi possível enviar a imagem."));
     } finally {
       setSalvando(false);
     }
   }
+  // sem os tipos de local o cadastro ficaria incompleto
+  const semDados = Boolean(erroLista) && !dados.categorias.length;
   return (
     <section className="painel-mapa">
       <header className="topo-painel">
@@ -281,15 +286,25 @@ export default function PainelMapaColegio({
           </p>
         </div>
         {!formulario && (
-          <button type="button" disabled={carregando || salvando} onClick={novoRegistro}>
+          <button
+            type="button"
+            disabled={carregando || salvando || semDados}
+            onClick={novoRegistro}
+          >
             + Cadastrar sala
           </button>
         )}
       </header>
-      {erro && (
-        <p className="erro-painel" role="alert">
-          {erro}
-        </p>
+      <AvisoErro texto={erro} />
+      {!formulario && (
+        <AvisoLista
+          texto={erroLista}
+          ocupado={carregando}
+          tentarNovamente={() => {
+            setCarregando(true);
+            void carregar();
+          }}
+        />
       )}
       {sucesso && (
         <p className="sucesso-painel" role="status">
@@ -300,7 +315,7 @@ export default function PainelMapaColegio({
         <form className="formulario-painel formulario-mapa-painel" onSubmit={salvar}>
           <div className="titulo-formulario-painel">
             <h2>{idEditando ? "Atualizar sala" : "Cadastrar sala"}</h2>
-            <button type="button" onClick={fecharFormulario}>
+            <button type="button" onClick={fecharFormulario} disabled={salvando}>
               Fechar
             </button>
           </div>
@@ -361,7 +376,7 @@ export default function PainelMapaColegio({
             </details>
           )}
           <div className="acoes-formulario-painel">
-            <button type="button" onClick={fecharFormulario}>
+            <button type="button" onClick={fecharFormulario} disabled={salvando}>
               Cancelar
             </button>
             <button type="submit" disabled={salvando}>
@@ -416,7 +431,7 @@ export default function PainelMapaColegio({
               />
             ))}
           </div>
-          {!carregando && !registros.length && <p>Nenhuma sala encontrada.</p>}
+          {!carregando && !erroLista && !registros.length && <p>Nenhuma sala encontrada.</p>}
         </>
       )}
     </section>
@@ -758,11 +773,9 @@ function formatarData(data?: string) {
 // busca todos os dados administrativos do mapa
 async function buscarDadosMapa(): Promise<DadosMapa> {
   // consulta também os rascunhos
-  const resposta = await fetch("/api/mapa?todos=1", { cache: "no-store" });
-  // lê os grupos retornados
-  const resultado = (await resposta.json()) as Partial<DadosMapa> & { erro?: string };
-  if (!resposta.ok)
-    throw new Error(resultado.erro || "Não foi possível carregar o mapa e o ensalamento.");
+  const resultado = await requisitar<Partial<DadosMapa>>("/api/mapa?todos=1", {
+    cache: "no-store",
+  });
   return {
     categorias: resultado.categorias ?? [],
     locais: resultado.locais ?? [],

@@ -2,7 +2,9 @@
 
 import { useEffect, useState } from "react";
 import type { RegistroArquivado } from "../eventos/arquivo-publicacao";
-import { dataLegivel, requisitarPainel, type Identificador } from "./painel-eventos-comum";
+import { dataLegivel, type Identificador } from "./painel-eventos-comum";
+import { AvisoLista } from "./AvisoErro";
+import { requisitar, textoDoErro } from "../lib/requisicao";
 
 // busca os itens arquivados quando a pessoa abre o histórico
 export default function ArquivoPublicacao({
@@ -17,10 +19,11 @@ export default function ArquivoPublicacao({
   const [aberto, setAberto] = useState(false);
   const [itens, setItens] = useState<RegistroArquivado[] | null>(null);
   const [erro, setErro] = useState("");
+  const [tentativa, setTentativa] = useState(0);
   useEffect(() => {
     if (!aberto) return;
     const controle = new AbortController();
-    requisitarPainel<{ itens: RegistroArquivado[] }>(`/api/${area}/${id}?todos=1&arquivo=1`, {
+    requisitar<{ itens: RegistroArquivado[] }>(`/api/${area}/${id}?todos=1&arquivo=1`, {
       signal: controle.signal,
     })
       .then((dados) => {
@@ -30,10 +33,11 @@ export default function ArquivoPublicacao({
         }
       })
       .catch((falha) => {
-        if (!controle.signal.aborted) setErro(falha.message);
+        if (!controle.signal.aborted)
+          setErro(textoDoErro(falha, "Não foi possível consultar os itens arquivados."));
       });
     return () => controle.abort();
-  }, [aberto, area, id, cadastro]);
+  }, [aberto, area, id, cadastro, tentativa]);
   return (
     <details
       className="arquivo-publicacao"
@@ -48,7 +52,13 @@ export default function ArquivoPublicacao({
       <summary>Consultar itens arquivados</summary>
       {aberto &&
         (erro ? (
-          <p role="alert">{erro}</p>
+          <AvisoLista
+            texto={erro}
+            tentarNovamente={() => {
+              setErro("");
+              setTentativa((valor) => valor + 1);
+            }}
+          />
         ) : !itens ? (
           <p role="status">Carregando…</p>
         ) : !itens.length ? (

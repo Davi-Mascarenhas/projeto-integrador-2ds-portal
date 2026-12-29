@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { tiposComAno } from "./ciclos";
 import { ordenarConteudosMaisRecentes } from "./ordenacao";
 import type { DadosPorTipo, TipoConteudo } from "./tipos";
+import { foiCancelada, requisitar } from "../lib/requisicao";
 
 const avisoFalha = "Não foi possível atualizar os dados. Tente novamente em alguns instantes.";
 
@@ -30,24 +31,19 @@ export function useConteudoPublico<T extends TipoConteudo>(
     const controle = new AbortController();
 
     // consulta os conteúdos públicos da api
-    fetch(`/api/conteudo?tipo=${tipo}${tiposComAno.includes(tipo) ? "&ano=todos" : ""}`, {
+    requisitar<{
+      itens: Array<{
+        id: number;
+        dados: DadosPorTipo[T];
+        publicado: boolean;
+        agendado?: boolean;
+        arquivadoAno?: boolean;
+        criadoEm?: string;
+      }>;
+    }>(`/api/conteudo?tipo=${tipo}${tiposComAno.includes(tipo) ? "&ano=todos" : ""}`, {
       signal: controle.signal,
       cache: "no-store",
     })
-      .then(async (resposta) => {
-        if (!resposta.ok) throw new Error("Conteúdo temporariamente indisponível.");
-        // define o formato esperado da resposta
-        return resposta.json() as Promise<{
-          itens: Array<{
-            id: number;
-            dados: DadosPorTipo[T];
-            publicado: boolean;
-            agendado?: boolean;
-            arquivadoAno?: boolean;
-            criadoEm?: string;
-          }>;
-        }>;
-      })
       .then((resultado) => {
         // junta os dados do item com os campos do registro
         setDados(
@@ -66,7 +62,7 @@ export function useConteudoPublico<T extends TipoConteudo>(
         setCarregando(false);
       })
       .catch((falha) => {
-        if (falha instanceof Error && falha.name === "AbortError") return;
+        if (foiCancelada(falha)) return;
         setErro(avisoFalha);
         setCarregando(false);
       });

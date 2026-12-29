@@ -7,6 +7,8 @@ import { cargosPainel } from "../lib/cargos";
 import { turnosEquipe, type MembroEquipePresenca } from "../lib/equipe";
 import CheckboxComAjuda from "./CheckboxComAjuda";
 import "./membros-presentes-reuniao.css";
+import { AvisoLista } from "./AvisoErro";
+import { foiCancelada, requisitar, textoDoErro } from "../lib/requisicao";
 
 export type MembroPresenteGecep = {
   membroId: number;
@@ -54,15 +56,17 @@ export default function MembrosPresentesReuniao({
   // considera somente os integrantes publicados na equipe
   useEffect(() => {
     const controle = new AbortController();
-    fetch("/api/equipe-presencas", { cache: "no-store", signal: controle.signal })
-      .then(async (resposta) => {
-        const dados = await resposta.json();
-        if (!resposta.ok) throw new Error(dados.erro || "Não foi possível consultar a Equipe.");
+    requisitar<{ itens: MembroEquipePresenca[] }>("/api/equipe-presencas", {
+      cache: "no-store",
+      signal: controle.signal,
+    })
+      .then((dados) => {
         setMembros(dados.itens);
         setErro("");
       })
       .catch((falha) => {
-        if (falha.name !== "AbortError") setErro(falha.message);
+        if (!foiCancelada(falha))
+          setErro(textoDoErro(falha, "Não foi possível consultar a Equipe."));
       })
       .finally(() => {
         if (!controle.signal.aborted) setCarregando(false);
@@ -147,22 +151,17 @@ export default function MembrosPresentesReuniao({
         </button>
       </div>
       {carregando && <p role="status">Consultando a Equipe…</p>}
-      {erro && (
-        <p role="alert">
-          {erro}{" "}
-          <button
-            type="button"
-            className="pev-botao"
-            onClick={() => {
-              setCarregando(true);
-              setTentativa((atual) => atual + 1);
-            }}
-          >
-            Tentar novamente
-          </button>
-        </p>
+      <AvisoLista
+        texto={erro}
+        ocupado={carregando}
+        tentarNovamente={() => {
+          setCarregando(true);
+          setTentativa((atual) => atual + 1);
+        }}
+      />
+      {!valor.length && !erro && (
+        <p className="membros-presentes__vazio">Nenhum integrante selecionado.</p>
       )}
-      {!valor.length && <p className="membros-presentes__vazio">Nenhum integrante selecionado.</p>}
       <ul className="membros-presentes__lista">
         {valor.map((item) => (
           <li key={`${item.membroId}-${item.cargoChave}-${item.vaga}`}>

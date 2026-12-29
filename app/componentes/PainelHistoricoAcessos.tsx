@@ -1,8 +1,10 @@
 "use client";
 
 // mostra cada entrada e permite abrir as alterações feitas naquela sessão
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { obterCargo } from "../lib/cargos";
+import { AvisoLista } from "./AvisoErro";
+import { foiCancelada, requisitar, textoDoErro } from "../lib/requisicao";
 
 type Entrada = { id: number; nome: string; cargo: string; entradaEm: string; totalAcoes: number };
 type Acao = { id: number; resumo: string; criadoEm: string };
@@ -22,22 +24,28 @@ export default function PainelHistoricoAcessos() {
   const [paginaAcoes, setPaginaAcoes] = useState(1);
   const [erroDetalhe, setErroDetalhe] = useState("");
   const [carregandoDetalhe, setCarregandoDetalhe] = useState(false);
+  const [tentativaDetalhe, setTentativaDetalhe] = useState(0);
+  // consulta que trouxe a lista atual
+  const consultaAtual = useRef("");
   useEffect(() => {
     const controle = new AbortController();
-    fetch(`/api/historico-acessos?pagina=${pagina}&busca=${encodeURIComponent(buscaAplicada)}`, {
-      cache: "no-store",
-      signal: controle.signal,
-    })
-      .then(async (resposta) => {
-        const dados = await resposta.json();
-        if (!resposta.ok) throw new Error(dados.erro || "Não foi possível carregar as entradas.");
+    const consulta = `pagina=${pagina}&busca=${encodeURIComponent(buscaAplicada)}`;
+    requisitar<{ itens: Entrada[]; total: number; totalPaginas: number }>(
+      `/api/historico-acessos?${consulta}`,
+      { cache: "no-store", signal: controle.signal },
+    )
+      .then((dados) => {
+        consultaAtual.current = consulta;
         setItens(dados.itens);
         setTotal(dados.total);
         setTotalPaginas(dados.totalPaginas);
         setErro("");
       })
       .catch((falha) => {
-        if (falha.name !== "AbortError") setErro(falha.message);
+        if (foiCancelada(falha)) return;
+        // mantém a lista somente quando ela é da mesma consulta
+        if (consultaAtual.current !== consulta) setItens([]);
+        setErro(textoDoErro(falha, "Não foi possível carregar as entradas."));
       })
       .finally(() => {
         if (!controle.signal.aborted) setCarregando(false);
@@ -47,24 +55,24 @@ export default function PainelHistoricoAcessos() {
   useEffect(() => {
     if (!aberta) return;
     const controle = new AbortController();
-    fetch(`/api/historico-acessos?id=${aberta}&pagina=${paginaAcoes}`, {
+    requisitar<Detalhe>(`/api/historico-acessos?id=${aberta}&pagina=${paginaAcoes}`, {
       cache: "no-store",
       signal: controle.signal,
     })
-      .then(async (resposta) => {
-        const dados = await resposta.json();
-        if (!resposta.ok) throw new Error(dados.erro || "Não foi possível consultar esta entrada.");
+      .then((dados) => {
         setDetalhe(dados);
         setErroDetalhe("");
       })
       .catch((falha) => {
-        if (falha.name !== "AbortError") setErroDetalhe(falha.message);
+        if (foiCancelada(falha)) return;
+        setDetalhe(null);
+        setErroDetalhe(textoDoErro(falha, "Não foi possível consultar esta entrada."));
       })
       .finally(() => {
         if (!controle.signal.aborted) setCarregandoDetalhe(false);
       });
     return () => controle.abort();
-  }, [aberta, paginaAcoes, atualizacao]);
+  }, [aberta, paginaAcoes, atualizacao, tentativaDetalhe]);
   function abrir(id: number) {
     setAberta(aberta === id ? null : id);
     setDetalhe(null);
@@ -115,13 +123,9 @@ export default function PainelHistoricoAcessos() {
           Buscar
         </button>
       </form>
-      {erro && (
-        <p role="alert" className="erro-painel">
-          {erro}
-        </p>
-      )}
+      <AvisoLista texto={erro} tentarNovamente={atualizar} ocupado={carregando} />
       {carregando && <p role="status">Carregando entradas...</p>}
-      {!carregando && (
+      {!carregando && (!erro || Boolean(itens.length)) && (
         <p className="ajuda-busca">
           {total} {total === 1 ? "entrada registrada" : "entradas registradas"}. Datas e horários do
           Paraná. O histórico começa com os logins feitos após a ativação deste recurso.
@@ -153,7 +157,14 @@ export default function PainelHistoricoAcessos() {
             </button>
             {aberta === entrada.id && (
               <div className="acoes-entrada" id={`acoes-entrada-${entrada.id}`}>
-                {erroDetalhe && <p role="alert">{erroDetalhe}</p>}
+                <AvisoLista
+                  texto={erroDetalhe}
+                  ocupado={carregandoDetalhe}
+                  tentarNovamente={() => {
+                    setCarregandoDetalhe(true);
+                    setTentativaDetalhe((valor) => valor + 1);
+                  }}
+                />
                 {carregandoDetalhe && <p role="status">Consultando ações...</p>}
                 {!carregandoDetalhe && detalhe?.acoes.length === 0 && (
                   <p>
