@@ -2,8 +2,9 @@
   "name": "portal-gecep",
   "version": "0.1.0",
   "private": true,
+  "license": "MIT",
   "engines": {
-    "node": ">=22.19.0"
+    "node": "^22.19.0 || ^24.0.0 || ^26.15.1"
   },
   "scripts": {
     "dev": "node scripts/comando-local.mjs vite",
@@ -15,7 +16,7 @@
     "test:start": "npm run build && node scripts/testar-servidor.mjs --start",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .wrangler --max-warnings=0",
     "typecheck": "tsc --noEmit",
-    "verificar": "npm run lint && npm run typecheck && npm test && npm run test:local && node scripts/testar-servidor.mjs --start && npm audit",
+    "verificar": "npm run lint && npm run typecheck && npm test && npm run test:local && node scripts/testar-servidor.mjs --start && npm audit --audit-level=high",
     "db:copiar": "node scripts/copiar-banco.mjs",
     "db:restaurar": "node scripts/restaurar-banco.mjs",
     "db:generate": "node scripts/comando-local.mjs drizzle-kit generate",

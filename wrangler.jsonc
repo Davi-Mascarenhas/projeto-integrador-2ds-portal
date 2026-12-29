@@ -4,6 +4,9 @@
   // identifica o servidor do portal
   "name": "portal-gecep",
   "main": "worker/index.ts",
+  // desliga endereços alternativos por padrão
+  "workers_dev": false,
+  "preview_urls": false,
   // define a versão e os recursos de compatibilidade
   "compatibility_date": "2026-05-20",
   "compatibility_flags": ["nodejs_compat"],
@@ -26,10 +29,35 @@
       "bucket_name": "portal-gecep-arquivos",
     },
   ],
-  // separa o banco publicado dos dados de desenvolvimento
+  // separa homologação e produção dos dados locais
   "env": {
+    "homologacao": {
+      "name": "portal-gecep-homologacao",
+      // homologação atende no endereço de testes da conta sem criar prévia por versão
+      "workers_dev": true,
+      "preview_urls": false,
+      // usa producao para manter https, cookies seguros, migrações e desligar o formato antigo de senha
+      "vars": { "AMBIENTE": "producao" },
+      "secrets": { "required": ["ADMIN_LOGIN", "ADMIN_PASSWORD", "SESSION_SECRET"] },
+      "ratelimits": [
+        { "name": "LIMITE_LOGIN", "namespace_id": "20261219", "simple": { "limit": 12, "period": 60 } },
+      ],
+      "d1_databases": [
+        {
+          "binding": "DB",
+          "database_name": "portal-gecep-homologacao",
+          "migrations_dir": "drizzle",
+        },
+      ],
+      "r2_buckets": [
+        { "binding": "BUCKET", "bucket_name": "portal-gecep-homologacao-arquivos" },
+      ],
+    },
     "producao": {
       "name": "portal-gecep",
+      // produção responde só pelo domínio oficial configurado na conta
+      "workers_dev": false,
+      "preview_urls": false,
       "vars": { "AMBIENTE": "producao" },
       "secrets": { "required": ["ADMIN_LOGIN", "ADMIN_PASSWORD", "SESSION_SECRET"] },
       // evita muitas tentativas seguidas no mesmo login mesmo em navegadores diferentes

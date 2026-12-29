@@ -4,7 +4,7 @@ Site do Grêmio Estudantil do Colégio Estadual do Paraná para informar, organi
 
 ## Como rodar
 
-1. Instale o Node.js 22.19 ou superior e execute `npm ci` na pasta do projeto
+1. Instale o Node.js indicado em `.nvmrc` (26.15.1; as linhas LTS 22.19+ e 24 também são aceitas em `package.json`) e execute `npm ci` na pasta do projeto
 2. Se o arquivo `.dev.vars` ainda não existir, copie `.dev.vars.example` para esse nome e configure `ADMIN_LOGIN`, `ADMIN_PASSWORD` e `SESSION_SECRET`. Para gerar a chave de sessão, execute `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`
 3. Execute `npm run dev` e abra o endereço informado no terminal, normalmente `http://127.0.0.1:5173`
 
@@ -14,7 +14,7 @@ Para executar a versão compilada, use `npm run build` e depois `npm run start`.
 
 ## Antes de publicar
 
-O projeto usa Cloudflare Workers, D1 e R2. O ambiente `producao` tem um banco separado. Guarde o arquivo `.dev.vars` e a pasta `.wrangler` apenas no computador de desenvolvimento.
+O projeto usa Cloudflare Workers, D1 e R2, com ambientes separados para `homologacao` e `producao`. Guarde o arquivo `.dev.vars` e a pasta `.wrangler` apenas no computador de desenvolvimento. Para o passo a passo completo (conta, homologação, domínio, `Always Use HTTPS`, medições, cópias e licenças), consulte [docs/publicacao.md](docs/publicacao.md), [docs/recuperacao.md](docs/recuperacao.md) e [docs/licencas.md](docs/licencas.md).
 
 1. Execute `npm run verificar` para conferir o código, a compilação, os testes automáticos, o servidor local, a prévia compilada e as dependências. Os testes usam dados descartáveis.
 2. Execute `npm run deploy:verificar` para conferir o pacote e simular a publicação sem enviar arquivos. A simulação funciona antes da contratação. A publicação e a migração remota exigem o identificador do banco real. Para voltar à prévia local depois, rode `npm run build`.
