@@ -13,6 +13,14 @@ import AvisoErro, { AvisoLista } from "./AvisoErro";
 
 export type Identificador = number;
 export type AoMudarEstadoSujo = (sujo: boolean) => void;
+// avisos e travas que as ações de um mesmo editor dividem
+export type EstadoEnvio = {
+  salvando: boolean;
+  setSalvando: (salvando: boolean) => void;
+  setErro: (texto: string) => void;
+  setSucesso: (texto: string) => void;
+  setMudou: (mudou: boolean) => void;
+};
 
 let navegacaoAutorizadaAte = 0;
 
