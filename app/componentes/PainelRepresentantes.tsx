@@ -20,9 +20,6 @@ import {
   dataLegivel,
   niveisPainel,
   normalizarBusca,
-  obterBooleano,
-  obterNumero,
-  obterTexto,
   requisitarTodasPaginasPainel,
   turnosPainel,
   useAvisoMudancas,
@@ -33,39 +30,16 @@ import {
 import { anoDoPortal, dataDoPortal } from "../conteudo/periodos";
 import type { ContatoRepresentante } from "../eventos/tipos";
 import { nomesContatosRepresentante } from "../eventos/contatos-representante";
-import ArquivoAnual from "./ArquivoAnual";
+import ArquivoAnual, { type ItemArquivoAnual } from "./ArquivoAnual";
 import { confirmarNoPainel, confirmarPublicacao } from "./confirmacao-painel";
 import { useResultadoPublicacao } from "./ResultadoPublicacao";
 import { useErro } from "./AvisoErro";
 import { requisitar, textoDoErro } from "../lib/requisicao";
-
-type Representante = {
-  ano: number;
-  turmaAtividadeId: number | null;
-  id: Identificador;
-  nome: string;
-  nomeExibicao: string;
-  nivelEnsino: string;
-  serie: string;
-  turma: string;
-  turno: string;
-  funcao: string;
-  inicioMandato: string;
-  fimMandato: string;
-  ativo: boolean;
-  publicado: boolean;
-  jaPublicado?: boolean;
-  visivelNoHistorico?: boolean;
-  ordem: number;
-  observacaoPublica: string;
-  observacaoInterna: string;
-  contatos: ContatoRepresentante[];
-  contatosPublicos: boolean;
-  destituidoEm: string;
-  arquivadoEm?: string;
-  criadoEm?: string;
-  atualizadoEm?: string;
-};
+import {
+  lerRepresentante,
+  lerRepresentanteSalvo,
+  type RepresentantePainel as Representante,
+} from "../eventos/respostas-painel";
 
 type FormularioRepresentante = Omit<
   Representante,
@@ -134,14 +108,12 @@ export default function PainelRepresentantes({
     setCarregando(true);
     try {
       const [resultado, mapa] = await Promise.all([
-        requisitarTodasPaginasPainel<Record<string, unknown>>("/api/representantes?todos=1", [
-          "representantes",
-        ]),
+        requisitarTodasPaginasPainel("/api/representantes?todos=1", lerRepresentante),
         requisitar<{ turmas: TurmaAtividadeMapaPublica[] }>("/api/mapa", {
           cache: "no-store",
         }),
       ]);
-      setItens(resultado.map(normalizarRepresentante));
+      setItens(resultado);
       setTurmasPublicadas(mapa.turmas);
       setErroLista("");
     } catch (falha) {
@@ -226,7 +198,7 @@ export default function PainelRepresentantes({
   }
 
   // retira ou devolve um mandato antigo na consulta por ano
-  async function mudarConsulta({ id }: { id: Identificador }, visivel: boolean) {
+  async function mudarConsulta({ id }: ItemArquivoAnual, visivel: boolean) {
     await requisitar("/api/representantes", {
       method: "PUT",
       headers: { "content-type": "application/json" },
@@ -299,10 +271,10 @@ export default function PainelRepresentantes({
     setSucesso("");
     try {
       const dados = { ...formulario, nomeExibicao: formulario.nomeExibicao || formulario.nome };
-      const { item } = await requisitar<{ item: Representante }>("/api/representantes", {
+      const item = await requisitar("/api/representantes", {
         method: idEditando === null ? "POST" : "PUT",
         ...corpoJson(idEditando === null ? { dados } : { id: idEditando, dados }),
-        precisa: "item",
+        ler: lerRepresentanteSalvo,
       });
       setFormulario(null);
       setIdEditando(null);
@@ -664,7 +636,7 @@ export default function PainelRepresentantes({
                 {idEditando === null ? (
                   <select
                     value={formulario.funcao}
-                    onChange={(e) => mudar("funcao", e.target.value)}
+                    onChange={(e) => mudar("funcao", e.target.value as Representante["funcao"])}
                     required
                   >
                     {funcoes.map(([valor, nome]) => (
@@ -1192,36 +1164,6 @@ function nomeTurno(valor: string) {
 }
 function compararTurmas(a: string, b: string) {
   return a.localeCompare(b, "pt-BR", { numeric: true, sensitivity: "base" });
-}
-
-function normalizarRepresentante(registro: Record<string, unknown>): Representante {
-  return {
-    ano: obterNumero(registro, "ano") || anoDoPortal(),
-    turmaAtividadeId: Number(registro.turmaAtividadeId) || null,
-    id: (registro.id as Identificador) ?? crypto.randomUUID(),
-    nome: obterTexto(registro, "nome"),
-    nomeExibicao: obterTexto(registro, "nomeExibicao", "nomeExibicaoPublica"),
-    nivelEnsino: obterTexto(registro, "nivelEnsino", "nivel") || "outro",
-    serie: obterTexto(registro, "serie", "anoSerie", "ano"),
-    turma: obterTexto(registro, "turma"),
-    turno: obterTexto(registro, "turno"),
-    funcao: obterTexto(registro, "funcao") || "titular",
-    inicioMandato: obterTexto(registro, "inicioMandato"),
-    fimMandato: obterTexto(registro, "fimMandato"),
-    ativo: obterBooleano(registro, "ativo", true),
-    publicado: obterBooleano(registro, "publicado"),
-    jaPublicado: obterBooleano(registro, "jaPublicado"),
-    visivelNoHistorico: obterBooleano(registro, "visivelNoHistorico"),
-    ordem: obterNumero(registro, "ordem"),
-    observacaoPublica: obterTexto(registro, "observacaoPublica"),
-    contatos: Array.isArray(registro.contatos) ? (registro.contatos as ContatoRepresentante[]) : [],
-    contatosPublicos: obterBooleano(registro, "contatosPublicos"),
-    destituidoEm: obterTexto(registro, "destituidoEm"),
-    arquivadoEm: obterTexto(registro, "arquivadoEm"),
-    criadoEm: obterTexto(registro, "criadoEm") || undefined,
-    observacaoInterna: obterTexto(registro, "observacaoInterna"),
-    atualizadoEm: obterTexto(registro, "atualizadoEm") || undefined,
-  };
 }
 
 // distingue turmas de idiomas com o mesmo nome pelo curso e pelos dias e horários

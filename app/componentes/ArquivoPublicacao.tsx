@@ -4,6 +4,8 @@ import { useEffect, useState } from "react";
 import type { RegistroArquivado } from "../eventos/arquivo-publicacao";
 import { dataLegivel, type Identificador } from "./painel-eventos-comum";
 import { AvisoLista } from "./AvisoErro";
+import { lerRegistroArquivado } from "../eventos/respostas-painel";
+import { lerLista } from "../lib/formatos-api";
 import { requisitar, textoDoErro } from "../lib/requisicao";
 
 // busca os itens arquivados quando a pessoa abre o histórico
@@ -23,12 +25,13 @@ export default function ArquivoPublicacao({
   useEffect(() => {
     if (!aberto) return;
     const controle = new AbortController();
-    requisitar<{ itens: RegistroArquivado[] }>(`/api/${area}/${id}?todos=1&arquivo=1`, {
+    requisitar(`/api/${area}/${id}?todos=1&arquivo=1`, {
       signal: controle.signal,
+      ler: (resposta) => lerLista(resposta, lerRegistroArquivado),
     })
-      .then((dados) => {
+      .then((recebidos) => {
         if (!controle.signal.aborted) {
-          setItens(dados.itens);
+          setItens(recebidos);
           setErro("");
         }
       })

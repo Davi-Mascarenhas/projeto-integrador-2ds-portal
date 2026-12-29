@@ -4,7 +4,7 @@ import { iniciarPedido, terminarPedido } from "./envios";
 type CodigoErro = "rede" | "resposta" | "sessao" | "servidor";
 
 export const eventoSessao = "gecep-sessao-encerrada";
-const avisoGeral = "Não foi possível concluir a operação. Tente novamente.";
+export const avisoGeral = "Não foi possível concluir a operação. Tente novamente.";
 const avisoIncerto =
   "Não foi possível confirmar se a alteração foi salva. Confira antes de tentar novamente.";
 let ordem = 0;
@@ -24,11 +24,13 @@ export class ErroRequisicao extends Error {
   }
 }
 
-export type OpcoesRequisicao = RequestInit & {
+export type OpcoesRequisicao<T = unknown> = RequestInit & {
   // consultas automáticas não interrompem quem está digitando
   silenciosa?: boolean;
   // campo da resposta que a tela usa depois de enviar
   precisa?: string;
+  // confere a resposta antes de entregar os dados à tela
+  ler?: (dados: unknown) => T;
 };
 
 // separa os pedidos feitos antes e depois de fechar o aviso de sessão
@@ -55,8 +57,8 @@ async function buscar(url: string, opcoes: RequestInit) {
   }
 }
 
-export async function requisitar<T>(url: string, opcoes: OpcoesRequisicao = {}): Promise<T> {
-  const { silenciosa, precisa, ...pedido } = opcoes;
+export async function requisitar<T>(url: string, opcoes: OpcoesRequisicao<T> = {}): Promise<T> {
+  const { silenciosa, precisa, ler, ...pedido } = opcoes;
   const envio = !["GET", "HEAD"].includes((pedido.method ?? "GET").toUpperCase());
   const numero = ++ordem;
   iniciarPedido(envio);
@@ -79,7 +81,13 @@ export async function requisitar<T>(url: string, opcoes: OpcoesRequisicao = {}):
         dados,
       );
     }
-    if (!legivel) throw new ErroRequisicao(avisoGeral, resposta.status, "resposta");
+    // o servidor pode ter gravado mesmo quando a resposta não dá para ler
+    if (!legivel)
+      throw new ErroRequisicao(
+        envio && resposta.ok ? avisoIncerto : avisoGeral,
+        resposta.status,
+        "resposta",
+      );
     if (!resposta.ok)
       throw new ErroRequisicao(
         corpo.erro || corpo.mensagem || avisoGeral,
@@ -92,7 +100,13 @@ export async function requisitar<T>(url: string, opcoes: OpcoesRequisicao = {}):
       throw new ErroRequisicao(avisoGeral, resposta.status, "resposta");
     if (precisa && corpo[precisa] == null)
       throw new ErroRequisicao(avisoIncerto, resposta.status, "resposta");
-    return dados as T;
+    if (!ler) return dados as T;
+    try {
+      return ler(dados);
+    } catch (falha) {
+      if (!envio) throw falha;
+      throw new ErroRequisicao(avisoIncerto, resposta.status, "resposta");
+    }
   } finally {
     terminarPedido(envio);
   }

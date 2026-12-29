@@ -37,8 +37,6 @@ import {
   enviarArquivoPainel,
   houveConflito,
   normalizarBusca,
-  obterBooleano,
-  obterTexto,
   requisitarTodasPaginasPainel,
   statusLegivel,
   textoNoFormulario,
@@ -50,39 +48,11 @@ import {
 } from "./painel-eventos-comum";
 import AvisoErro, { useErro } from "./AvisoErro";
 import { requisitar, textoDoErro } from "../lib/requisicao";
-
-type EventoInterno = RegistroAberto & {
-  areaResponsavel: string;
-  id: Identificador;
-  titulo: string;
-  subtitulo: string;
-  slug: string;
-  descricaoCurta: string;
-  descricao: string;
-  categoria: string;
-  imagemCapaUrl: string;
-  dataInicial: string;
-  dataFinal: string;
-  horarioInicial: string;
-  horarioFinal: string;
-  diaTodo: boolean;
-  local: string;
-  turno: string;
-  publicoDestinado: string;
-  organizacao: string;
-  programacao: string;
-  orientacoes: string;
-  linkExterno: string;
-  documentos: string[];
-  imagens: string[];
-  observacoesPublicas: string;
-  observacoesInternas: string;
-  situacao: string;
-  publicado: boolean;
-  jaPublicado?: boolean;
-  arquivado: boolean;
-  atualizadoEm?: string;
-};
+import {
+  lerEvento,
+  lerEventoSalvo,
+  type EventoPainel as EventoInterno,
+} from "../eventos/respostas-painel";
 
 type FormularioEvento = Omit<EventoInterno, "id" | "atualizadoEm" | keyof RegistroAberto>;
 
@@ -159,7 +129,7 @@ export default function PainelEventosInternos({
   const [filtroPublicacao, setFiltroPublicacao] = useState("");
   const [filtroAno, setFiltroAno] = useState(anoEmDiante);
   const [eventoSituacao, setEventoSituacao] = useState<EventoInterno | null>(null);
-  const [situacaoNova, setSituacaoNova] = useState("");
+  const [situacaoNova, setSituacaoNova] = useState<EventoInterno["situacao"]>("proximo");
   const janelaSituacao = useRef<HTMLDialogElement>(null);
 
   // abre o atalho sem substituir o formulário completo do evento
@@ -172,11 +142,8 @@ export default function PainelEventosInternos({
   const carregar = useCallback(async () => {
     setCarregando(true);
     try {
-      const itens = await requisitarTodasPaginasPainel<Record<string, unknown>>(
-        "/api/eventos?todos=1",
-        ["eventos", "eventosInternos"],
-      );
-      setItens(itens.map(normalizarEvento));
+      const itens = await requisitarTodasPaginasPainel("/api/eventos?todos=1", lerEvento);
+      setItens(itens);
       setErroLista("");
     } catch (falha) {
       setErroLista(textoDoErro(falha, "Não foi possível carregar os eventos."));
@@ -267,11 +234,9 @@ export default function PainelEventosInternos({
     if (id === null || !(await confirmarVersaoAtual())) return;
     setSalvando(true);
     try {
-      const { item } = await requisitar<{ item: Record<string, unknown> }>(
-        `/api/eventos/${encodeURIComponent(String(id))}?todos=1`,
-        { precisa: "item" },
-      );
-      const atual = normalizarEvento(item);
+      const atual = await requisitar(`/api/eventos/${encodeURIComponent(String(id))}?todos=1`, {
+        ler: lerEventoSalvo,
+      });
       if (eventoSituacao) abrirSituacao(atual);
       else abrir(atual);
     } catch (falha) {
@@ -306,14 +271,14 @@ export default function PainelEventosInternos({
         publicado: vaiPublicar,
         ...(vaiPublicar ? { ativo: true, arquivado: false } : {}),
       };
-      const { item } = await requisitar<{ item: EventoInterno }>("/api/eventos", {
+      const item = await requisitar("/api/eventos", {
         method: idEditando === null ? "POST" : "PUT",
         ...corpoJson(
           idEditando === null
             ? { dados }
             : { id: idEditando, dados, ...(aberto && edicaoAberta(aberto, dados)) },
         ),
-        precisa: "item",
+        ler: lerEventoSalvo,
       });
       setFormulario(null);
       setIdEditando(null);
@@ -614,7 +579,7 @@ export default function PainelEventosInternos({
               <Campo rotulo="Situação">
                 <select
                   value={formulario.situacao}
-                  onChange={(e) => mudar("situacao", e.target.value)}
+                  onChange={(e) => mudar("situacao", e.target.value as EventoInterno["situacao"])}
                 >
                   {situacoesEvento.map(([valor, nome]) => (
                     <option key={valor} value={valor}>
@@ -975,7 +940,7 @@ export default function PainelEventosInternos({
               <select
                 value={situacaoNova}
                 disabled={salvando}
-                onChange={(evento) => setSituacaoNova(evento.target.value)}
+                onChange={(evento) => setSituacaoNova(evento.target.value as EventoInterno["situacao"])}
               >
                 {situacoesEvento.map(([valor, nome]) => (
                   <option value={valor} key={valor}>
@@ -1039,64 +1004,4 @@ function ListaArquivos({ itens, remover }: { itens: string[]; remover: (indice: 
       ))}
     </ul>
   );
-}
-
-function normalizarEvento(registro: Record<string, unknown>): EventoInterno {
-  const lista = (chave: string) => {
-    const valor = registro[chave];
-    if (Array.isArray(valor))
-      return valor
-        .map((item) =>
-          typeof item === "string"
-            ? item
-            : item && typeof item === "object"
-              ? obterTexto(item as Record<string, unknown>, "arquivoUrl", "url", "linkExterno")
-              : "",
-        )
-        .filter(Boolean);
-    if (typeof valor === "string" && valor.trim()) {
-      try {
-        const convertido = JSON.parse(valor) as unknown;
-        if (Array.isArray(convertido))
-          return convertido.filter((item): item is string => typeof item === "string");
-      } catch {
-        return valor.split("\n").filter(Boolean);
-      }
-    }
-    return [];
-  };
-  return {
-    versao: Number(registro.versao),
-    salvo: registro,
-    areaResponsavel: obterTexto(registro, "areaResponsavel") || "geral",
-    id: (registro.id as Identificador) ?? crypto.randomUUID(),
-    titulo: obterTexto(registro, "titulo", "nome"),
-    subtitulo: obterTexto(registro, "subtitulo"),
-    slug: obterTexto(registro, "slug"),
-    descricaoCurta: obterTexto(registro, "descricaoCurta", "resumo"),
-    descricao: obterTexto(registro, "descricao", "descricaoCompleta"),
-    categoria: obterTexto(registro, "categoria"),
-    imagemCapaUrl: obterTexto(registro, "imagemCapaUrl", "imagemUrl", "imagem"),
-    dataInicial: obterTexto(registro, "dataInicial", "data"),
-    dataFinal: obterTexto(registro, "dataFinal"),
-    horarioInicial: obterTexto(registro, "horarioInicial", "horario"),
-    horarioFinal: obterTexto(registro, "horarioFinal"),
-    diaTodo: obterBooleano(registro, "diaTodo"),
-    local: obterTexto(registro, "local"),
-    turno: obterTexto(registro, "turno"),
-    publicoDestinado: obterTexto(registro, "publicoDestinado", "publico"),
-    organizacao: obterTexto(registro, "organizacao", "organizacaoResponsavel"),
-    programacao: obterTexto(registro, "programacao"),
-    orientacoes: obterTexto(registro, "orientacoes"),
-    linkExterno: obterTexto(registro, "linkExterno", "link"),
-    documentos: lista("documentos"),
-    imagens: lista("imagens"),
-    observacoesPublicas: obterTexto(registro, "observacoesPublicas", "observacoes"),
-    observacoesInternas: obterTexto(registro, "observacoesInternas"),
-    situacao: obterTexto(registro, "situacao", "status") || "proximo",
-    publicado: obterBooleano(registro, "publicado"),
-    jaPublicado: obterBooleano(registro, "jaPublicado"),
-    arquivado: obterBooleano(registro, "arquivado"),
-    atualizadoEm: obterTexto(registro, "atualizadoEm") || undefined,
-  };
 }

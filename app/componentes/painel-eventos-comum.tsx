@@ -4,10 +4,12 @@ import { confirmarNoPainel } from "./confirmacao-painel";
 
 import { useEffect } from "react";
 import { enviando } from "../lib/envios";
+import type { ListaPaginada, Paginacao } from "../eventos/tipos";
+import { lerLista, numero, registro } from "../lib/formatos-api";
 import { ErroRequisicao, requisitar, textoDoErro } from "../lib/requisicao";
 import AvisoErro, { AvisoLista } from "./AvisoErro";
 
-export type Identificador = number | string;
+export type Identificador = number;
 export type AoMudarEstadoSujo = (sujo: boolean) => void;
 
 let navegacaoAutorizadaAte = 0;
@@ -64,69 +66,36 @@ export const confirmarVersaoAtual = () =>
     "Continuar editando",
   );
 
-function extrairLista<T>(resultado: unknown, chaves: string[]): T[] {
-  if (Array.isArray(resultado)) return resultado as T[];
-  if (!resultado || typeof resultado !== "object") return [];
-  const objeto = resultado as Record<string, unknown>;
-  for (const chave of ["itens", ...chaves]) {
-    if (Array.isArray(objeto[chave])) return objeto[chave] as T[];
-  }
-  return [];
-}
-
 // as coleções administrativas são paginadas no servidor. os painéis precisam
 // percorrer todas as páginas para que registros antigos não desapareçam dos
 // filtros e da edição quando a base ultrapassar o primeiro lote
 export async function requisitarTodasPaginasPainel<T>(
   url: string,
-  chaves: string[],
+  ler: (item: unknown) => T,
   limite = 100,
 ): Promise<T[]> {
   const itens: T[] = [];
   let pagina = 1;
   while (pagina <= 10_000) {
     const separador = url.includes("?") ? "&" : "?";
-    const resultado = await requisitar<unknown>(
+    const { lote, totalPaginas } = await requisitar(
       `${url}${separador}pagina=${pagina}&limite=${limite}`,
+      {
+        ler: (resposta) => {
+          const { paginacao } = registro<ListaPaginada<T>>(resposta);
+          return {
+            lote: lerLista(resposta, ler),
+            // sem o total a lista poderia parar na primeira página
+            totalPaginas: numero(registro<Paginacao>(paginacao).totalPaginas),
+          };
+        },
+      },
     );
-    const lote = extrairLista<T>(resultado, chaves);
     itens.push(...lote);
-    const paginacao =
-      resultado && typeof resultado === "object"
-        ? (resultado as Record<string, unknown>).paginacao
-        : null;
-    const totalPaginas =
-      paginacao && typeof paginacao === "object"
-        ? Number((paginacao as Record<string, unknown>).totalPaginas)
-        : 0;
-    if ((Number.isFinite(totalPaginas) && pagina >= totalPaginas) || lote.length < limite)
-      return itens;
+    if (pagina >= totalPaginas || lote.length < limite) return itens;
     pagina += 1;
   }
   throw new Error("A lista administrativa excedeu o limite seguro de páginas.");
-}
-
-export function obterTexto(registro: Record<string, unknown>, ...chaves: string[]) {
-  for (const chave of chaves) {
-    const valor = registro[chave];
-    if (typeof valor === "string" && valor.trim()) return valor;
-    if (typeof valor === "number") return String(valor);
-  }
-  return "";
-}
-
-export function obterBooleano(registro: Record<string, unknown>, chave: string, padrao = false) {
-  const valor = registro[chave];
-  if (typeof valor === "boolean") return valor;
-  if (typeof valor === "number") return valor === 1;
-  if (typeof valor === "string")
-    return ["1", "true", "sim", "publicado", "ativo"].includes(valor.toLowerCase());
-  return padrao;
-}
-
-export function obterNumero(registro: Record<string, unknown>, chave: string) {
-  const valor = Number(registro[chave]);
-  return Number.isFinite(valor) ? valor : 0;
 }
 
 export function normalizarBusca(valor: string) {

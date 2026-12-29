@@ -36,9 +36,6 @@ import {
   enviarArquivoPainel,
   houveConflito,
   normalizarBusca,
-  obterBooleano,
-  obterNumero,
-  obterTexto,
   requisitarTodasPaginasPainel,
   statusLegivel,
   textoNoFormulario,
@@ -49,134 +46,42 @@ import {
 } from "./painel-eventos-comum";
 import { depoisDoAviso, useErro } from "./AvisoErro";
 import { ErroRequisicao, requisitar, textoDoErro } from "../lib/requisicao";
+import {
+  lerCampeonato,
+  lerCampeonatoSalvo,
+  lerDetalheCampeonato,
+  type AtualizacaoPainel as AtualizacaoCampeonato,
+  type CampeonatoPainel as Campeonato,
+  type DetalhesCampeonatoPainel as DetalhesCampeonato,
+  type DocumentoCampeonatoPainel as DocumentoCampeonato,
+  type FasePainel as Fase,
+  type ParticipantePainel as Participante,
+  type PartidaPainel as Partida,
+} from "../eventos/respostas-painel";
 
-type Participante = {
-  id?: Identificador;
-  nome: string;
-  nomeExibicao: string;
-  apelido: string;
-  posicaoInicial: number;
-  ativo: boolean;
-};
-type Fase = {
-  id: Identificador;
-  nome: string;
-  ordem: number;
-  tipo: string;
-  quantidadeJogos: number;
-  publicado: boolean;
-  ativo: boolean;
-};
-type Partida = {
-  versao: number;
-  id: Identificador;
-  faseId: Identificador;
-  rodada: string;
-  ordem: number;
-  participanteAId: Identificador | null;
-  participanteBId: Identificador | null;
-  participanteANome: string;
-  participanteBNome: string;
-  placarA: number | null;
-  placarB: number | null;
-  vencedorId: Identificador | null;
-  vencedorNome: string;
-  formaVitoria: string;
-  data: string;
-  horario: string;
-  local: string;
-  situacao: string;
-  placarPublicado: boolean;
-  resumo: string;
-  destaques: string;
-  observacoesPublicas: string;
-  observacoesInternas: string;
-  proximaPartidaId: Identificador | null;
-  proximaPosicao: "" | "a" | "b";
-  publicado: boolean;
-};
-type Campeonato = {
-  id: Identificador;
-  slug: string;
-  nome: string;
-  edicao: string;
-  ano: number | null;
-  modalidade: string;
-  categoria: string;
-  turno: string;
-  descricao: string;
-  premiacao: string;
-  regulamento: string;
-  organizacao: string;
-  locais: string;
-  observacoesPublicas: string;
-  observacoesInternas: string;
-  formato: string;
-  situacao: string;
-  faseAtual: string;
-  dataInicial: string;
-  dataFinal: string;
-  imagemCapaUrl: string;
-  chavePublicada: boolean;
-  publicado: boolean;
-  jaPublicado?: boolean;
-  ativo: boolean;
-  diferencaMaximaAnos: number | null;
-  campeaoNome: string;
-  atualizadoEm?: string;
-};
-type DocumentoCampeonato = {
-  id?: Identificador;
-  jaPublicado?: boolean;
-  titulo: string;
-  tipo: string;
-  descricao: string;
-  arquivoUrl: string;
-  linkExterno: string;
-  ordem: number;
-  publicado: boolean;
-  ativo: boolean;
-};
-type AtualizacaoCampeonato = {
-  id?: Identificador;
-  jaPublicado?: boolean;
-  titulo: string;
-  texto: string;
-  data: string;
-  ordem: number;
-  publicado?: boolean;
-  ativo?: boolean;
-  atualizadoEm?: string;
-};
 type FormularioAtualizacao = Omit<AtualizacaoCampeonato, "atualizadoEm" | "publicado"> & {
   publicacao: "manter" | "publicar" | "ocultar";
 };
-type DetalhesCampeonato = {
-  item: Campeonato;
-  participantes: Participante[];
-  fases: Fase[];
-  partidas: Partida[];
-  documentos: DocumentoCampeonato[];
-  atualizacoes: AtualizacaoCampeonato[];
-};
 type FormularioCampeonato = Omit<Campeonato, "id" | "atualizadoEm" | "campeaoNome">;
 type FormularioFase = Omit<Fase, "id"> & { id?: Identificador };
-type FormularioPartida = Omit<
+// o que a pessoa escolhe nas listas do formulário segue como texto
+type FormularioPartida = Pick<
   Partida,
-  | "id"
-  | "versao"
-  | "participanteANome"
-  | "participanteBNome"
-  | "vencedorNome"
-  | "placarA"
-  | "placarB"
-  | "vencedorId"
-  | "formaVitoria"
-  | "situacao"
-  | "placarPublicado"
-  | "resumo"
-  | "destaques"
->;
+  | "rodada"
+  | "ordem"
+  | "data"
+  | "horario"
+  | "local"
+  | "observacoesPublicas"
+  | "observacoesInternas"
+  | "proximaPosicao"
+  | "publicado"
+> & {
+  faseId: Identificador | string;
+  participanteAId: string | null;
+  participanteBId: string | null;
+  proximaPartidaId: string | null;
+};
 type ResultadoPartida = {
   faseId: string;
   rodada: string;
@@ -350,11 +255,11 @@ export default function PainelInterclasses({
   const carregar = useCallback(async () => {
     setCarregando(true);
     try {
-      const itens = await requisitarTodasPaginasPainel<Record<string, unknown>>(
+      const itens = await requisitarTodasPaginasPainel(
         "/api/interclasses?todos=1",
-        ["campeonatos", "interclasses"],
+        lerCampeonato,
       );
-      setItens(itens.map(normalizarCampeonato));
+      setItens(itens);
       setErroLista("");
     } catch (falha) {
       setErroLista(textoDoErro(falha, "Não foi possível carregar os campeonatos."));
@@ -484,7 +389,7 @@ export default function PainelInterclasses({
 
   const campeonatoPublico = Boolean(detalhes?.item.publicado && detalhes.item.ativo);
   const chavePublica = campeonatoPublico && Boolean(detalhes?.item.chavePublicada);
-  function fasePublica(id: Identificador) {
+  function fasePublica(id: Identificador | string) {
     return (
       chavePublica &&
       detalhes?.fases.some((fase) => String(fase.id) === String(id) && fase.ativo && fase.publicado)
@@ -513,6 +418,7 @@ export default function PainelInterclasses({
           ...(editando ? { id: documento.id } : {}),
           dados: documento,
         }),
+        precisa: "item",
       });
       setDocumento(null);
       setMudou(false);
@@ -544,7 +450,7 @@ export default function PainelInterclasses({
     try {
       await requisitar(
         `/api/interclasses?entidade=documentos&id=${encodeURIComponent(String(item.id))}&acao=${acao}`,
-        { method: "DELETE" },
+        { method: "DELETE", precisa: acao === "excluir" ? "excluido" : "arquivado" },
       );
       setSucesso(item.jaPublicado ? "Registro arquivado." : "Rascunho excluído.");
       await atualizarDetalhes();
@@ -593,6 +499,7 @@ export default function PainelInterclasses({
           ...(editando ? { id } : {}),
           dados,
         }),
+        precisa: "item",
       });
       setAtualizacao(null);
       setMudou(false);
@@ -626,7 +533,7 @@ export default function PainelInterclasses({
     try {
       await requisitar(
         `/api/interclasses?entidade=atualizacoes&id=${encodeURIComponent(String(item.id))}&acao=${acao}`,
-        { method: "DELETE" },
+        { method: "DELETE", precisa: acao === "excluir" ? "excluido" : "arquivado" },
       );
       setSucesso(item.jaPublicado ? "Registro arquivado." : "Rascunho excluído.");
       await atualizarDetalhes();
@@ -662,10 +569,9 @@ export default function PainelInterclasses({
   }
 
   async function carregarDetalhes(id: Identificador) {
-    const resposta = await requisitar<Record<string, unknown>>(
-      `/api/interclasses/${encodeURIComponent(String(id))}?todos=1`,
-    );
-    return normalizarDetalhes(resposta);
+    return requisitar(`/api/interclasses/${encodeURIComponent(String(id))}?todos=1`, {
+      ler: lerDetalheCampeonato,
+    });
   }
 
   async function editar(item: Campeonato, etapaInicial = 0, atualizarJogos = false) {
@@ -814,11 +720,12 @@ export default function PainelInterclasses({
               })
             : undefined,
       };
-      const { item } = await requisitar<{ item: Campeonato }>("/api/interclasses", {
+      const item = await requisitar("/api/interclasses", {
         method: idEditando === null ? "POST" : "PUT",
         ...corpoJson(idEditando === null ? { dados } : { id: idEditando, dados }),
+        ler: lerCampeonatoSalvo,
       });
-      if (!item?.id || (publicar && !item.publicado))
+      if (publicar && !item.publicado)
         throw new ErroRequisicao(
           "O servidor não confirmou a gravação do campeonato.",
           0,
@@ -926,6 +833,7 @@ export default function PainelInterclasses({
     try {
       await requisitar(`/api/interclasses?id=${encodeURIComponent(String(item.id))}&acao=${acao}`, {
         method: "DELETE",
+        precisa: acao === "excluir" ? "excluido" : "arquivado",
       });
       setSucesso(arquivar ? "Campeonato arquivado." : "Rascunho excluído.");
       await carregar();
@@ -975,6 +883,7 @@ export default function PainelInterclasses({
           dados: { ativo: false },
           confirmar: true,
         }),
+        precisa: "arquivado",
       });
       setSucesso("Participante retirado desta edição. O histórico foi preservado.");
       if (campeonatoPublico) mostrarResultado(lista);
@@ -1027,6 +936,7 @@ export default function PainelInterclasses({
           id: item.id,
           dados: { nomeExibicao },
         }),
+        precisa: "item",
       });
       setSucesso("Nome de exibição atualizado.");
       if (campeonatoPublico) mostrarResultado(lista);
@@ -1089,12 +999,12 @@ export default function PainelInterclasses({
       return false;
     setSalvando(true);
     try {
-      const resposta = await requisitar<Record<string, unknown>>("/api/interclasses", {
+      const completo = await requisitar("/api/interclasses", {
         method: "POST",
         ...corpoJson({ acao: "adicionar_turmas", id: idEditando, turmas }),
-        precisa: "item",
+        ler: lerDetalheCampeonato,
       });
-      setDetalhes(normalizarDetalhes(resposta));
+      setDetalhes(completo);
       setSucesso(`${mensagem} Gere a chave para incluir todas nos confrontos.`);
       if (campeonatoPublico) mostrarResultado(lista);
       return true;
@@ -1135,12 +1045,12 @@ export default function PainelInterclasses({
     setSalvando(true);
     setErro("");
     try {
-      const resposta = await requisitar<Record<string, unknown>>("/api/interclasses", {
+      const completo = await requisitar("/api/interclasses", {
         method: "PUT",
         ...corpoJson({ acao: "trocar_turmas", id: idEditando, origem, destino }),
-        precisa: "item",
+        ler: lerDetalheCampeonato,
       });
-      setDetalhes(normalizarDetalhes(resposta));
+      setDetalhes(completo);
       setSucesso("Posições trocadas. As folgas e os avanços foram atualizados.");
       if (chavePublica) mostrarResultado(nomeChave);
     } catch (falha) {
@@ -1171,12 +1081,11 @@ export default function PainelInterclasses({
     setSalvando(true);
     setErro("");
     try {
-      const resposta = await requisitar<Record<string, unknown>>("/api/interclasses", {
+      const completo = await requisitar("/api/interclasses", {
         method: "PUT",
         ...corpoJson({ acao: "gerar_chave", id, confirmar: substituir }),
-        precisa: "item",
+        ler: lerDetalheCampeonato,
       });
-      const completo = normalizarDetalhes(resposta);
       setDetalhes(completo);
       setFormulario((atual) =>
         atual ? { ...atual, chavePublicada: true, faseAtual: completo.item.faseAtual } : atual,
@@ -1209,6 +1118,7 @@ export default function PainelInterclasses({
           ...(fase.id === undefined ? {} : { id: fase.id }),
           dados: fase,
         }),
+        precisa: "item",
       });
       setFase(null);
       setMudou(false);
@@ -1241,6 +1151,7 @@ export default function PainelInterclasses({
       await requisitar("/api/interclasses", {
         method: "POST",
         ...corpoJson({ entidade: "partidas", campeonatoId: idEditando, dados: partida }),
+        precisa: "item",
       });
       setPartida(null);
       setMudou(false);
@@ -1441,6 +1352,7 @@ export default function PainelInterclasses({
               publicado: resultado.publicado,
             },
           }),
+          precisa: "item",
         });
         setPartidaResultado(null);
         setResultado(null);
@@ -1471,6 +1383,7 @@ export default function PainelInterclasses({
               formaVitoria: resultadoFinal ? formaVitoria : "",
             },
           }),
+          precisa: "item",
         });
       } catch (falha) {
         // a correção que muda outros jogos precisa ser confirmada
@@ -1567,6 +1480,7 @@ export default function PainelInterclasses({
           participanteId: Number(campeaoSelecionado),
           ...(confirmarDiferente ? { confirmarDiferente } : {}),
         }),
+        precisa: "item",
       });
     try {
       try {
@@ -2178,7 +2092,10 @@ function EtapaInformacoes({
           />
         </Campo>
         <Campo rotulo="Situação">
-          <select value={formulario.situacao} onChange={(e) => mudar("situacao", e.target.value)}>
+          <select
+            value={formulario.situacao}
+            onChange={(e) => mudar("situacao", e.target.value as Campeonato["situacao"])}
+          >
             {situacoes.map(([valor, nome]) => (
               <option key={valor} value={valor}>
                 {nome}
@@ -3117,7 +3034,7 @@ function EtapaChave({
             <Campo rotulo="Tipo">
               <select
                 value={fase.tipo}
-                onChange={(e) => setFase({ ...fase, tipo: e.target.value })}
+                onChange={(e) => setFase({ ...fase, tipo: e.target.value as Fase["tipo"] })}
               >
                 <option value="eliminatoria">Eliminatória</option>
                 <option value="grupos">Grupos</option>
@@ -4315,144 +4232,4 @@ function FormularioResultado({
       </form>
     </dialog>
   );
-}
-
-function normalizarCampeonato(item: Record<string, unknown>): Campeonato {
-  const campeao =
-    item.campeao && typeof item.campeao === "object"
-      ? (item.campeao as Record<string, unknown>)
-      : {};
-  return {
-    id: (item.id as Identificador) ?? crypto.randomUUID(),
-    slug: obterTexto(item, "slug"),
-    nome: obterTexto(item, "nome", "titulo"),
-    edicao: obterTexto(item, "edicao"),
-    ano: item.ano === null || item.ano === undefined ? null : obterNumero(item, "ano"),
-    modalidade: obterTexto(item, "modalidade"),
-    categoria: obterTexto(item, "categoria"),
-    turno: obterTexto(item, "turno"),
-    descricao: obterTexto(item, "descricao"),
-    premiacao: obterTexto(item, "premiacao"),
-    regulamento: obterTexto(item, "regulamento"),
-    organizacao: obterTexto(item, "organizacao"),
-    locais: obterTexto(item, "locais", "local"),
-    observacoesPublicas: obterTexto(item, "observacoesPublicas"),
-    observacoesInternas: obterTexto(item, "observacoesInternas"),
-    formato: obterTexto(item, "formato") || "mata_mata",
-    situacao: obterTexto(item, "situacao") || "proximo",
-    faseAtual: obterTexto(item, "faseAtual"),
-    dataInicial: obterTexto(item, "dataInicial"),
-    dataFinal: obterTexto(item, "dataFinal"),
-    imagemCapaUrl: obterTexto(item, "imagemCapaUrl"),
-    chavePublicada: obterBooleano(item, "chavePublicada"),
-    publicado: obterBooleano(item, "publicado"),
-    jaPublicado: obterBooleano(item, "jaPublicado"),
-    ativo: obterBooleano(item, "ativo", true),
-    diferencaMaximaAnos:
-      item.diferencaMaximaAnos == null ? null : obterNumero(item, "diferencaMaximaAnos"),
-    campeaoNome: obterTexto(campeao, "nome") || obterTexto(item, "campeaoNome"),
-    atualizadoEm: obterTexto(item, "atualizadoEm") || undefined,
-  };
-}
-function normalizarDetalhes(resposta: Record<string, unknown>): DetalhesCampeonato {
-  const item =
-    resposta.item && typeof resposta.item === "object"
-      ? (resposta.item as Record<string, unknown>)
-      : resposta;
-  return {
-    item: normalizarCampeonato(item),
-    participantes: (Array.isArray(resposta.participantes)
-      ? (resposta.participantes as Record<string, unknown>[])
-      : []
-    ).map((p) => ({
-      id: p.id as Identificador,
-      nome: obterTexto(p, "nome"),
-      nomeExibicao: obterTexto(p, "nomeExibicao"),
-      apelido: obterTexto(p, "apelido"),
-      posicaoInicial: obterNumero(p, "posicaoInicial"),
-      ativo: obterBooleano(p, "ativo", true),
-    })),
-    fases: (Array.isArray(resposta.fases) ? (resposta.fases as Record<string, unknown>[]) : []).map(
-      (f) => ({
-        id: f.id as Identificador,
-        nome: obterTexto(f, "nome"),
-        ordem: obterNumero(f, "ordem"),
-        tipo: obterTexto(f, "tipo"),
-        quantidadeJogos: obterNumero(f, "quantidadeJogos"),
-        publicado: obterBooleano(f, "publicado"),
-        ativo: obterBooleano(f, "ativo", true),
-      }),
-    ),
-    partidas: (Array.isArray(resposta.partidas)
-      ? (resposta.partidas as Record<string, unknown>[])
-      : []
-    ).map(normalizarPartida),
-    documentos: (Array.isArray(resposta.documentos)
-      ? (resposta.documentos as Record<string, unknown>[])
-      : []
-    ).map(normalizarDocumentoCampeonato),
-    atualizacoes: (Array.isArray(resposta.atualizacoes)
-      ? (resposta.atualizacoes as Record<string, unknown>[])
-      : []
-    ).map(normalizarAtualizacaoCampeonato),
-  };
-}
-function normalizarPartida(p: Record<string, unknown>): Partida {
-  const numeroOuNulo = (chave: string) =>
-    p[chave] === null || p[chave] === undefined ? null : Number(p[chave]);
-  return {
-    versao: Number(p.versao),
-    id: p.id as Identificador,
-    faseId: p.faseId as Identificador,
-    rodada: obterTexto(p, "rodada"),
-    ordem: obterNumero(p, "ordem"),
-    participanteAId: p.participanteAId as Identificador | null,
-    participanteBId: p.participanteBId as Identificador | null,
-    participanteANome: obterTexto(p, "participanteANome"),
-    participanteBNome: obterTexto(p, "participanteBNome"),
-    placarA: numeroOuNulo("placarA"),
-    placarB: numeroOuNulo("placarB"),
-    vencedorId: p.vencedorId as Identificador | null,
-    vencedorNome: obterTexto(p, "vencedorNome"),
-    formaVitoria: obterTexto(p, "formaVitoria"),
-    data: obterTexto(p, "data"),
-    horario: obterTexto(p, "horario"),
-    local: obterTexto(p, "local"),
-    situacao: obterTexto(p, "situacao") || "agendada",
-    placarPublicado: obterBooleano(p, "placarPublicado"),
-    resumo: obterTexto(p, "resumo"),
-    destaques: obterTexto(p, "destaques"),
-    observacoesPublicas: obterTexto(p, "observacoesPublicas"),
-    observacoesInternas: obterTexto(p, "observacoesInternas"),
-    proximaPartidaId: p.proximaPartidaId as Identificador | null,
-    proximaPosicao: (obterTexto(p, "proximaPosicao") as "" | "a" | "b") || "",
-    publicado: obterBooleano(p, "publicado"),
-  };
-}
-function normalizarDocumentoCampeonato(item: Record<string, unknown>): DocumentoCampeonato {
-  return {
-    jaPublicado: obterBooleano(item, "jaPublicado"),
-    id: item.id as Identificador | undefined,
-    titulo: obterTexto(item, "titulo"),
-    tipo: obterTexto(item, "tipo") || "anexo",
-    descricao: obterTexto(item, "descricao"),
-    arquivoUrl: obterTexto(item, "arquivoUrl", "url"),
-    linkExterno: obterTexto(item, "linkExterno", "link"),
-    ordem: obterNumero(item, "ordem"),
-    publicado: obterBooleano(item, "publicado"),
-    ativo: obterBooleano(item, "ativo", true),
-  };
-}
-function normalizarAtualizacaoCampeonato(item: Record<string, unknown>): AtualizacaoCampeonato {
-  return {
-    jaPublicado: obterBooleano(item, "jaPublicado"),
-    id: item.id as Identificador | undefined,
-    titulo: obterTexto(item, "titulo"),
-    texto: obterTexto(item, "texto", "descricao"),
-    data: obterTexto(item, "data"),
-    ordem: obterNumero(item, "ordem"),
-    publicado: Object.hasOwn(item, "publicado") ? obterBooleano(item, "publicado") : undefined,
-    ativo: Object.hasOwn(item, "ativo") ? obterBooleano(item, "ativo", true) : undefined,
-    atualizadoEm: obterTexto(item, "atualizadoEm") || undefined,
-  };
 }

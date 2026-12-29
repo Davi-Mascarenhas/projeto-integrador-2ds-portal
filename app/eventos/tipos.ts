@@ -319,6 +319,15 @@ export type VotacaoPublica = {
   atualizadoEm: string;
 };
 
+export type VotacaoAdministrativa = VotacaoPublica & {
+  observacaoInterna: string;
+  jaPublicado?: boolean;
+  publicado: boolean;
+  interno: boolean;
+  ativo: boolean;
+  criadoEm: string;
+};
+
 export type PresencaPublica = {
   id: number;
   nome: string;
@@ -388,7 +397,7 @@ export type ReuniaoAdministrativa = ReuniaoPublica & {
 export type DetalheReuniao<T = ReuniaoPublica> = {
   item: T;
   itens: Array<ItemReuniaoPublico | ItemReuniaoAdministrativo>;
-  votacoes: VotacaoPublica[];
+  votacoes: Array<VotacaoPublica | VotacaoAdministrativa>;
   documentos: Array<DocumentoPublico | DocumentoAdministrativo>;
   presencas: Array<PresencaPublica | PresencaAdministrativa>;
 };

@@ -8,6 +8,8 @@ import { turnosEquipe, type MembroEquipePresenca } from "../lib/equipe";
 import CheckboxComAjuda from "./CheckboxComAjuda";
 import "./membros-presentes-reuniao.css";
 import { AvisoLista } from "./AvisoErro";
+import { lerMembroEquipe } from "../eventos/respostas-painel";
+import { lerLista } from "../lib/formatos-api";
 import { foiCancelada, requisitar, textoDoErro } from "../lib/requisicao";
 
 export type MembroPresenteGecep = {
@@ -56,12 +58,13 @@ export default function MembrosPresentesReuniao({
   // considera somente os integrantes publicados na equipe
   useEffect(() => {
     const controle = new AbortController();
-    requisitar<{ itens: MembroEquipePresenca[] }>("/api/equipe-presencas", {
+    requisitar("/api/equipe-presencas", {
       cache: "no-store",
       signal: controle.signal,
+      ler: (resposta) => lerLista(resposta, lerMembroEquipe),
     })
-      .then((dados) => {
-        setMembros(dados.itens);
+      .then((recebidos) => {
+        setMembros(recebidos);
         setErro("");
       })
       .catch((falha) => {

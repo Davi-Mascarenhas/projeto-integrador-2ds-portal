@@ -16,7 +16,7 @@ import CheckboxComAjuda, { descricaoCheckbox } from "./CheckboxComAjuda";
 
 // permite reutilizar arquivos já enviados ao painel
 import EscolherArquivo from "./BibliotecaArquivos";
-import MembrosPresentesReuniao, { type MembroPresenteGecep } from "./MembrosPresentesReuniao";
+import MembrosPresentesReuniao from "./MembrosPresentesReuniao";
 import ArquivoPublicacao from "./ArquivoPublicacao";
 import { useResultadoPublicacao } from "./ResultadoPublicacao";
 import { confirmarNoPainel, confirmarPublicacao } from "./confirmacao-painel";
@@ -38,9 +38,6 @@ import {
   houveConflito,
   niveisPainel,
   normalizarBusca,
-  obterBooleano,
-  obterNumero,
-  obterTexto,
   requisitarTodasPaginasPainel,
   statusLegivel,
   textoNoFormulario,
@@ -52,109 +49,18 @@ import {
 } from "./painel-eventos-comum";
 import { useErro } from "./AvisoErro";
 import { ErroRequisicao, requisitar, textoDoErro } from "../lib/requisicao";
-
-type DocumentoReuniao = {
-  jaPublicado?: boolean;
-  id?: Identificador;
-  titulo: string;
-  tipo: string;
-  descricao: string;
-  arquivoUrl: string;
-  linkExterno: string;
-  data: string;
-  ordem: number;
-  publicado: boolean;
-};
-
-type VotacaoReuniao = {
-  jaPublicado?: boolean;
-  id?: Identificador;
-  titulo: string;
-  pergunta: string;
-  contexto: string;
-  opcoes: Array<{
-    id?: Identificador;
-    texto: string;
-    quantidadeVotos: number;
-    ordem?: number;
-    ativo?: boolean;
-  }>;
-  abstencoes: number;
-  resultado: string;
-  decisaoFinal: string;
-  observacaoPublica: string;
-  observacaoInterna: string;
-  ordem: number;
-  publicado: boolean;
-};
-
-type PresencaReuniao = {
-  jaPublicado?: boolean;
-  id: Identificador;
-  nome: string;
-  turma: string;
-  turno: string;
-  nivelEnsino: string;
-  serie: string;
-  funcao: string;
-  situacao: string;
-  observacaoPublica: string;
-  observacaoInterna: string;
-  publicado: boolean;
-};
+import {
+  lerDetalheReuniao,
+  lerReuniao,
+  lerReuniaoSalva,
+  type DocumentoReuniaoPainel as DocumentoReuniao,
+  type ItemReuniaoPainel as ItemReuniao,
+  type PresencaPainel as PresencaReuniao,
+  type ReuniaoPainel as Reuniao,
+  type VotacaoPainel as VotacaoReuniao,
+} from "../eventos/respostas-painel";
 
 type PresencaManual = Omit<PresencaReuniao, "id">;
-
-type ItemReuniao = {
-  jaPublicado?: boolean;
-  id?: Identificador;
-  tipo: string;
-  titulo: string;
-  conteudo: string;
-  responsaveis: string;
-  prazo: string;
-  ordem: number;
-  publicado: boolean;
-  ativo: boolean;
-};
-
-type Reuniao = RegistroAberto & {
-  areaResponsavel: string;
-  id: Identificador;
-  titulo: string;
-  slug: string;
-  tipo: string;
-  data: string;
-  horarioInicial: string;
-  horarioFinal: string;
-  local: string;
-  descricaoCurta: string;
-  responsaveis: string;
-  pauta: string;
-  pautaInterna: string;
-  discussoes: string;
-  resumo: string;
-  decisoes: string;
-  propostas: string;
-  encaminhamentos: string;
-  ata: string;
-  transcricao: string;
-  observacoesPublicas: string;
-  observacoesInternas: string;
-  situacao: string;
-  turno: string;
-  niveisEnsino: string[];
-  publicado: boolean;
-  quantidadeParticipantesPublicada: boolean;
-  jaPublicado?: boolean;
-  arquivado: boolean;
-  membrosGecepPresentes: MembroPresenteGecep[];
-  documentos: DocumentoReuniao[];
-  votacoes: VotacaoReuniao[];
-  presencas: PresencaReuniao[];
-  itens: ItemReuniao[];
-  atualizadoEm?: string;
-};
 
 type FormularioReuniao = Omit<
   Reuniao,
@@ -315,11 +221,8 @@ export default function PainelReunioes({
   const carregar = useCallback(async () => {
     setCarregando(true);
     try {
-      const itens = await requisitarTodasPaginasPainel<Record<string, unknown>>(
-        "/api/reunioes?todos=1",
-        ["reunioes"],
-      );
-      setItens(itens.map(normalizarReuniao));
+      const itens = await requisitarTodasPaginasPainel("/api/reunioes?todos=1", lerReuniao);
+      setItens(itens);
       setErroLista("");
     } catch (falha) {
       setErroLista(textoDoErro(falha, "Não foi possível carregar as reuniões."));
@@ -413,11 +316,10 @@ export default function PainelReunioes({
     setCarregando(true);
     setErro("");
     try {
-      const resultado = await requisitar<unknown>(
+      const completo = await requisitar(
         `/api/reunioes/${encodeURIComponent(String(item.id))}?todos=1`,
+        { ler: lerDetalheReuniao },
       );
-      const objeto = montarDetalheReuniao(resultado, item as unknown as Record<string, unknown>);
-      const completo = normalizarReuniao(objeto);
       const {
         id: _id,
         documentos: _documentos,
@@ -486,14 +388,14 @@ export default function PainelReunioes({
         ),
         documentosNovos,
       };
-      const { item } = await requisitar<{ item: Reuniao }>("/api/reunioes", {
+      const item = await requisitar("/api/reunioes", {
         method: idEditando === null ? "POST" : "PUT",
         ...corpoJson(
           idEditando === null
             ? { dados }
             : { id: idEditando, dados, ...(aberto && edicaoAberta(aberto, dados)) },
         ),
-        precisa: "item",
+        ler: lerReuniaoSalva,
       });
       setMudou(false);
       setDocumentosNovos([]);
@@ -546,10 +448,12 @@ export default function PainelReunioes({
         await requisitar("/api/reunioes", {
           method: "PUT",
           ...corpoJson({ id: item.id, dados, ...edicaoAberta(item, dados) }),
+          precisa: "item",
         });
       else
         await requisitar(`/api/reunioes?id=${encodeURIComponent(String(item.id))}&acao=${acao}`, {
           method: "DELETE",
+          precisa: acao === "excluir" ? "excluido" : "arquivado",
         });
       setSucesso(
         acao === "arquivar"
@@ -587,7 +491,7 @@ export default function PainelReunioes({
     try {
       await requisitar(
         `/api/reunioes?entidade=${entidade}&id=${encodeURIComponent(String(item.id))}&acao=${acao}`,
-        { method: "DELETE" },
+        { method: "DELETE", precisa: acao === "excluir" ? "excluido" : "arquivado" },
       );
       setSucesso(item.jaPublicado ? "Registro arquivado." : "Rascunho excluído.");
       await recarregarDetalhes();
@@ -602,16 +506,14 @@ export default function PainelReunioes({
     avisoDaFalha = "A alteração foi salva, mas não foi possível atualizar a tela. Reabra a reunião para conferir.",
   ) {
     if (!detalhes) return;
-    const resultado = await requisitar<unknown>(
+    const atual = await requisitar(
       `/api/reunioes/${encodeURIComponent(String(detalhes.id))}?todos=1`,
+      { ler: lerDetalheReuniao },
     ).catch(() => null);
-    if (!resultado) {
+    if (!atual) {
       setErro(avisoDaFalha);
       return;
     }
-    const atual = normalizarReuniao(
-      montarDetalheReuniao(resultado, detalhes as unknown as Record<string, unknown>),
-    );
     setDetalhes(atual);
     return atual;
   }
@@ -650,6 +552,7 @@ export default function PainelReunioes({
           ...(documento.id ? { id: documento.id } : {}),
           dados: documento,
         }),
+        precisa: "item",
       });
       setDocumento(null);
       setMudou(false);
@@ -752,6 +655,7 @@ export default function PainelReunioes({
               })),
           },
         }),
+        precisa: "item",
       });
       setVotacao(null);
       setMudou(false);
@@ -786,6 +690,7 @@ export default function PainelReunioes({
           ...(itemReuniao.id ? { id: itemReuniao.id } : {}),
           dados: itemReuniao,
         }),
+        precisa: "item",
       });
       setItemReuniao(null);
       setMudou(false);
@@ -817,6 +722,7 @@ export default function PainelReunioes({
       await requisitar("/api/reunioes", {
         method: "PUT",
         ...corpoJson({ acao: "gerar_presencas", id: idEditando, filtros: filtrosGeracao }),
+        precisa: "presencas",
       });
       setSucesso("Lista inicial de presença gerada. Agora revise e marque as situações.");
       await recarregarDetalhes();
@@ -849,6 +755,7 @@ export default function PainelReunioes({
       await requisitar("/api/reunioes", {
         method: "POST",
         ...corpoJson({ entidade: "presencas", reuniaoId: idEditando, dados: presencaManual }),
+        precisa: "item",
       });
       setPresencaManual(null);
       setMudou(false);
@@ -899,6 +806,7 @@ export default function PainelReunioes({
       await requisitar("/api/reunioes", {
         method: "PUT",
         ...corpoJson({ acao: "status_presencas", id: idEditando, situacao, ...alvo }),
+        precisa: "atualizadas",
       });
       setSelecionadas(new Set());
       setSucesso("Situações de presença atualizadas com sucesso.");
@@ -939,6 +847,7 @@ export default function PainelReunioes({
       await requisitar("/api/reunioes", {
         method: "PUT",
         ...corpoJson({ acao: "publicacao_presencas", id: idEditando, ids, publicado }),
+        precisa: "atualizadas",
       });
       setSelecionadas(new Set());
       if (vaiPublicar) mostrarResultado(nome);
@@ -1375,13 +1284,19 @@ function FormularioInformacoes({
             />
           </Campo>
           <Campo rotulo="Tipo">
-            <select value={formulario.tipo} onChange={(e) => mudar("tipo", e.target.value)}>
+            <select
+              value={formulario.tipo}
+              onChange={(e) => mudar("tipo", e.target.value as Reuniao["tipo"])}
+            >
               <option value="representantes">Com representantes de turma</option>
               <option value="interna_gecep">Interna do GECEP</option>
             </select>
           </Campo>
           <Campo rotulo="Situação">
-            <select value={formulario.situacao} onChange={(e) => mudar("situacao", e.target.value)}>
+            <select
+              value={formulario.situacao}
+              onChange={(e) => mudar("situacao", e.target.value as Reuniao["situacao"])}
+            >
               {situacoesReuniao.map(([valor, nome]) => (
                 <option key={valor} value={valor}>
                   {nome}
@@ -2528,7 +2443,12 @@ function PainelPresencas({
           <Campo rotulo="Situação">
             <select
               value={presencaManual.situacao}
-              onChange={(e) => mudarPresencaManual({ ...presencaManual, situacao: e.target.value })}
+              onChange={(e) =>
+                mudarPresencaManual({
+                  ...presencaManual,
+                  situacao: e.target.value as PresencaReuniao["situacao"],
+                })
+              }
             >
               {situacoesPresenca.map(([valor, nome]) => (
                 <option key={valor} value={valor}>
@@ -2812,144 +2732,4 @@ function PainelPresencas({
       )}
     </section>
   );
-}
-
-function montarDetalheReuniao(resultado: unknown, alternativa: Record<string, unknown>) {
-  if (!resultado || typeof resultado !== "object") return alternativa;
-  const detalhe = resultado as Record<string, unknown>;
-  const item =
-    detalhe.item && typeof detalhe.item === "object"
-      ? (detalhe.item as Record<string, unknown>)
-      : detalhe;
-  return {
-    ...item,
-    documentos: Array.isArray(detalhe.documentos) ? detalhe.documentos : item.documentos,
-    votacoes: Array.isArray(detalhe.votacoes) ? detalhe.votacoes : item.votacoes,
-    presencas: Array.isArray(detalhe.presencas) ? detalhe.presencas : item.presencas,
-    itens: Array.isArray(detalhe.itens) ? detalhe.itens : item.itens,
-  };
-}
-
-function normalizarReuniao(registro: Record<string, unknown>): Reuniao {
-  const lista = (chave: string) =>
-    Array.isArray(registro[chave]) ? (registro[chave] as Record<string, unknown>[]) : [];
-  const niveis = Array.isArray(registro.niveisEnsino)
-    ? registro.niveisEnsino.filter((item): item is string => typeof item === "string")
-    : obterTexto(registro, "nivelEnsino").split(",").filter(Boolean);
-  return {
-    versao: Number(registro.versao),
-    salvo: registro,
-    areaResponsavel: obterTexto(registro, "areaResponsavel") || "geral",
-    id: (registro.id as Identificador) ?? crypto.randomUUID(),
-    titulo: obterTexto(registro, "titulo"),
-    slug: obterTexto(registro, "slug"),
-    tipo: obterTexto(registro, "tipo") || "representantes",
-    data: obterTexto(registro, "data"),
-    horarioInicial: obterTexto(registro, "horarioInicial", "horario"),
-    horarioFinal: obterTexto(registro, "horarioFinal"),
-    local: obterTexto(registro, "local"),
-    descricaoCurta: obterTexto(registro, "descricaoCurta"),
-    responsaveis: obterTexto(registro, "responsaveis"),
-    pauta: obterTexto(registro, "pauta"),
-    pautaInterna: obterTexto(registro, "pautaInterna"),
-    discussoes: obterTexto(registro, "discussoes", "assuntosDiscutidos"),
-    resumo: obterTexto(registro, "resumo"),
-    decisoes: obterTexto(registro, "decisoes"),
-    propostas: obterTexto(registro, "propostas"),
-    encaminhamentos: obterTexto(registro, "encaminhamentos"),
-    ata: obterTexto(registro, "ata"),
-    transcricao: obterTexto(registro, "transcricao"),
-    observacoesPublicas: obterTexto(registro, "observacoesPublicas", "observacoes"),
-    observacoesInternas: obterTexto(registro, "observacoesInternas"),
-    situacao: obterTexto(registro, "situacao") || "agendada",
-    turno: obterTexto(registro, "turno"),
-    niveisEnsino: niveis,
-    publicado: obterBooleano(registro, "publicado"),
-    jaPublicado: obterBooleano(registro, "jaPublicado"),
-    quantidadeParticipantesPublicada: obterBooleano(registro, "quantidadeParticipantesPublicada"),
-    arquivado: obterBooleano(registro, "arquivado") || !obterBooleano(registro, "ativo", true),
-    membrosGecepPresentes: lista("membrosGecepPresentes").map((item) => ({
-      membroId: obterNumero(item, "membroId"),
-      cargoChave: obterTexto(item, "cargoChave"),
-      vaga: obterTexto(item, "vaga"),
-      nome: obterTexto(item, "nome"),
-      cargo: obterTexto(item, "cargo"),
-      vagaNome: obterTexto(item, "vagaNome"),
-      turno: obterTexto(item, "turno"),
-    })),
-    documentos: lista("documentos").map(normalizarDocumento),
-    votacoes: lista("votacoes").map(normalizarVotacao),
-    presencas: lista("presencas").map(normalizarPresenca),
-    itens: lista("itens").map(normalizarItemReuniao),
-    atualizadoEm: obterTexto(registro, "atualizadoEm") || undefined,
-  };
-}
-
-function normalizarDocumento(item: Record<string, unknown>): DocumentoReuniao {
-  return {
-    jaPublicado: obterBooleano(item, "jaPublicado"),
-    id: item.id as Identificador | undefined,
-    titulo: obterTexto(item, "titulo"),
-    tipo: obterTexto(item, "tipo"),
-    descricao: obterTexto(item, "descricao"),
-    arquivoUrl: obterTexto(item, "arquivoUrl", "url"),
-    linkExterno: obterTexto(item, "linkExterno", "link"),
-    data: obterTexto(item, "data", "dataDocumento"),
-    ordem: obterNumero(item, "ordem"),
-    publicado: obterBooleano(item, "publicado"),
-  };
-}
-function normalizarVotacao(item: Record<string, unknown>): VotacaoReuniao {
-  const opcoes = Array.isArray(item.opcoes) ? (item.opcoes as Record<string, unknown>[]) : [];
-  return {
-    jaPublicado: obterBooleano(item, "jaPublicado"),
-    id: item.id as Identificador | undefined,
-    titulo: obterTexto(item, "titulo"),
-    pergunta: obterTexto(item, "pergunta", "proposta"),
-    contexto: obterTexto(item, "contexto"),
-    opcoes: opcoes.map((opcao, indice) => ({
-      id: opcao.id as Identificador | undefined,
-      texto: obterTexto(opcao, "texto", "nome"),
-      quantidadeVotos: obterNumero(opcao, "quantidadeVotos"),
-      ordem: obterNumero(opcao, "ordem") || indice + 1,
-      ativo: obterBooleano(opcao, "ativo", true),
-    })),
-    abstencoes: obterNumero(item, "abstencoes"),
-    resultado: obterTexto(item, "resultado"),
-    decisaoFinal: obterTexto(item, "decisaoFinal"),
-    observacaoPublica: obterTexto(item, "observacaoPublica", "observacao"),
-    observacaoInterna: obterTexto(item, "observacaoInterna"),
-    ordem: obterNumero(item, "ordem"),
-    publicado: obterBooleano(item, "publicado", true),
-  };
-}
-function normalizarPresenca(item: Record<string, unknown>): PresencaReuniao {
-  return {
-    jaPublicado: obterBooleano(item, "jaPublicado"),
-    id: (item.id as Identificador) ?? crypto.randomUUID(),
-    nome: obterTexto(item, "nomePreservado", "nome"),
-    turma: obterTexto(item, "turmaPreservada", "turma"),
-    turno: obterTexto(item, "turnoPreservado", "turno"),
-    nivelEnsino: obterTexto(item, "nivelEnsinoPreservado", "nivelEnsino"),
-    serie: obterTexto(item, "seriePreservada", "serie", "anoSerie"),
-    funcao: obterTexto(item, "funcaoPreservada", "funcao"),
-    situacao: obterTexto(item, "situacao") || "nao_informada",
-    observacaoPublica: obterTexto(item, "observacaoPublica", "observacao"),
-    observacaoInterna: obterTexto(item, "observacaoInterna"),
-    publicado: obterBooleano(item, "publicado"),
-  };
-}
-function normalizarItemReuniao(item: Record<string, unknown>): ItemReuniao {
-  return {
-    jaPublicado: obterBooleano(item, "jaPublicado"),
-    id: item.id as Identificador | undefined,
-    tipo: obterTexto(item, "tipo") || "item",
-    titulo: obterTexto(item, "titulo"),
-    conteudo: obterTexto(item, "conteudo", "descricao"),
-    responsaveis: obterTexto(item, "responsaveis"),
-    prazo: obterTexto(item, "prazo"),
-    ordem: obterNumero(item, "ordem"),
-    publicado: obterBooleano(item, "publicado"),
-    ativo: obterBooleano(item, "ativo", true),
-  };
 }
