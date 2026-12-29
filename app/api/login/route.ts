@@ -9,6 +9,7 @@ import {
   consumirTentativa,
   guardarNavegador,
   identificarNavegador,
+  identificarRede,
   limparTentativasLogin,
 } from "../../lib/limites";
 
@@ -30,39 +31,47 @@ export async function POST(request: Request) {
 
   // reserva a tentativa antes de conferir a senha
   const navegador = identificarNavegador(request);
-  const tentativa = await consumirTentativa("login", navegador);
+  const agora = Math.floor(Date.now() / 1000);
+  const rede = await identificarRede(request, agora);
+  const tentativa = await consumirTentativa("login", navegador, agora, rede);
   if (!tentativa.permitido) return voltarAoLogin("limite");
 
-  // protege a mesma conta quando as tentativas vêm de vários navegadores
-  const limite = obterAmbiente().LIMITE_LOGIN;
-  if (limite && loginValido(login) && !(await limite.limit({ key: login })).success)
-    return voltarAoLogin("aguarde");
+  try {
+    // protege a mesma conta em vários navegadores sem deixar outra rede bloquear o titular
+    const limite = obterAmbiente().LIMITE_LOGIN;
+    const conta = rede ? `${login}:${rede}` : login;
+    if (limite && loginValido(login) && !(await limite.limit({ key: conta })).success) {
+      await tentativa.devolverRede();
+      return voltarAoLogin("aguarde");
+    }
 
-  // devolve ao login quando a senha está errada
-  const geral = formulario.get("geral") === "1";
-  const acesso = await autenticarSenha(login, senha, geral).catch((erro) => {
+    // devolve ao login quando a senha está errada
+    const geral = formulario.get("geral") === "1";
+    const acesso = await autenticarSenha(login, senha, geral);
+    if (!acesso) return voltarAoLogin(tentativa.limite.bloqueado ? "limite" : "1");
+
+    // redireciona e grava o cookie da sessão
+    await limparTentativasLogin(navegador);
+    const entradaId = await registrarEntradaPainel(acesso);
+    const resposta = NextResponse.redirect(new URL(retorno, request.url), 303);
+    resposta.cookies.set(NOME_COOKIE_SESSAO, await criarTokenSessao(acesso, entradaId), {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: new URL(request.url).protocol === "https:",
+      path: "/",
+      maxAge: 60 * 60 * 8,
+    });
+    // quem acertou não ocupa a vaga da rede
+    await tentativa.devolverRede();
+    return guardarNavegador(resposta, request, navegador);
+  } catch (erro) {
+    // uma falha do servidor não é um erro de senha
+    await tentativa.devolver();
     if (!(erro instanceof ConfiguracaoPainelInvalida)) throw erro;
     // só quem cuida do servidor recebe o detalhe da configuração
     console.error(erro.message);
     return voltarAoLogin("configuracao");
-  });
-  if (acesso instanceof Response) return acesso;
-  if (!acesso) {
-    return voltarAoLogin(tentativa.limite.bloqueado ? "limite" : "1");
   }
-
-  // redireciona e grava o cookie da sessão
-  await limparTentativasLogin(navegador);
-  const entradaId = await registrarEntradaPainel(acesso);
-  const resposta = NextResponse.redirect(new URL(retorno, request.url), 303);
-  resposta.cookies.set(NOME_COOKIE_SESSAO, await criarTokenSessao(acesso, entradaId), {
-    httpOnly: true,
-    sameSite: "lax",
-    secure: new URL(request.url).protocol === "https:",
-    path: "/",
-    maxAge: 60 * 60 * 8,
-  });
-  return guardarNavegador(resposta, request, navegador);
 
   // volta para o formulário mantendo o destino e o navegador
   function voltarAoLogin(erro: string) {
@@ -72,7 +81,7 @@ export async function POST(request: Request) {
     destino.searchParams.set("returnTo", retorno);
     const resposta = NextResponse.redirect(destino, 303);
     if (erro === "aguarde") resposta.headers.set("retry-after", "60");
-    if (tentativa.limite.bloqueado)
+    if (tentativa.limite.bloqueado && erro !== "configuracao")
       resposta.headers.set("retry-after", String(tentativa.limite.tentarEm));
     return guardarNavegador(resposta, request, navegador);
   }

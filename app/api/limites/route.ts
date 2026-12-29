@@ -1,4 +1,9 @@
-import { consultarLimite, guardarNavegador, identificarNavegador } from "../../lib/limites";
+import {
+  consultarLimite,
+  guardarNavegador,
+  identificarNavegador,
+  identificarRede,
+} from "../../lib/limites";
 
 // prepara o navegador e informa quando um novo envio será permitido
 export async function GET(request: Request) {
@@ -7,6 +12,8 @@ export async function GET(request: Request) {
     return Response.json({ erro: "Escolha uma ação válida." }, { status: 400 });
   }
   const navegador = identificarNavegador(request);
-  const limite = await consultarLimite(acao, navegador);
+  const agora = Math.floor(Date.now() / 1000);
+  const rede = await identificarRede(request, agora);
+  const limite = await consultarLimite(acao, navegador, agora, rede);
   return guardarNavegador(Response.json({ limite }), request, navegador);
 }

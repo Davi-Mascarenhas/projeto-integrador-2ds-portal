@@ -78,6 +78,7 @@ export async function arquivarCiclosEscolares(
   ano = anoDoPortal(),
   d1 = getD1(),
   hoje = dataDoPortal(),
+  agora = Math.floor(Date.now() / 1000),
 ) {
   const pendente = await d1.prepare(`SELECT 1 AS pendente WHERE ${viradaPendente}`).bind(hoje).first();
   if (!pendente) return;
@@ -101,6 +102,10 @@ export async function arquivarCiclosEscolares(
       AND ${viradaPendente}`,
       )
       .bind(ano, hoje, hoje),
+    // os contadores de limite não precisam ficar guardados depois de vencidos
+    d1
+      .prepare(`DELETE FROM limites_navegador WHERE expira_em < ? AND ${viradaPendente}`)
+      .bind(agora - 24 * 60 * 60, hoje),
     // guarda a data no mesmo lote para uma falha não pular a virada
     d1
       .prepare(

@@ -1,32 +1,39 @@
 import { anoDoPortal } from "./periodos";
 import { ErroJsonInvalido } from "../lib/corpo-json";
 import { confirmarSenhaGeral } from "../lib/senhas-painel";
+import { obterUsuarioPainel } from "../lib/sessao";
 import {
-  consumirTentativa,
+  conferirComLimite,
   guardarNavegador,
   identificarNavegador,
-  limparTentativasLogin,
 } from "../lib/limites";
 
 export const tiposDaGestao = ["membros", "chapas"];
 
 // reserva as mesmas tentativas usadas nas confirmações de senha do painel
 export async function confirmarProximaGestao(request: Request, senha: unknown) {
+  const usuario = await obterUsuarioPainel();
+  if (!usuario)
+    return Response.json({ erro: "Entre no painel para realizar esta ação." }, { status: 401 });
   const navegador = identificarNavegador(request);
-  const tentativa = await consumirTentativa("login", navegador);
-  if (!tentativa.permitido)
+  const { correta, bloqueio } = await conferirComLimite(
+    navegador,
+    usuario.acessoId,
+    "geral",
+    async () => typeof senha === "string" && (await confirmarSenhaGeral(senha)),
+  );
+  if (bloqueio)
     return guardarNavegador(
-      Response.json({ erro: tentativa.limite.aviso }, { status: 429 }),
+      Response.json({ erro: bloqueio.aviso }, { status: 429 }),
       request,
       navegador,
     );
-  if (typeof senha !== "string" || !(await confirmarSenhaGeral(senha)))
+  if (!correta)
     return guardarNavegador(
       Response.json({ erro: "Informe uma senha válida de Administração geral." }, { status: 403 }),
       request,
       navegador,
     );
-  await limparTentativasLogin(navegador);
   return null;
 }
 

@@ -12,10 +12,10 @@ import { obterPermissoesCargo } from "../../lib/permissoes-cargos";
 import { confirmarSenhaDoAcesso } from "../../lib/senhas-painel";
 import { lerObjetoJson, ErroJsonInvalido } from "../../lib/corpo-json";
 import {
-  consumirTentativa,
+  conferirComLimite,
   guardarNavegador,
   identificarNavegador,
-  limparTentativasLogin,
+  tempoDeEspera,
 } from "../../lib/limites";
 
 const cabecalhos = { "cache-control": "private, no-store" };
@@ -59,25 +59,27 @@ export async function PUT(request: Request) {
     const consultar = restaurar ? cargo.consultar : validarLista(corpo.consultar);
     if (editar.some((item) => consultar.includes(item)))
       throw new ErroJsonInvalido("Escolha apenas um nível de acesso para cada menu.");
+    const usuario = acesso.usuario!;
     const navegador = identificarNavegador(request);
-    const tentativa = await consumirTentativa("login", navegador);
-    if (!tentativa.permitido)
+    const { correta, bloqueio } = await conferirComLimite(
+      navegador,
+      usuario.acessoId,
+      "propria",
+      () =>
+        confirmarSenhaDoAcesso(String(corpo.senhaAtual || ""), usuario.acessoId, usuario.versao),
+    );
+    if (bloqueio)
       return guardarNavegador(
         Response.json(
-          { erro: "Aguarde antes de tentar confirmar sua senha novamente." },
+          {
+            erro: `Aguarde ${tempoDeEspera(bloqueio.tentarEm)} antes de tentar confirmar sua senha novamente.`,
+          },
           { status: 429 },
         ),
         request,
         navegador,
       );
-    const usuario = acesso.usuario!;
-    if (
-      !(await confirmarSenhaDoAcesso(
-        String(corpo.senhaAtual || ""),
-        usuario.acessoId,
-        usuario.versao,
-      ))
-    )
+    if (!correta)
       return guardarNavegador(
         Response.json(
           { erro: "Senha do acesso geral incorreta. Nenhuma permissão foi alterada." },
@@ -86,7 +88,6 @@ export async function PUT(request: Request) {
         request,
         navegador,
       );
-    await limparTentativasLogin(navegador);
     if (restaurar)
       await getD1()
         .prepare("DELETE FROM permissoes_cargos WHERE cargo = ?")

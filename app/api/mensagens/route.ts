@@ -4,9 +4,9 @@ import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
 import { ErroJsonInvalido, lerObjetoJson } from "../../lib/corpo-json";
 import {
   consumirTentativa,
-  devolverTentativaMensagem,
   guardarNavegador,
   identificarNavegador,
+  identificarRede,
 } from "../../lib/limites";
 
 // define o formato de uma mensagem no banco
@@ -127,7 +127,9 @@ export async function POST(request: Request) {
 
     // aplica o limite no servidor mesmo que a pessoa tente enviar por outra aba
     const navegador = identificarNavegador(request);
-    const tentativa = await consumirTentativa("mensagens", navegador);
+    const agora = Math.floor(Date.now() / 1000);
+    const rede = await identificarRede(request, agora);
+    const tentativa = await consumirTentativa("mensagens", navegador, agora, rede);
     if (!tentativa.permitido) {
       return guardarNavegador(
         Response.json(
@@ -164,7 +166,7 @@ export async function POST(request: Request) {
       if (!resultado) throw new Error("A mensagem não foi salva.");
     } catch (erro) {
       // devolve a tentativa quando o banco não consegue salvar a mensagem
-      await devolverTentativaMensagem(navegador);
+      await tentativa.devolver();
       throw erro;
     }
 

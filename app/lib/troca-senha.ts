@@ -4,10 +4,9 @@ import { cargosAprovadores, type PedidoSenha } from "./regras-acesso";
 import type { UsuarioPainel } from "./sessao";
 import { confirmarSenhaDoAcesso } from "./senhas-painel";
 import {
-  consumirTentativa,
+  conferirComLimite,
   guardarNavegador,
   identificarNavegador,
-  limparTentativasLogin,
 } from "./limites";
 
 type Voto = { cargo: string; id: number; versao: number; aprovadoEm: number };
@@ -37,19 +36,21 @@ export async function conferirResponsavel(
   senha: unknown,
 ) {
   const navegador = identificarNavegador(request);
-  const tentativa = await consumirTentativa("login", navegador);
-  if (!tentativa.permitido)
-    return guardarNavegador(recusar(tentativa.limite.aviso, 429), request, navegador);
-  if (
-    typeof senha !== "string" ||
-    !(await confirmarSenhaDoAcesso(senha, usuario.acessoId, usuario.versao))
-  )
+  const { correta, bloqueio } = await conferirComLimite(
+    navegador,
+    usuario.acessoId,
+    "propria",
+    async () =>
+      typeof senha === "string" &&
+      (await confirmarSenhaDoAcesso(senha, usuario.acessoId, usuario.versao)),
+  );
+  if (bloqueio) return guardarNavegador(recusar(bloqueio.aviso, 429), request, navegador);
+  if (!correta)
     return guardarNavegador(
       recusar("Senha incorreta. Nada foi alterado.", 403),
       request,
       navegador,
     );
-  await limparTentativasLogin(navegador);
   return null;
 }
 
