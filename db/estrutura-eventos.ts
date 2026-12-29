@@ -53,3 +53,38 @@ export const comandosEstruturaEventos = [
   "CREATE INDEX IF NOT EXISTS `presencas_reuniao_filtros_idx` ON `presencas_reuniao` (`reuniao_id`,`situacao`,`turno_snapshot`,`nivel_ensino_snapshot`);",
   "-- preserva eventos reais cadastrados pelo painel antigo e ignora somente exemplos marcados\nINSERT OR IGNORE INTO `eventos_internos` (\n\t`slug`, `titulo`, `descricao_curta`, `descricao`, `categoria`, `imagem_capa_url`,\n\t`data_inicial`, `horario_inicial`, `local`, `link_externo`, `situacao`, `publicado`, `ativo`\n)\nSELECT\n\t'evento-legado-' || `id`,\n\tCOALESCE(NULLIF(json_extract(`dados_json`, '$.titulo'), ''), `titulo`),\n\tCOALESCE(json_extract(`dados_json`, '$.descricao'), ''),\n\tCOALESCE(json_extract(`dados_json`, '$.descricao'), ''),\n\tCOALESCE(json_extract(`dados_json`, '$.categoria'), ''),\n\tCOALESCE(json_extract(`dados_json`, '$.imagemUrl'), json_extract(`dados_json`, '$.imagem'), ''),\n\tCASE WHEN length(COALESCE(json_extract(`dados_json`, '$.data'), '')) = 10 AND substr(json_extract(`dados_json`, '$.data'), 5, 1) = '-' AND substr(json_extract(`dados_json`, '$.data'), 8, 1) = '-' THEN json_extract(`dados_json`, '$.data') ELSE '' END,\n\tCASE WHEN json_extract(`dados_json`, '$.horario') GLOB '[0-2][0-9]:[0-5][0-9]*' THEN substr(json_extract(`dados_json`, '$.horario'), 1, 5) WHEN json_extract(`dados_json`, '$.horario') GLOB '[0-2][0-9]h[0-5][0-9]*' THEN substr(json_extract(`dados_json`, '$.horario'), 1, 2) || ':' || substr(json_extract(`dados_json`, '$.horario'), 4, 2) WHEN json_extract(`dados_json`, '$.horario') GLOB '[0-9]h[0-5][0-9]*' THEN '0' || substr(json_extract(`dados_json`, '$.horario'), 1, 1) || ':' || substr(json_extract(`dados_json`, '$.horario'), 3, 2) ELSE '' END,\n\tCOALESCE(json_extract(`dados_json`, '$.local'), ''),\n\tCOALESCE(json_extract(`dados_json`, '$.linkInscricao'), json_extract(`dados_json`, '$.link'), ''),\n\tCASE WHEN length(COALESCE(json_extract(`dados_json`, '$.data'), '')) = 10 AND json_extract(`dados_json`, '$.data') < date('now') THEN 'encerrado' ELSE 'proximo' END,\n\t`publicado`, 1\nFROM `conteudos`\nWHERE `tipo` = 'eventos' AND json_valid(`dados_json`) = 1 AND COALESCE(json_extract(`dados_json`, '$.exemplo'), 0) <> 1;",
 ] as const;
+
+// retira as repetidas e cria os índices da migração 0027 em bancos locais antigos
+export const comandosCadastrosUnicos = [
+  `UPDATE participantes_campeonato
+SET ativo = 0, arquivado_em = COALESCE(arquivado_em, CURRENT_TIMESTAMP), atualizado_em = CURRENT_TIMESTAMP
+WHERE id IN (
+  SELECT id FROM (
+    SELECT id, ROW_NUMBER() OVER (
+      PARTITION BY campeonato_id, nome_normalizado ORDER BY em_uso DESC, jogos DESC, id
+    ) AS lugar
+    FROM (
+      SELECT t.id, t.campeonato_id, t.nome_normalizado, COUNT(p.id) AS jogos,
+        COALESCE(SUM(p.ativo), 0) AS em_uso
+      FROM participantes_campeonato t
+      LEFT JOIN partidas p ON t.id IN (p.participante_a_id, p.participante_b_id, p.vencedor_id)
+      WHERE t.ativo = 1 GROUP BY t.id
+    )
+  ) WHERE lugar > 1
+)`,
+  `UPDATE partidas
+SET proxima_partida_id = NULL, proxima_posicao = '', versao = versao + 1
+WHERE id IN (
+  SELECT id FROM (
+    SELECT o.id, ROW_NUMBER() OVER (
+      PARTITION BY o.proxima_partida_id, o.proxima_posicao
+      ORDER BY COALESCE(o.vencedor_id = CASE o.proxima_posicao
+        WHEN 'a' THEN d.participante_a_id ELSE d.participante_b_id END, 0) DESC, o.id
+    ) AS lugar
+    FROM partidas o INNER JOIN partidas d ON d.id = o.proxima_partida_id
+    WHERE o.ativo = 1 AND o.proxima_posicao <> ''
+  ) WHERE lugar > 1
+)`,
+  "CREATE UNIQUE INDEX IF NOT EXISTS participantes_campeonato_turma_uq ON participantes_campeonato (campeonato_id,nome_normalizado) WHERE ativo = 1",
+  "CREATE UNIQUE INDEX IF NOT EXISTS partidas_origem_uq ON partidas (proxima_partida_id,proxima_posicao) WHERE ativo = 1 AND proxima_posicao <> ''",
+];

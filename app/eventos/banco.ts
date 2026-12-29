@@ -140,6 +140,8 @@ const consultasDoEstado = {
   jogo: `SELECT p.ativo || f.ativo || ${campeonatoAberto} AS estado FROM partidas p
     INNER JOIN fases_campeonato f ON f.id = p.fase_id
     INNER JOIN campeonatos c ON c.id = p.campeonato_id WHERE p.id = ?`,
+  turma: `SELECT t.ativo || ${campeonatoAberto} AS estado FROM participantes_campeonato t
+    INNER JOIN campeonatos c ON c.id = t.campeonato_id WHERE t.id = ?`,
   evento:
     "SELECT (ativo = 1 AND arquivado_em IS NULL) AS estado FROM eventos_internos WHERE id = ?",
   reuniao: "SELECT (ativo = 1 AND arquivado_em IS NULL) AS estado FROM reunioes WHERE id = ?",
@@ -1197,13 +1199,18 @@ async function validarTurmaDoRepresentante(dados: ReturnType<typeof validarRepre
   };
 }
 
-async function validarTurmaRelacionada(id: number | null) {
-  if (!id) return;
+const turmaInexistente = "A turma relacionada não existe.";
+
+async function validarTurmasRelacionadas(dados: ReturnType<typeof validarParticipante>[]) {
+  const ids = dados.flatMap((item) => item.turmaAtividadeId ?? []);
+  if (!ids.length) return;
   const linha = await getD1()
-    .prepare("SELECT id FROM turmas_atividades WHERE id = ?")
-    .bind(id)
+    .prepare(
+      "SELECT value FROM json_each(?) WHERE value NOT IN (SELECT id FROM turmas_atividades) LIMIT 1",
+    )
+    .bind(JSON.stringify(ids))
     .first();
-  if (!linha) throw new ErroEventos("A turma relacionada não existe.");
+  if (linha) throw new ErroEventos(turmaInexistente);
 }
 
 function paginacao(parametros: URLSearchParams, maximo = 100) {
@@ -1431,10 +1438,15 @@ async function exigirRascunhoExcluivel(
   return id;
 }
 
+const posicaoOcupada = "Outra partida já envia seu vencedor para essa posição.";
+
 function converterErroUnico(erro: unknown, mensagem: string): never {
   if (versaoMudou(erro)) throw erro;
   if (erro instanceof Error && /unique constraint/i.test(erro.message))
-    throw new ErroEventos(mensagem, 409);
+    throw new ErroEventos(
+      erro.message.includes("partidas.proxima_posicao") ? posicaoOcupada : mensagem,
+      409,
+    );
   throw erro;
 }
 
@@ -1522,16 +1534,22 @@ export async function listarCampeonatos(
   return listaPaginada(itens, pagina, limite, totalDaContagem(contagem.results));
 }
 
-export async function obterCampeonato(
-  identificador: string | number,
-  todos = false,
-): Promise<DetalheCampeonato<CampeonatoPublico | CampeonatoAdministrativo>> {
+// o detalhe e a lista de partidas mostram os mesmos campeonatos
+async function buscarCampeonato(identificador: string | number, todos: boolean) {
   const linha = await buscarPorIdOuSlug(
     "campeonatos",
     identificador,
     todos ? "1 = 1" : "publicado = 1 AND ativo = 1 AND arquivado_em IS NULL",
   );
   if (!linha) throw new ErroEventos("Interclasse não encontrado.", 404);
+  return linha;
+}
+
+export async function obterCampeonato(
+  identificador: string | number,
+  todos = false,
+): Promise<DetalheCampeonato<CampeonatoPublico | CampeonatoAdministrativo>> {
+  const linha = await buscarCampeonato(identificador, todos);
   const campeonatoId = numero(linha.id);
   const item = await formatarCampeonatoCompleto(linha, todos);
   const chaveVisivel = todos || bool(linha.chave_publicada);
@@ -1607,29 +1625,27 @@ export async function obterCampeonato(
 
 export async function criarCampeonato(valor: unknown) {
   const dados = validarCampeonato(valor);
-  const participantes = (valor as Record<string, unknown>).participantes;
-  // valida o lote inteiro antes de criar o campeonato, evitando rascunhos pela metade
-  if (Array.isArray(participantes) && participantes.length) validarLoteParticipantes(participantes);
+  const recebidos = (valor as Record<string, unknown>).participantes;
+  const participantes =
+    Array.isArray(recebidos) && recebidos.length ? validarLoteParticipantes(recebidos) : [];
   if (!dados.slug) throw new ErroEventos("Não foi possível criar o endereço do campeonato.");
-  let linha: Linha | null = null;
-  try {
-    linha = await getD1()
-      .prepare(`${sqlInserirCampeonato} RETURNING *`)
-      .bind(...valoresCampeonato(dados))
-      .first<Linha>();
-  } catch (erro) {
-    converterErroUnico(erro, "Já existe um campeonato com esse endereço.");
-  }
-  if (!linha) throw new ErroEventos("Não foi possível criar o campeonato.", 500);
-  if (Array.isArray(participantes)) {
-    for (const participante of participantes)
-      await criarParticipanteCampeonato(linha.id, participante);
-  }
-  return (await obterCampeonato(numero(linha.id), true)).item;
+  await validarTurmasRelacionadas(participantes);
+  const d1 = getD1();
+  // o endereço é único e liga as turmas ao campeonato dentro do mesmo lote
+  const [criado] = await d1
+    .batch<Linha>([
+      d1.prepare(`${sqlInserirCampeonato} RETURNING id`).bind(...valoresCampeonato(dados)),
+      ...participantes.map((item) =>
+        d1.prepare(sqlInserirParticipante("slug")).bind(...valoresParticipante(item), dados.slug),
+      ),
+    ])
+    .catch((erro) => recusarTurmas(erro, "Já existe um campeonato com esse endereço."));
+  return (await obterCampeonato(numero(criado.results[0].id), true)).item;
 }
 
 function validarLoteParticipantes(valores: unknown[]) {
-  if (!valores.length || valores.length > 128) throw new ErroEventos("Informe de 1 a 128 turmas.");
+  if (!valores.length || valores.length > limiteDeTurmas)
+    throw new ErroEventos(`Informe de 1 a ${limiteDeTurmas} turmas.`);
   const dados = valores.map((item) => validarParticipante(item));
   const nomes = dados.map((item) => item.nomeNormalizado);
   if (new Set(nomes).size !== nomes.length)
@@ -1637,38 +1653,62 @@ function validarLoteParticipantes(valores: unknown[]) {
   return dados;
 }
 
-export async function adicionarTurmasCampeonato(idRecebido: unknown, valores: unknown) {
+const limiteDeTurmas = 128;
+const contarTurmas =
+  "SELECT COUNT(*) AS total FROM participantes_campeonato WHERE campeonato_id = ? AND ativo = 1";
+
+// confere as vagas antes e devolve o comando que desfaz o lote se outro pedido passar do limite
+async function reservarVagas(campeonatoId: number, novas: number) {
+  const d1 = getD1();
+  const total = await d1.prepare(contarTurmas).bind(campeonatoId).first<number>("total");
+  if (numero(total) + novas > limiteDeTurmas)
+    throw new ErroEventos(`O campeonato aceita no máximo ${limiteDeTurmas} turmas.`);
+  return d1
+    .prepare(
+      `INSERT INTO partidas (campeonato_id, fase_id, versao)
+    SELECT 0, 0, NULL WHERE (${contarTurmas}) > ${limiteDeTurmas}`,
+    )
+    .bind(campeonatoId);
+}
+
+function recusarTurmas(erro: unknown, mensagem: string): never {
+  if (erro instanceof Error && /foreign key constraint/i.test(erro.message))
+    throw new ErroEventos(turmaInexistente);
+  converterErroUnico(erro, mensagem);
+}
+
+export const adicionarTurmasCampeonato = (idRecebido: unknown, valores: unknown) =>
+  comVersaoAtual((inicio) => salvarLoteDeTurmas(idRecebido, valores, inicio));
+
+async function salvarLoteDeTurmas(idRecebido: unknown, valores: unknown, inicio: Estados) {
   const campeonatoId = idPositivo(idRecebido, "campeonato");
+  const conferencia = await fixarEstado("campeonato", campeonatoId, inicio);
   await exigirExistente("campeonatos", campeonatoId, "Interclasse não encontrado.");
   if (!Array.isArray(valores)) throw new ErroEventos("Informe a lista de turmas.");
   const dados = validarLoteParticipantes(valores);
+  const vagas = await reservarVagas(campeonatoId, dados.length);
   const d1 = getD1();
-  const existentes = await d1
+  const jaCadastrada = "Uma das turmas já está cadastrada neste campeonato.";
+  const repetida = await d1
     .prepare(
-      "SELECT nome_normalizado, posicao_inicial FROM participantes_campeonato WHERE campeonato_id = ? AND ativo = 1",
+      `SELECT id FROM participantes_campeonato WHERE campeonato_id = ? AND ativo = 1
+      AND nome_normalizado IN (SELECT value FROM json_each(?)) LIMIT 1`,
     )
-    .bind(campeonatoId)
-    .all<Linha>();
-  if (existentes.results.length + dados.length > 128)
-    throw new ErroEventos("O campeonato aceita no máximo 128 turmas.");
-  const nomes = new Set(existentes.results.map((item) => string(item.nome_normalizado)));
-  if (dados.some((item) => nomes.has(item.nomeNormalizado)))
-    throw new ErroEventos("Uma das turmas já está cadastrada neste campeonato.");
-  const ultimaPosicao = Math.max(
-    0,
-    ...existentes.results.map((item) => numero(item.posicao_inicial)),
-  );
-  for (const item of dados) await validarTurmaRelacionada(item.turmaAtividadeId);
-  await d1.batch(
-    dados.map((item, indice) =>
-      d1
-        .prepare(sqlInserirParticipante)
-        .bind(
-          campeonatoId,
-          ...valoresParticipante({ ...item, posicaoInicial: ultimaPosicao + indice + 1 }),
-        ),
-    ),
-  );
+    .bind(campeonatoId, JSON.stringify(dados.map((item) => item.nomeNormalizado)))
+    .first();
+  if (repetida) throw new ErroEventos(jaCadastrada, 409);
+  await validarTurmasRelacionadas(dados);
+  await d1
+    .batch([
+      conferencia,
+      ...dados.map((item) =>
+        d1
+          .prepare(sqlInserirParticipante("id", ultimaPosicao))
+          .bind(...valoresParticipante({ ...item, posicaoInicial: 1 }), campeonatoId),
+      ),
+      vagas,
+    ])
+    .catch((erro) => recusarTurmas(erro, jaCadastrada));
   return obterCampeonato(campeonatoId, true);
 }
 
@@ -1809,7 +1849,7 @@ async function salvarCampeonato(idRecebido: unknown, valor: unknown, inicio: Est
   const existente = (await obterCampeonato(id, true)).item as CampeonatoAdministrativo;
   const recebido = valor as Record<string, unknown>;
   const estado = visibilidadeAoSalvar(existente, recebido);
-  const dados = validarCampeonato({ ...existente, ...recebido, ...estado });
+  const dados = validarCampeonato({ ...existente, ...recebido, ...estado }, existente);
   try {
     const d1 = getD1();
     const comandos = [
@@ -1876,27 +1916,37 @@ export async function excluirRascunhoCampeonato(idRecebido: unknown) {
   return { excluido: true, id };
 }
 
-export async function criarParticipanteCampeonato(
-  campeonatoIdRecebido: unknown,
-  valor: unknown,
-  nomePreservado?: string,
-) {
+export const criarParticipanteCampeonato = (campeonatoId: unknown, valor: unknown) =>
+  comVersaoAtual((inicio) => inserirParticipante(campeonatoId, valor, inicio));
+
+async function inserirParticipante(campeonatoIdRecebido: unknown, valor: unknown, inicio: Estados) {
   const campeonatoId = idPositivo(campeonatoIdRecebido, "campeonato");
+  const conferencia = await fixarEstado("campeonato", campeonatoId, inicio);
   await exigirExistente("campeonatos", campeonatoId, "Interclasse não encontrado.");
-  const dados = validarParticipante(valor, nomePreservado);
-  await validarTurmaRelacionada(dados.turmaAtividadeId);
+  const dados = validarParticipante(valor);
+  await validarTurmasRelacionadas([dados]);
   if (dados.ativo) await impedirParticipanteDuplicado(campeonatoId, dados.nomeNormalizado);
-  const linha = await getD1()
-    .prepare(`${sqlInserirParticipante} RETURNING *`)
-    .bind(campeonatoId, ...valoresParticipante(dados))
-    .first<Linha>();
-  if (!linha) throw new ErroEventos("Não foi possível criar o participante.", 500);
-  return formatarParticipante(linha);
+  const vagas = dados.ativo ? [await reservarVagas(campeonatoId, 1)] : [];
+  const d1 = getD1();
+  const [, criado] = await d1
+    .batch<Linha>([
+      conferencia,
+      d1
+        .prepare(`${sqlInserirParticipante("id")} RETURNING *`)
+        .bind(...valoresParticipante(dados), campeonatoId),
+      ...vagas,
+    ])
+    .catch((erro) => recusarTurmas(erro, participanteRepetido));
+  return formatarParticipante(criado.results[0]);
 }
 
-export async function atualizarParticipanteCampeonato(idRecebido: unknown, valor: unknown) {
+export const atualizarParticipanteCampeonato = (idRecebido: unknown, valor: unknown) =>
+  comVersaoAtual((inicio) => salvarParticipante(idRecebido, valor, inicio));
+
+async function salvarParticipante(idRecebido: unknown, valor: unknown, inicio: Estados) {
   const id = idPositivo(idRecebido, "participante");
   const d1 = getD1();
+  const conferencia = await fixarEstado("turma", id, inicio);
   const linha = await d1
     .prepare("SELECT * FROM participantes_campeonato WHERE id = ?")
     .bind(id)
@@ -1904,14 +1954,17 @@ export async function atualizarParticipanteCampeonato(idRecebido: unknown, valor
   if (!linha) throw new ErroEventos("Participante não encontrado.", 404);
   const existente = formatarParticipante(linha);
   const dados = validarParticipante({ ...existente, ...(valor as object) }, existente.nome);
-  await validarTurmaRelacionada(dados.turmaAtividadeId);
+  await validarTurmasRelacionadas([dados]);
   if (dados.ativo)
     await impedirParticipanteDuplicado(numero(linha.campeonato_id), dados.nomeNormalizado, id);
   const nomeAnterior = nomeLinhaParticipante(linha);
   const nomeAtual = dados.nomeExibicao || dados.nome;
   const comandos: D1PreparedStatement[] = [
+    conferencia,
     d1.prepare(`${sqlAtualizarParticipante} WHERE id = ?`).bind(...valoresParticipante(dados), id),
   ];
+  if (dados.ativo && !bool(linha.ativo))
+    comandos.push(await reservarVagas(numero(linha.campeonato_id), 1));
   if (nomeAnterior !== nomeAtual) {
     comandos.push(
       d1
@@ -1929,7 +1982,7 @@ export async function atualizarParticipanteCampeonato(idRecebido: unknown, valor
         .bind(nomeAtual, id),
     );
   }
-  await d1.batch(comandos);
+  await d1.batch(comandos).catch((erro) => recusarTurmas(erro, participanteRepetido));
   const atualizado = await d1
     .prepare("SELECT * FROM participantes_campeonato WHERE id = ?")
     .bind(id)
@@ -2019,8 +2072,8 @@ export async function arquivarFaseCampeonato(idRecebido: unknown) {
   return { arquivado: true, id, resultadosPreservados: numero(resultados?.total) };
 }
 
-export async function listarPartidasCampeonato(campeonatoIdRecebido: unknown, todos = false) {
-  const campeonatoId = idPositivo(campeonatoIdRecebido, "campeonato");
+export async function listarPartidasCampeonato(identificador: string | number, todos = false) {
+  const campeonato = await buscarCampeonato(identificador, todos);
   const filtro = todos
     ? ""
     : `AND p.publicado = 1 AND p.ativo = 1 AND f.publicado = 1 AND f.ativo = 1
@@ -2032,7 +2085,7 @@ export async function listarPartidasCampeonato(campeonatoIdRecebido: unknown, to
     INNER JOIN campeonatos c ON c.id = p.campeonato_id
     WHERE p.campeonato_id = ? ${filtro} ORDER BY f.ordem, p.ordem, p.id`,
     )
-    .bind(campeonatoId)
+    .bind(campeonato.id)
     .all<Linha>();
   return resultado.results.map((linha) => formatarPartida(linha, todos));
 }
@@ -2397,7 +2450,7 @@ async function atualizarVinculoPartidaComResultado(
     }
   }
   comandos.push(comandoRecalcularFaseAtual(d1, campeonatoId));
-  await d1.batch(comandos);
+  await d1.batch(comandos).catch((erro) => converterErroUnico(erro, posicaoOcupada));
   return { item: await obterPartida(campeonatoId, partidaId, true), impacto };
 }
 
@@ -2854,7 +2907,7 @@ async function salvarResultado(
       )
       .bind(campeonatoId, campeonatoId, campeonatoId),
   );
-  await d1.batch(comandos);
+  await d1.batch(comandos).catch((erro) => converterErroUnico(erro, posicaoOcupada));
   return { item: await obterPartida(campeonatoId, partidaId, true), impacto };
 }
 
@@ -3957,9 +4010,13 @@ function valoresCampeonato(dados: ReturnType<typeof validarCampeonato>) {
   ];
 }
 
-const sqlInserirParticipante = `INSERT INTO participantes_campeonato (
+// soma a posição recebida à última posição em uso no campeonato
+const ultimaPosicao = ` + COALESCE((SELECT MAX(posicao_inicial) FROM participantes_campeonato
+  WHERE campeonato_id = c.id AND ativo = 1), 0)`;
+const sqlInserirParticipante = (coluna: "id" | "slug", soma = "") =>
+  `INSERT INTO participantes_campeonato (
   campeonato_id, turma_atividade_id, nome, nome_normalizado, nome_exibicao, apelido, posicao_inicial, ativo
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`;
+) SELECT c.id, ?, ?, ?, ?, ?, ?${soma}, ? FROM campeonatos c WHERE c.${coluna} = ?`;
 const sqlAtualizarParticipante = `UPDATE participantes_campeonato SET turma_atividade_id = ?, nome = ?, nome_normalizado = ?,
   nome_exibicao = ?, apelido = ?, posicao_inicial = ?, ativo = ?, atualizado_em = CURRENT_TIMESTAMP`;
 function valoresParticipante(dados: ReturnType<typeof validarParticipante>) {
@@ -3974,6 +4031,8 @@ function valoresParticipante(dados: ReturnType<typeof validarParticipante>) {
   ];
 }
 
+const participanteRepetido = "Já existe um participante ativo com esse nome neste campeonato.";
+
 async function impedirParticipanteDuplicado(
   campeonatoId: number,
   nomeNormalizado: string,
@@ -3986,8 +4045,7 @@ async function impedirParticipanteDuplicado(
     )
     .bind(campeonatoId, nomeNormalizado, ignorarId)
     .first();
-  if (duplicado)
-    throw new ErroEventos("Já existe um participante ativo com esse nome neste campeonato.", 409);
+  if (duplicado) throw new ErroEventos(participanteRepetido, 409);
 }
 
 const sqlInserirFase = `INSERT INTO fases_campeonato (campeonato_id, nome, ordem, tipo, quantidade_jogos, publicado, ativo)
@@ -4139,8 +4197,7 @@ async function validarReferenciasPartida(
       )
       .bind(dados.proximaPartidaId, dados.proximaPosicao, partidaId || -1)
       .first();
-    if (conflito)
-      throw new ErroEventos("Outra partida já envia seu vencedor para essa posição.", 409);
+    if (conflito) throw new ErroEventos(posicaoOcupada, 409);
   }
 }
 

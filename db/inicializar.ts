@@ -10,7 +10,7 @@ import {
   locaisMapa2026,
   turmasMapa2026,
 } from "./dados-mapa-2026";
-import { comandosEstruturaEventos } from "./estrutura-eventos";
+import { comandosCadastrosUnicos, comandosEstruturaEventos } from "./estrutura-eventos";
 import { comandosHistoricoSalas, comandosProtecaoSalas } from "./estrutura-salas";
 import { comandosEstruturaAcessos, garantirColunasLogin } from "./estrutura-acessos";
 import { comandosEstruturaHistorico, prepararSaidas } from "./estrutura-historico";
@@ -48,7 +48,7 @@ export function garantirBanco() {
 }
 
 // informe aqui o arquivo de cada nova migração
-export const ultimaMigracao: string = "0026_versao_dos_registros.sql";
+export const ultimaMigracao: string = "0027_cadastros_sem_repeticao.sql";
 // mude o final quando só a carga inicial precisar rodar de novo
 const versaoPreparada = `portal-${ultimaMigracao.slice(0, 4)}-v1`;
 
@@ -334,6 +334,13 @@ async function prepararEstrutura(d1: BancoD1) {
       if (!(erro instanceof Error) || !/duplicate column name/i.test(erro.message)) throw erro;
     }
   }
+
+  // só confere as repetidas enquanto o banco não tem os índices que as impedem
+  const cadastrosUnicos = await d1
+    .prepare("SELECT 1 FROM sqlite_master WHERE type = 'index' AND name = 'partidas_origem_uq'")
+    .first();
+  if (!cadastrosUnicos)
+    await d1.batch(comandosCadastrosUnicos.map((comando) => d1.prepare(comando)));
 
   // guarda os membros presentes sem alterar os campos antigos das reuniões
   if (!colunasReunioes.results.some((coluna) => coluna.name === "membros_gecep_json")) {

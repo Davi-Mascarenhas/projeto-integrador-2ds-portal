@@ -29,6 +29,7 @@ const migracoesDaPrevia = [
   "0024_indice_tipo_publicado.sql",
   "0025_consulta_anos_anteriores.sql",
   "0026_versao_dos_registros.sql",
+  "0027_cadastros_sem_repeticao.sql",
 ];
 const identificador = (valor) => `"${valor.replaceAll('"', '""')}"`;
 const normalizarSql = (sql) =>

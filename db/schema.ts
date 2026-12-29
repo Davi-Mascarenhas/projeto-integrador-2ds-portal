@@ -470,6 +470,9 @@ export const participantesCampeonato = sqliteTable(
   (tabela) => [
     index("participantes_campeonato_campeonato_idx").on(tabela.campeonatoId, tabela.ativo),
     index("participantes_campeonato_nome_idx").on(tabela.nomeNormalizado),
+    uniqueIndex("participantes_campeonato_turma_uq")
+      .on(tabela.campeonatoId, tabela.nomeNormalizado)
+      .where(sql`${tabela.ativo} = 1`),
   ],
 );
 
@@ -568,6 +571,9 @@ export const partidas = sqliteTable(
     uniqueIndex("partidas_fase_ordem_uq").on(tabela.faseId, tabela.ordem),
     index("partidas_campeonato_idx").on(tabela.campeonatoId, tabela.situacao, tabela.data),
     index("partidas_proxima_idx").on(tabela.proximaPartidaId),
+    uniqueIndex("partidas_origem_uq")
+      .on(tabela.proximaPartidaId, tabela.proximaPosicao)
+      .where(sql`${tabela.ativo} = 1 AND ${tabela.proximaPosicao} <> ''`),
     index("partidas_publicacao_idx").on(tabela.publicado, tabela.ativo),
     check(
       "partidas_situacao_ck",

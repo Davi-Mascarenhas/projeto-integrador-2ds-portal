@@ -2147,3 +2147,455 @@ test("a coluna de versão chega aos registros antigos sem perder dados", async (
   }
   assert.deepEqual(estruturas[0], estruturas[1]);
 });
+
+// abre um portal vazio com os pedidos usados no cadastro de um interclasse
+async function comCadastro(tarefa) {
+  const portal = await abrirPortalMemoria();
+  const { chamar, sqlite, responder, cookies } = portal;
+  const api = "/api/interclasses";
+  const pedir = (method, corpo, esperado) => json(chamar(api, { method, corpo, esperado }));
+  const incluir = (campeonatoId, dados) => ({ entidade: "participantes", campeonatoId, dados });
+  const lote = (id, nomes) => ({
+    acao: "adicionar_turmas",
+    id,
+    turmas: nomes.map((nome) => ({ nome })),
+  });
+  try {
+    await tarefa({
+      ...portal,
+      api,
+      criar: (dados = {}, esperado = 201) =>
+        pedir(
+          "POST",
+          { dados: { nome: "Copa", ano: anoVigente(), modalidade: "Futsal", ...dados } },
+          esperado,
+        ),
+      editar: (id, dados, esperado = 200) => pedir("PUT", { id, dados }, esperado),
+      incluir: (id, dados, esperado = 201) => pedir("POST", incluir(id, dados), esperado),
+      emLote: (id, nomes, esperado = 201) => pedir("POST", lote(id, nomes), esperado),
+      alterar: (id, dados, esperado = 200) =>
+        pedir("PUT", { entidade: "participantes", id, dados }, esperado),
+      // envia tudo ao mesmo tempo e devolve a situação de cada resposta
+      juntos: (id, listas) =>
+        Promise.all(
+          listas.map(async (nomes) => {
+            const corpo = Array.isArray(nomes) ? lote(id, nomes) : incluir(id, { nome: nomes });
+            const resposta = await responder(
+              new Request(`http://localhost${api}`, {
+                method: "POST",
+                headers: {
+                  origin: "http://localhost",
+                  "content-type": "application/json",
+                  cookie: [...cookies].map((par) => par.join("=")).join("; "),
+                },
+                body: JSON.stringify(corpo),
+              }),
+            );
+            return { status: resposta.status, ...(await resposta.json()) };
+          }),
+        ),
+      ativas: (id) =>
+        sqlite
+          .prepare(
+            "SELECT * FROM participantes_campeonato WHERE campeonato_id = ? AND ativo = 1 ORDER BY id",
+          )
+          .all(id),
+      // guarda todas as linhas que um cadastro pode mudar
+      retrato: () =>
+        ["campeonatos", "participantes_campeonato", "partidas", "acoes_painel"].map((tabela) =>
+          sqlite
+            .prepare(`SELECT * FROM ${tabela}`)
+            .all()
+            .map((linha) => ({ ...linha })),
+        ),
+    });
+  } finally {
+    await portal.fechar();
+  }
+}
+const nomesDeTurmas = (total) =>
+  Array.from(
+    { length: total },
+    (_, i) =>
+      `${1 + (i % 3)}${String.fromCharCode(65 + Math.floor(i / 26), 65 + (i % 26))}${i % 2 ? "X" : "Y"}`,
+  );
+
+test("trinta cadastros simultâneos da mesma turma deixam uma", () =>
+  comCadastro(async ({ criar, juntos, ativas }) => {
+    const { item } = await criar();
+    const respostas = await juntos(
+      item.id,
+      Array.from({ length: 30 }, (_, i) => (i % 2 ? "3A" : [" 3a "])),
+    );
+    assert.equal(ativas(item.id).length, 1);
+    assert.equal(respostas.filter(({ status }) => status === 201).length, 1);
+    for (const { status, erro } of respostas.filter((resposta) => resposta.status !== 201)) {
+      assert.equal(status, 409);
+      assert.match(erro, /participante ativo com esse nome|já está cadastrada/i);
+    }
+  }));
+
+test("a turma incluída por outra pessoa no meio do pedido é recusada sem gravar o lote", () =>
+  comCadastro(async ({ d1, criar, incluir, emLote, alterar, ativas, retrato }) => {
+    const { item } = await criar({ participantes: [{ nome: "1A" }] });
+    const [primeira] = ativas(item.id);
+    for (const [nome, aviso, pedido] of [
+      ["2A", /participante ativo com esse nome/i, () => incluir(item.id, { nome: " 2a " }, 409)],
+      ["2B", /já está cadastrada/i, () => emLote(item.id, ["3C", "2B"], 409)],
+      ["2C", /participante ativo com esse nome/i, () => alterar(primeira.id, { nome: "2C" }, 409)],
+    ]) {
+      let antes;
+      antesDoLote(d1, async () => {
+        await incluir(item.id, { nome });
+        antes = retrato();
+      });
+      assert.match((await pedido()).erro, aviso);
+      assert.deepEqual(retrato(), antes);
+    }
+  }));
+
+test("a turma retirada pode voltar enquanto ninguém usa o mesmo nome", () =>
+  comCadastro(async ({ criar, incluir, alterar, ativas }) => {
+    const { item } = await criar({ participantes: [{ nome: "1A" }, { nome: "1B" }] });
+    const [antiga] = ativas(item.id);
+    await alterar(antiga.id, { ativo: false });
+    await alterar(antiga.id, { ativo: true });
+    assert.equal(ativas(item.id).length, 2);
+    await alterar(antiga.id, { ativo: false });
+    const nova = await incluir(item.id, { nome: "1A" });
+    assert.match((await alterar(antiga.id, { ativo: true }, 409)).erro, /já existe/i);
+    await alterar(nova.item.id, { ativo: false });
+    await alterar(antiga.id, { ativo: true });
+    // o mesmo nome continua livre em outra edição
+    const outra = await criar({ nome: "Outra copa", participantes: [{ nome: "1A" }] });
+    assert.equal(ativas(outra.item.id).length, 1);
+  }));
+
+test("o limite de 128 turmas vale em todos os caminhos, também com pedidos juntos", () =>
+  comCadastro(async ({ criar, incluir, emLote, alterar, juntos, ativas, retrato }) => {
+    const nomes = nomesDeTurmas(131);
+    assert.equal(new Set(nomes).size, nomes.length);
+    const lista = (inicio, fim) => nomes.slice(inicio, fim).map((nome) => ({ nome }));
+    await criar({ participantes: lista(0, 129) }, 400);
+    const { item } = await criar({ participantes: lista(0, 127) });
+    const [retirada] = ativas(item.id);
+    await alterar(retirada.id, { ativo: false });
+    await emLote(item.id, [nomes[127]]);
+    const respostas = await juntos(item.id, [nomes[128], [nomes[129]], nomes[130]]);
+    assert.deepEqual(respostas.map(({ status }) => status).sort(), [201, 400, 400]);
+    assert.equal(ativas(item.id).length, 128);
+    const antes = retrato();
+    for (const recusa of [
+      ...respostas.filter(({ status }) => status === 400),
+      await incluir(item.id, { nome: "9A" }, 400),
+      await emLote(item.id, ["9A"], 400),
+      await alterar(retirada.id, { ativo: true }, 400),
+    ])
+      assert.match(recusa.erro, /128 turmas/);
+    assert.deepEqual(retrato(), antes);
+    // com a edição cheia ainda dá para corrigir o nome de uma turma
+    await alterar(ativas(item.id)[0].id, { nomeExibicao: "Time" });
+  }));
+
+test("dois lotes simultâneos não repetem a posição inicial", () =>
+  comCadastro(async ({ d1, criar, emLote, ativas }) => {
+    const { item } = await criar({ participantes: [{ nome: "1A", posicaoInicial: 1 }] });
+    antesDoLote(d1, () => emLote(item.id, ["2A", "2B"]));
+    await emLote(item.id, ["3A", "3B"]);
+    assert.deepEqual(
+      ativas(item.id).map((turma) => `${turma.nome} ${turma.posicao_inicial}`),
+      ["1A 1", "2A 2", "2B 3", "3A 4", "3B 5"],
+    );
+  }));
+
+test("campeonato e turmas entram juntos ou não entram", () =>
+  comCadastro(async ({ d1, sqlite, criar, ativas, retrato }) => {
+    const turma = Number(
+      sqlite
+        .prepare(
+          `INSERT INTO turmas_atividades (nome, nome_normalizado, turno, tipo, ano, publicado)
+          VALUES ('1Z', '1z', 'manha', 'aula_regular', ?, 0)`,
+        )
+        .run(anoVigente()).lastInsertRowid,
+    );
+    const participantes = (turmaAtividadeId) => [
+      { nome: "1A" },
+      { nome: "1Z", turmaAtividadeId },
+      { nome: "2A" },
+    ];
+    let antes = retrato();
+    const recusas = [await criar({ participantes: participantes(999999) }, 400)];
+    assert.deepEqual(retrato(), antes);
+    // a turma some depois da conferência e antes da gravação
+    antesDoLote(d1, () => sqlite.prepare("DELETE FROM turmas_atividades WHERE id = ?").run(turma));
+    antes = retrato();
+    recusas.push(await criar({ participantes: participantes(turma) }, 400));
+    assert.deepEqual(retrato(), antes);
+    for (const { erro } of recusas) assert.match(erro, /turma relacionada não existe/i);
+
+    const { item } = await criar({ participantes: participantes(null) });
+    assert.equal(item.slug, "copa");
+    assert.deepEqual(
+      ativas(item.id).map(({ nome }) => nome),
+      ["1A", "1Z", "2A"],
+    );
+    antes = retrato();
+    assert.match((await criar({}, 409)).erro, /campeonato com esse endereço/i);
+    assert.deepEqual(retrato(), antes);
+  }));
+
+test("o que é arquivado no meio de um cadastro de turma não muda", async () => {
+  for (const alvo of ["campeonato", "participante"])
+    for (const caminho of ["incluir", "lote", "alterar"])
+      await comCadastro(async (portal) => {
+        if (alvo === "participante" && caminho !== "alterar") return;
+        const { d1, api, chamar, criar, incluir, emLote, alterar, ativas, retrato } = portal;
+        const { item } = await criar({ participantes: [{ nome: "1A" }] });
+        const [turma] = ativas(item.id);
+        let antes;
+        antesDoLote(d1, async () => {
+          const entidade = alvo === "participante" ? `entidade=participantes&id=${turma.id}` : "";
+          await chamar(`${api}?${entidade || `id=${item.id}`}`, { method: "DELETE" });
+          antes = retrato();
+        });
+        const recusa = await {
+          incluir: () => incluir(item.id, { nome: "2A" }, 409),
+          lote: () => emLote(item.id, ["2A", "2B"], 409),
+          alterar: () => alterar(turma.id, { nomeExibicao: "Time" }, 409),
+        }[caminho]();
+        assert.match(recusa.erro, /arquivado/i, `${alvo} em ${caminho}`);
+        assert.deepEqual(retrato(), antes, `${alvo} em ${caminho}`);
+      });
+});
+
+test("cada posição da chave recebe só um jogo, também com pedidos juntos", () =>
+  comChave(async ({ d1, chamar, api, id, jogos, registrar, editar, retrato }) => {
+    const { semis, final } = await jogos();
+    const [jogo, outro] = semis;
+    const ligado = { proximaPartidaId: final.id, proximaPosicao: jogo.proximaPosicao };
+    const criar = (ordem, esperado, dados = ligado) =>
+      json(
+        chamar(api, {
+          method: "POST",
+          esperado,
+          corpo: {
+            entidade: "partidas",
+            campeonatoId: id,
+            dados: { faseId: jogo.faseId, ordem, ...dados },
+          },
+        }),
+      );
+    const solto = { proximaPartidaId: null, proximaPosicao: "" };
+    const recusar = async (pedido) => {
+      await editar(jogo, solto, { confirmarImpacto: true });
+      let antes;
+      antesDoLote(d1, async () => {
+        await editar(jogo, ligado, { confirmarImpacto: true });
+        antes = retrato();
+      });
+      const recusa = await pedido();
+      assert.match(recusa.erro, /já envia seu vencedor/i);
+      assert.deepEqual(retrato(), antes);
+    };
+    await recusar(() => criar(90, 409));
+    const livre = (await criar(91, 201, {})).item;
+    await recusar(() => editar(livre, ligado, {}, 409));
+    // com resultado salvo o vínculo passa por outro caminho
+    await editar(outro, solto);
+    const atual = (await jogos()).semis.find((item) => item.id === outro.id);
+    await recusar(() => registrar(atual, { ...vitoria(atual), ...ligado }, {}, 409));
+    await registrar(atual, vitoria(atual));
+    await recusar(() => editar(atual, ligado, { confirmarImpacto: true }, 409));
+  }));
+
+test("a lista de partidas aceita o endereço e o número e segue a publicação do detalhe", () =>
+  comCadastro(async ({ api, chamar, criar, editar }) => {
+    const lista = async (alvo, esperado = 200, final = "") =>
+      json(
+        chamar(`${api}/${alvo}/partidas${final}`, { jar: final ? undefined : new Map(), esperado }),
+      );
+    const { item } = await criar({ participantes: [{ nome: "1A" }, { nome: "1B" }] });
+    const alvos = [item.slug, item.id];
+    const desconhecido = await lista("nao-existe", 404);
+    assert.deepEqual(await lista(99999, 404), desconhecido);
+    for (const alvo of alvos) {
+      assert.deepEqual(await lista(alvo, 404), desconhecido);
+      assert.deepEqual(await lista(alvo, 200, "?todos=1"), { itens: [] });
+    }
+    await lista("nao-existe", 404, "?todos=1");
+    await editar(item.id, { publicado: true });
+    // campeonato publicado e ainda sem jogos
+    for (const alvo of alvos) assert.deepEqual(await lista(alvo), { itens: [] });
+    await chamar(api, { method: "PUT", corpo: { acao: "gerar_chave", id: item.id } });
+    // a chave montada continua reservada até ser publicada
+    for (const alvo of alvos) {
+      assert.deepEqual(await lista(alvo), { itens: [] });
+      assert.equal((await lista(alvo, 200, "?todos=1")).itens.length, 1);
+    }
+    await editar(item.id, { publicado: true, chavePublicada: true });
+    const detalhe = await json(chamar(`${api}/${item.slug}`, { jar: new Map() }));
+    assert.equal(detalhe.partidas.length, 1);
+    for (const alvo of alvos) assert.deepEqual((await lista(alvo)).itens, detalhe.partidas);
+    await chamar(`${api}?id=${item.id}`, { method: "DELETE" });
+    for (const alvo of alvos) assert.deepEqual(await lista(alvo, 404), desconhecido);
+  }));
+
+test("o ano do campeonato vai de 2000 a 2100, informado ou tirado da data", async () => {
+  const { validarCampeonato, ANO_MINIMO, ANO_MAXIMO } = await importarDominio("validacao");
+  assert.deepEqual([ANO_MINIMO, ANO_MAXIMO], [2000, 2100]);
+  const base = { nome: "Copa", modalidade: "Futsal" };
+  for (const ano of [2000, 2100]) {
+    assert.equal(validarCampeonato({ ...base, ano }).ano, ano);
+    assert.equal(validarCampeonato({ ...base, dataInicial: `${ano}-03-01` }).ano, ano);
+  }
+  for (const ano of [1999, 2101])
+    for (const dados of [{ ano }, { ano: String(ano) }, { dataInicial: `${ano}-03-01` }])
+      assert.throws(
+        () => validarCampeonato({ ...base, ...dados }),
+        (erro) => erro.status === 400 && /2000 e 2100/.test(erro.message),
+      );
+  assert.throws(() => validarCampeonato({ ...base, ano: 2026.5 }), /2000 e 2100/);
+});
+
+test("um campeonato antigo fora da faixa continua editável sem mudar o ano", () =>
+  comCadastro(async ({ sqlite, api, chamar, criar, editar, retrato }) => {
+    for (const ano of [1999, 2101]) await criar({ ano }, 400);
+    const { item } = await criar();
+    const guardar = (ano, data) =>
+      sqlite
+        .prepare("UPDATE campeonatos SET ano = ?, data_inicial = ? WHERE id = ?")
+        .run(ano, data, item.id);
+    for (const [ano, data] of [
+      [1999, ""],
+      [1999, "1999-03-01"],
+      [2150, "2026-03-01"],
+      [null, "1999-03-01"],
+    ]) {
+      guardar(ano, data);
+      const aberto = (await json(chamar(`${api}/${item.id}?todos=1`))).item;
+      assert.equal(aberto.ano, ano);
+      // a tela devolve o formulário inteiro
+      const salvo = (await editar(item.id, { ...aberto, descricao: `De ${ano}` })).item;
+      assert.deepEqual([salvo.ano, salvo.descricao], [ano, `De ${ano}`]);
+      assert.equal((await editar(item.id, { locais: "Quadra" })).item.ano, ano);
+      const antes = retrato();
+      for (const outro of [1998, 2101]) await editar(item.id, { ano: outro }, 400);
+      assert.deepEqual(retrato(), antes);
+    }
+    assert.equal((await editar(item.id, { ano: 2026 })).item.ano, 2026);
+  }));
+
+// atualiza uma base com cadastros repetidos pela hospedagem e pelo caminho local
+test("a migração retira as repetidas sem apagar nada nem deixar jogo sem turma", async () => {
+  const { garantirBanco } = await import(`../db/inicializar.ts?repetidas=${Math.random()}`);
+  const { ambienteDaRequisicao } = await import("../worker/ambiente.ts");
+  const { lerEstrutura } = await import("../scripts/lib/compatibilidade-migracoes.mjs");
+  const previa = async (sqlite) => {
+    const prepare = (sql, valores = []) => ({
+      bind: (...recebidos) => prepare(sql, recebidos),
+      first: async () => sqlite.prepare(sql).get(...valores) ?? null,
+      all: async () => ({ results: sqlite.prepare(sql).all(...valores) }),
+      run: async () => sqlite.prepare(sql).run(...valores),
+    });
+    const DB = { prepare, batch: async (lista) => Promise.all(lista.map((item) => item.all())) };
+    await ambienteDaRequisicao.run({ DB }, () => garantirBanco());
+  };
+  const estruturas = [];
+  for (const atualizar of [migrar, previa]) {
+    const sqlite = new DatabaseSync(":memory:");
+    const ler = (sql) =>
+      sqlite
+        .prepare(sql)
+        .all()
+        .map((linha) => ({ ...linha }));
+    const contar = () =>
+      lerEstrutura(sqlite).map(({ nome }) => [
+        nome,
+        sqlite.prepare(`SELECT COUNT(*) total FROM "${nome}"`).get().total,
+      ]);
+    try {
+      await migrar(sqlite, "0026");
+      // a carga inicial fica pronta antes para a contagem ver só a atualização
+      if (atualizar === previa) {
+        await previa(sqlite);
+        sqlite.exec("DROP INDEX participantes_campeonato_turma_uq; DROP INDEX partidas_origem_uq");
+      }
+      sqlite.exec(`INSERT INTO campeonatos (id, slug, nome, modalidade)
+          VALUES (1, 'copa', 'Copa', 'Futsal'), (2, 'outra', 'Outra', 'Futsal');
+        INSERT INTO fases_campeonato (id, campeonato_id, nome, ordem)
+          VALUES (1, 1, 'Semifinais', 1), (2, 1, 'Final', 2);
+        INSERT INTO participantes_campeonato (id, campeonato_id, nome, nome_normalizado, nome_exibicao, ativo)
+          VALUES (1, 1, '1A', '1a', '', 1), (2, 1, '1A', '1a', 'Primeiro A', 1),
+            (3, 1, '1B', '1b', '', 1), (4, 1, '1B', '1b', '', 1), (5, 1, '1B', '1b', '', 0),
+            (6, 1, '1C', '1c', '', 1), (7, 1, '1C', '1c', '', 1), (8, 2, '1A', '1a', '', 1),
+            (9, 1, '1D', '1d', '', 1), (10, 1, '1D', '1d', '', 1);
+        INSERT INTO partidas (id, campeonato_id, fase_id, ordem, participante_a_id, participante_b_id,
+            participante_a_nome, participante_b_nome, placar_a, placar_b, vencedor_id, vencedor_nome, situacao, ativo, versao)
+          VALUES (20, 1, 2, 1, 2, NULL, 'Primeiro A', '', NULL, NULL, NULL, '', 'data_a_definir', 1, 3),
+            (21, 1, 1, 1, 6, 4, '1C', '1B', 2, 1, 6, '1C', 'encerrada', 1, 1),
+            (22, 1, 1, 2, 2, 3, 'Primeiro A', '1B', 3, 0, 2, 'Primeiro A', 'encerrada', 1, 4),
+            (23, 1, 1, 3, 4, 3, '1B', '1B', NULL, NULL, NULL, '', 'data_a_definir', 1, 1),
+            (24, 1, 1, 4, 10, NULL, '1D', '', NULL, NULL, NULL, '', 'data_a_definir', 0, 1);
+        UPDATE partidas SET proxima_partida_id = 20, proxima_posicao = 'a' WHERE id IN (21, 22, 24);
+        UPDATE partidas SET proxima_partida_id = 20, proxima_posicao = 'b' WHERE id = 23;
+        INSERT INTO partidas (id, campeonato_id, fase_id, ordem, proxima_partida_id, proxima_posicao)
+          VALUES (25, 1, 1, 5, 20, 'b');
+        INSERT INTO campeoes_campeonato (campeonato_id, participante_id, nome) VALUES (1, 2, 'Primeiro A');`);
+      const jogos = () => ler("SELECT * FROM partidas ORDER BY id");
+      const antes = {
+        total: contar(),
+        jogos: jogos(),
+        campeoes: ler("SELECT * FROM campeoes_campeonato"),
+      };
+      await atualizar(sqlite);
+      assert.deepEqual(contar(), antes.total, atualizar.name);
+      // fica a turma com mais jogos em uso, depois a que já jogou e por fim a mais antiga
+      assert.deepEqual(
+        ler("SELECT id FROM participantes_campeonato WHERE ativo = 1 ORDER BY id").map(
+          ({ id }) => id,
+        ),
+        [2, 3, 6, 8, 10],
+      );
+      assert.equal(
+        ler("SELECT id FROM participantes_campeonato WHERE ativo = 0 AND arquivado_em IS NULL")
+          .length,
+        1,
+      );
+      // 21 e 25 só perdem o vínculo de avanço e o resto dos jogos fica como estava
+      assert.deepEqual(
+        jogos(),
+        antes.jogos.map((jogo) =>
+          [21, 25].includes(jogo.id)
+            ? { ...jogo, proxima_partida_id: null, proxima_posicao: "", versao: jogo.versao + 1 }
+            : jogo,
+        ),
+      );
+      assert.deepEqual(ler("SELECT * FROM campeoes_campeonato"), antes.campeoes);
+      assert.deepEqual(ler("PRAGMA foreign_key_check"), []);
+
+      // os índices recusam novas repetições e não olham o que saiu de uso
+      const incluir = (ativo) =>
+        sqlite.exec(`INSERT INTO participantes_campeonato (campeonato_id, nome, nome_normalizado, ativo)
+          VALUES (1, '1A', '1a', ${ativo})`);
+      const ligar = (ordem, ativo) =>
+        sqlite.exec(`INSERT INTO partidas (campeonato_id, fase_id, ordem, proxima_partida_id, proxima_posicao, ativo)
+          VALUES (1, 1, ${ordem}, 20, 'a', ${ativo})`);
+      assert.throws(() => incluir(1), /UNIQUE/);
+      assert.throws(() => ligar(30, 1), /UNIQUE/);
+      incluir(0);
+      ligar(31, 0);
+      const pronto = [contar(), jogos()];
+      await atualizar(sqlite);
+      assert.deepEqual([contar(), jogos()], pronto);
+      estruturas.push(
+        lerEstrutura(sqlite).map((tabela) => ({
+          ...tabela,
+          colunas: tabela.colunas.toSorted((a, b) => a.nome.localeCompare(b.nome)),
+        })),
+      );
+    } finally {
+      sqlite.close();
+    }
+  }
+  assert.deepEqual(estruturas[0], estruturas[1]);
+});

@@ -156,7 +156,22 @@ export function validarDocumento(valor: unknown) {
   };
 }
 
-export function validarCampeonato(valor: unknown) {
+export const ANO_MINIMO = 2000;
+export const ANO_MAXIMO = 2100;
+
+type CampeonatoSalvo = { ano: number | null; dataInicial: string };
+
+// usa a mesma faixa no ano informado e no tirado da data, sem mexer no que já estava salvo
+function anoDoCampeonato(valor: unknown, dataInicial: string, salvo?: CampeonatoSalvo) {
+  const informado = valor !== undefined && valor !== null && valor !== "";
+  const ano = Number(informado ? valor : dataInicial.slice(0, 4) || anoDoPortal());
+  if (Number.isInteger(ano) && ano >= ANO_MINIMO && ano <= ANO_MAXIMO) return ano;
+  if (salvo && ano === salvo.ano) return ano;
+  if (salvo?.ano === null && !informado && dataInicial === salvo.dataInicial) return null;
+  throw new ErroEventos(`Informe um ano entre ${ANO_MINIMO} e ${ANO_MAXIMO}.`);
+}
+
+export function validarCampeonato(valor: unknown, salvo?: CampeonatoSalvo) {
   const dados = objetoRecebido(valor);
   const nome = textoObrigatorio(dados.nome ?? dados.titulo, 180, "nome do campeonato");
   const dataInicial = data(dados.dataInicial, "data inicial");
@@ -166,9 +181,7 @@ export function validarCampeonato(valor: unknown) {
     dataFinal,
     "A data final do campeonato não pode ser anterior à inicial.",
   );
-  const ano =
-    inteiroOpcional(dados.ano, 1900, 2199, "ano") ??
-    Number(dataInicial.slice(0, 4) || anoDoPortal());
+  const ano = anoDoCampeonato(dados.ano, dataInicial, salvo);
   const formato = enumValor(
     dados.formato ?? "mata_mata",
     formatosCampeonato,

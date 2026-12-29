@@ -20,6 +20,7 @@ import {
   padraoTurmaInterclasse,
   placarObrigatorio,
 } from "../eventos/interclasse-utilitarios";
+import { ANO_MAXIMO, ANO_MINIMO } from "../eventos/validacao";
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   CabecalhoPainel,
@@ -1775,6 +1776,7 @@ export default function PainelInterclasses({
                 {etapa === 0 && !documento && !atualizacao && (
                   <EtapaInformacoes
                     formulario={formulario}
+                    salvo={detalhes?.item}
                     mudar={mudar}
                     enviarCapa={enviarCapa}
                     enviando={enviando === "capa"}
@@ -2136,15 +2138,20 @@ export default function PainelInterclasses({
 
 function EtapaInformacoes({
   formulario,
+  salvo,
   mudar,
   enviarCapa,
   enviando,
 }: {
   formulario: FormularioCampeonato;
+  salvo?: Campeonato;
   mudar: <K extends keyof FormularioCampeonato>(chave: K, valor: FormularioCampeonato[K]) => void;
   enviarCapa: (arquivo?: File) => void;
   enviando: boolean;
 }) {
+  // um registro antigo fora da faixa pode manter o ano e a data que já tinha
+  const limitarAno = formulario.ano !== null && formulario.ano !== salvo?.ano;
+  const limitarData = formulario.ano === null && formulario.dataInicial !== salvo?.dataInicial;
   return (
     <>
       <p className="pev-introducao">
@@ -2164,8 +2171,8 @@ function EtapaInformacoes({
         <Campo rotulo="Ano">
           <input
             type="number"
-            min={2000}
-            max={2100}
+            min={limitarAno ? ANO_MINIMO : undefined}
+            max={limitarAno ? ANO_MAXIMO : undefined}
             value={formulario.ano ?? ""}
             onChange={(e) => mudar("ano", e.target.value ? Number(e.target.value) : null)}
           />
@@ -2182,6 +2189,8 @@ function EtapaInformacoes({
         <Campo rotulo="Data inicial">
           <input
             type="date"
+            min={limitarData ? `${ANO_MINIMO}-01-01` : undefined}
+            max={limitarData ? `${ANO_MAXIMO}-12-31` : undefined}
             value={formulario.dataInicial}
             onChange={(e) => mudar("dataInicial", e.target.value)}
           />
@@ -3950,7 +3959,19 @@ function FormularioResultado({
   }, []);
   const corrigindo = jogo.vencedorId !== null || jogo.placarA !== null || jogo.placarB !== null;
   const final = resultado.situacao === "encerrada" || resultado.situacao === "wo";
-  const participantesAtivos = participantes.filter((item) => item.ativo && item.id !== undefined);
+  const emUso = participantes.filter((item) => item.ativo && item.id !== undefined);
+  // a turma retirada continua entre as opções do jogo que já era dela
+  const participantesAtivos = [
+    ...emUso,
+    ...[
+      { id: jogo.participanteAId, nome: jogo.participanteANome },
+      { id: jogo.participanteBId, nome: jogo.participanteBNome },
+    ].flatMap(({ id, nome }) =>
+      id === null || emUso.some((item) => String(item.id) === String(id))
+        ? []
+        : [{ id, nome, nomeExibicao: `${nome} (retirada)` }],
+    ),
+  ];
   const nomeParticipante = (id: string) =>
     participantesAtivos.find((item) => String(item.id) === id)?.nomeExibicao ||
     participantesAtivos.find((item) => String(item.id) === id)?.nome ||
