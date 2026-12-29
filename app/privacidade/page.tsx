@@ -163,9 +163,10 @@ export default function PaginaPrivacidade() {
             recebe dados técnicos do acesso, como o endereço de internet do aparelho.
           </p>
           <p>
-            Algumas partes das páginas vêm de outros sites. O brasão do colégio, por exemplo, vem de
-            um site do governo do Paraná. Esses sites também recebem dados técnicos do acesso. Ao
-            abrir um link para fora, como o do Instagram, valem as regras do outro site.
+            Algumas partes das páginas podem vir de outros sites, como o PDF do Estatuto hospedado
+            no site do colégio ou imagens incluídas pela gestão por endereço externo. Esses sites
+            também recebem dados técnicos do acesso. Ao abrir um link para fora, como o do
+            Instagram, valem as regras do outro site.
           </p>
         </Assunto>
 

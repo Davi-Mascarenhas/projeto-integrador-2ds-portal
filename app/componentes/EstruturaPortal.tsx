@@ -239,7 +239,7 @@ export default function EstruturaPortal({
           >
             <ImagemPortal
               loading="eager"
-              src="https://web.celepar.pr.gov.br/drupal/images/seed/logo-cep-105x105.png"
+              src="/brasao-cep-v1.png"
               alt="Brasão do Colégio Estadual do Paraná"
             />
           </Link>
@@ -256,7 +256,7 @@ export default function EstruturaPortal({
           >
             <ImagemPortal
               loading="eager"
-              src="/logo-gecep-com-texto.webp"
+              src="/logo-gecep-cabecalho-v1.webp"
               alt="GECEP — Grêmio Estudantil do Colégio Estadual do Paraná"
             />
           </Link>
@@ -417,7 +417,7 @@ export default function EstruturaPortal({
         <div className="limite rodape-conteudo">
           {/* identificação do grêmio */}
           <div className="marcas-rodape">
-            <ImagemPortal src="/logo-gecep.webp" alt="Símbolo do GECEP" />
+            <ImagemPortal src="/logo-gecep-rodape-v1.webp" alt="Símbolo do GECEP" />
             <div>
               <strong>GECEP</strong>
               <span>Grêmio Estudantil do Colégio Estadual do Paraná</span>

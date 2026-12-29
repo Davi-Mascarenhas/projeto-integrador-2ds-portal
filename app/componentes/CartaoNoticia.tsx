@@ -21,8 +21,9 @@ export default function CartaoNoticia({ noticia }: { noticia: NoticiaGecep }) {
           rel={externo ? "noreferrer" : undefined}
         >
           <ImagemPortal
-            src={noticia.imagemUrl || "/logo-gecep.webp"}
+            src={noticia.imagemUrl || "/logo-gecep-rodape-v1.webp"}
             alt={noticia.imagemAlt || ""}
+            sizes="(max-width: 780px) calc(100vw - 32px), (max-width: 1050px) calc(50vw - 32px), 370px"
             loading="lazy"
           />
         </a>

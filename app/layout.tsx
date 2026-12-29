@@ -16,8 +16,8 @@ export const metadata: Metadata = {
   description:
     "Portal do Grêmio Estudantil do Colégio Estadual do Paraná: notícias, eventos, documentos e transparência.",
   icons: {
-    icon: "/logo-gecep.png",
-    shortcut: "/logo-gecep.png",
+    icon: [{ url: "/icone-gecep-32-v1.png", sizes: "32x32", type: "image/png" }],
+    apple: [{ url: "/icone-gecep-180-v1.png", sizes: "180x180", type: "image/png" }],
   },
 };
 

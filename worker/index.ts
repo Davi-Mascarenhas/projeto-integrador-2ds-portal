@@ -1,9 +1,4 @@
 /** entrada do servidor do portal */
-import {
-  handleImageOptimization,
-  DEFAULT_DEVICE_SIZES,
-  DEFAULT_IMAGE_SIZES,
-} from "vinext/server/image-optimization";
 import handler from "vinext/server/app-router-entry";
 import { conferirEnvio, politicaDaPagina, protegerResposta } from "./seguranca";
 // registra as alterações concluídas por cada entrada no painel
@@ -77,32 +72,18 @@ const worker = {
     // separa o endereço do pedido
     const url = new URL(request.url);
 
-    // trata os pedidos de otimização de imagem
+    // o portal entrega as imagens prontas e não usa o otimizador
     if (url.pathname === "/_vinext/image") {
-      // reúne os tamanhos de imagem permitidos
-      const allowedWidths = [...DEFAULT_DEVICE_SIZES, ...DEFAULT_IMAGE_SIZES];
-      // busca e transforma a imagem pedida
-      const imagens = env.IMAGES;
-      const imagem = await handleImageOptimization(
-        request,
-        {
-          // busca o arquivo original
-          fetchAsset: (path) => env.ASSETS.fetch(new Request(new URL(path, request.url))),
-          // ajusta o tamanho e o formato da imagem
-          transformImage: !imagens
-            ? undefined
-            : async (body, { width, format, quality }) => {
-                // aplica a transformação disponível no servidor
-                const result = await imagens
-                  .input(body)
-                  .transform(width > 0 ? { width } : {})
-                  .output({ format, quality });
-                return result.response();
-              },
-        },
-        allowedWidths,
+      return protegerResposta(
+        new Response(request.method === "HEAD" ? null : "Recurso não encontrado.", {
+          status: 404,
+          headers: {
+            "cache-control": "private, no-store",
+            "content-type": "text/plain; charset=utf-8",
+          },
+        }),
+        url,
       );
-      return protegerResposta(imagem, url);
     }
 
     // confere os dados antes de abrir o pedido ou registrar a ação
