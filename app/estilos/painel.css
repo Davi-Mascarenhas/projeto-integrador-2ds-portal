@@ -1522,6 +1522,20 @@
   font-size: 0.9rem;
 }
 
+.acoes-entrada li strong {
+  justify-self: start;
+  padding: 0.15rem 0.5rem;
+  border: 1px solid #8a5a00;
+  background: #fff6df;
+  color: #6b4600;
+  font-size: 0.8rem;
+}
+
+.acoes-entrada li small {
+  font-size: 0.8rem;
+  color: #455d6b;
+}
+
 .paginacao-historico {
   display: flex;
   justify-content: center;

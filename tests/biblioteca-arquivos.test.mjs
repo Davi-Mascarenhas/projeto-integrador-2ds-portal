@@ -1421,7 +1421,7 @@ test("cada acesso guarda até 500 MB por dia no horário do Paraná", async (t) 
     bucket.put = async () => {
       throw new Error("armazenamento fora do ar");
     };
-    assert.match((await enviar(503, 1000)).erro, /Tente novamente/);
+    assert.match((await enviar(503, 1000)).erro, /confira a biblioteca antes de enviar de novo/i);
     bucket.put = put;
     assert.equal(linhas()[0].tentativas, 1000);
     // três envios juntos disputam o espaço de um só

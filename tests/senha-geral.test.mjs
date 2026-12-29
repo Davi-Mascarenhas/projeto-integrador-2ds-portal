@@ -356,11 +356,15 @@ function falharNoHistorico(t, sqlite) {
     aviso.mock.restore();
   };
 }
+// a tentativa que falhou fica no histórico do painel só como pendente
 const lerContas = (sqlite) =>
   JSON.stringify(
-    ["acessos_painel", "pedidos_senha", "auditoria_acessos", "acoes_painel"].map((tabela) =>
-      sqlite.prepare("SELECT * FROM " + tabela).all(),
-    ),
+    [
+      "acessos_painel",
+      "pedidos_senha",
+      "auditoria_acessos",
+      "acoes_painel WHERE situacao = 'concluida'",
+    ].map((tabela) => sqlite.prepare("SELECT * FROM " + tabela).all()),
   );
 const registros = (sqlite) =>
   sqlite

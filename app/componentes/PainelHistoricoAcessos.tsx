@@ -7,8 +7,13 @@ import { AvisoLista } from "./AvisoErro";
 import { foiCancelada, requisitar, textoDoErro } from "../lib/requisicao";
 
 type Entrada = { id: number; nome: string; cargo: string; entradaEm: string; totalAcoes: number };
-type Acao = { id: number; resumo: string; criadoEm: string };
-type Detalhe = { acoes: Acao[]; pagina: number; totalPaginas: number };
+type Acao = {
+  id: number;
+  resumo: string;
+  criadoEm: string;
+  situacao: "concluida" | "andamento" | "pendente";
+};
+type Detalhe = { acoes: Acao[]; pagina: number; total: number; totalPaginas: number };
 export default function PainelHistoricoAcessos() {
   const [itens, setItens] = useState<Entrada[]>([]);
   const [pagina, setPagina] = useState(1);
@@ -61,6 +66,11 @@ export default function PainelHistoricoAcessos() {
     })
       .then((dados) => {
         setDetalhe(dados);
+        setItens((atuais) =>
+          atuais.map((entrada) =>
+            entrada.id === aberta ? { ...entrada, totalAcoes: dados.total } : entrada,
+          ),
+        );
         setErroDetalhe("");
       })
       .catch((falha) => {
@@ -179,6 +189,16 @@ export default function PainelHistoricoAcessos() {
                         <li key={acao.id}>
                           <time>{formatarHorario(acao.criadoEm)}</time>
                           <span>{acao.resumo}</span>
+                          {acao.situacao === "andamento" && <small>Em andamento</small>}
+                          {acao.situacao === "pendente" && (
+                            <>
+                              <strong>Em conferência</strong>
+                              <small>
+                                O portal não conseguiu confirmar se esta ação terminou. Confira o
+                                registro antes de repetir.
+                              </small>
+                            </>
+                          )}
                         </li>
                       ))}
                     </ol>

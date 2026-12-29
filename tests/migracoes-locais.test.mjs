@@ -251,6 +251,76 @@ test("na dúvida entre turmas de mesmo nome no ano a migração deixa todas fora
   }
 });
 
+// o painel só passou a separar as ações sem confirmação depois
+test("as ações antigas continuam iguais e concluídas depois da atualização", async () => {
+  for (const atualizar of [migrar, bancoDaPrevia]) {
+    const banco = new DatabaseSync(":memory:");
+    try {
+      await migrar(banco, "0028");
+      banco.exec(`INSERT INTO entradas_painel (id, acesso_id, nome, cargo) VALUES (1, 1, 'Teste', 'geral');
+        INSERT INTO acoes_painel (id, entrada_id, resumo, recurso, criado_em) VALUES
+          (4, 1, 'Notícia “Antiga” publicada', 'conteudo', '2025-03-04 12:00:00'),
+          (9, 1, 'Turma “3A” arquivada', 'mapa', '2025-05-10 12:00:00')`);
+      const antigas = banco.prepare("SELECT * FROM acoes_painel ORDER BY id").all();
+      await atualizar(banco);
+      const atuais = banco.prepare("SELECT * FROM acoes_painel ORDER BY id").all();
+      assert.deepEqual(
+        atuais.map((linha) => ({ ...linha })),
+        antigas.map((linha) => ({ ...linha, situacao: "concluida" })),
+        atualizar.name,
+      );
+      const gravar = (situacao) =>
+        banco
+          .prepare(
+            "INSERT INTO acoes_painel (entrada_id, resumo, recurso, situacao) VALUES (1, 'Teste', 'mapa', ?)",
+          )
+          .run(situacao);
+      gravar("pendente");
+      assert.throws(() => gravar("outra"), /CHECK constraint failed/);
+      // o servidor anterior ainda grava sem informar a situação
+      banco.exec("INSERT INTO acoes_painel (entrada_id, resumo, recurso) VALUES (1, 'Sem situação', 'mapa')");
+      assert.equal(
+        banco.prepare("SELECT situacao FROM acoes_painel WHERE resumo = 'Sem situação'").get().situacao,
+        "concluida",
+      );
+      const plano = planejarCompatibilidade(banco, migracoes);
+      // a prévia já deixou a coluna pronta e o comando só registra a migração
+      assert.deepEqual(
+        plano.registrar,
+        atualizar === migrar ? [] : ["0029_situacao_das_acoes.sql"],
+        atualizar.name,
+      );
+    } finally {
+      banco.close();
+    }
+  }
+});
+
+test("só ação concluída decide sobre as turmas antigas", async () => {
+  const banco = new DatabaseSync(":memory:");
+  try {
+    await migrar(banco);
+    await bancoDaPrevia(banco);
+    for (const tabela of ["turmas_atividades", "ensalamentos", "representantes"])
+      banco.exec(`ALTER TABLE ${tabela} DROP COLUMN visivel_no_historico`);
+    turmasDeMesmoNome(banco);
+    // sem confirmação estas ações não podem tirar as turmas da consulta
+    const pendente = banco.prepare(
+      "INSERT INTO acoes_painel (entrada_id, resumo, recurso, criado_em, situacao) VALUES (1, ?, 'mapa', ?, 'pendente')",
+    );
+    pendente.run("Turma “3C” arquivada", "2025-06-10 12:00:00");
+    pendente.run("Turma “3D”: tentativa de edição", "2026-01-01 03:00:10");
+    pendente.run("Turma “E” retirada do público", "2025-06-10 12:00:00");
+    await bancoDaPrevia(banco);
+    assert.deepEqual(
+      marcados(banco).turmas,
+      ["3C", "3C", "3D", "E"],
+    );
+  } finally {
+    banco.close();
+  }
+});
+
 // usa o comando e o banco local oficiais em uma pasta descartável
 test("o comando da hospedagem migra antes e depois da primeira visita", { timeout: 120000 }, async (t) => {
   const pasta = await mkdtemp(path.join(tmpdir(), "gecep-migracoes-"));

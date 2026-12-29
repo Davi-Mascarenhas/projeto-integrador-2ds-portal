@@ -1,0 +1,2 @@
+-- separa as ações que ainda esperam confirmação sem mexer nas antigas
+ALTER TABLE `acoes_painel` ADD `situacao` text DEFAULT 'concluida' NOT NULL CONSTRAINT `acoes_painel_situacao_ck` CHECK (`situacao` IN ('pendente', 'concluida'));

@@ -100,11 +100,16 @@ export async function PUT(request: Request, { params }: { params: Promise<{ chav
   // materializa o conteúdo antes de substituir os metadados do mesmo objeto
   const conteudo = await objeto.arrayBuffer();
   // não recria um arquivo excluído enquanto o conteúdo era lido
-  await bucket.put(chave, conteudo, {
+  const atualizado = await bucket.put(chave, conteudo, {
     onlyIf: { etagMatches: objeto.etag },
     httpMetadata: objeto.httpMetadata,
     customMetadata: { ...objeto.customMetadata, visibilidade: corpo.visibilidade },
   });
+  if (!atualizado)
+    return Response.json(
+      { erro: "O arquivo mudou. Confira a biblioteca antes de repetir." },
+      { status: 409 },
+    );
   return Response.json({ chave, visibilidade: corpo.visibilidade });
 }
 

@@ -27,7 +27,7 @@ export async function PUT(request: Request) {
     const calendario = validarCalendario(corpo.calendario);
     await garantirBanco();
     // salva o ano inteiro de uma vez para não publicar apenas parte das datas
-    const atual = await getD1()
+    const gravacao = getD1()
       .prepare(
         "INSERT INTO calendarios_escolares (ano, modalidade, dados_json, publicado) VALUES (?, ?, ?, ?) ON CONFLICT (ano, modalidade) DO UPDATE SET dados_json = excluded.dados_json, publicado = excluded.publicado, atualizado_em = CURRENT_TIMESTAMP RETURNING ja_publicado",
       )
@@ -36,8 +36,18 @@ export async function PUT(request: Request) {
         calendario.modalidade,
         JSON.stringify(calendario),
         calendario.publicado ? 1 : 0,
-      )
-      .first<{ ja_publicado: number }>();
+      );
+    let atual: { ja_publicado: number } | null;
+    try {
+      atual = await gravacao.first<{ ja_publicado: number }>();
+    } catch (erro) {
+      // sem a resposta do banco não dá para tratar o pedido como recusado
+      console.error("Não foi possível salvar o calendário.", erro);
+      return Response.json(
+        { erro: "Não foi possível confirmar se o calendário foi salvo. Confira antes de repetir." },
+        { status: 503 },
+      );
+    }
     return Response.json({
       item: { ...calendario, jaPublicado: calendario.publicado || Boolean(atual?.ja_publicado) },
     });

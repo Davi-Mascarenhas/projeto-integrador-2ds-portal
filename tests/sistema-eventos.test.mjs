@@ -2140,9 +2140,14 @@ async function comCadastro(tarefa) {
             "SELECT * FROM participantes_campeonato WHERE campeonato_id = ? AND ativo = 1 ORDER BY id",
           )
           .all(id),
-      // guarda todas as linhas que um cadastro pode mudar
+      // guarda todas as linhas que um cadastro pode mudar, sem a ação do pedido ainda em curso
       retrato: () =>
-        ["campeonatos", "participantes_campeonato", "partidas", "acoes_painel"].map((tabela) =>
+        [
+          "campeonatos",
+          "participantes_campeonato",
+          "partidas",
+          "acoes_painel WHERE situacao = 'concluida'",
+        ].map((tabela) =>
           sqlite
             .prepare(`SELECT * FROM ${tabela}`)
             .all()

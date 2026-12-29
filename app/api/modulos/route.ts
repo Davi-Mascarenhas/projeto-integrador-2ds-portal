@@ -29,12 +29,21 @@ export async function PUT(request: Request) {
     const modulos = Object.fromEntries(
       Object.keys(modulosPadrao).map((chave) => [chave, dados[chave]]),
     );
-    await getD1()
-      .prepare(
-        "INSERT INTO modulos_portal (chave, dados_json) VALUES ('paginas', ?) ON CONFLICT (chave) DO UPDATE SET dados_json = excluded.dados_json, atualizado_em = CURRENT_TIMESTAMP",
-      )
-      .bind(JSON.stringify(modulos))
-      .run();
+    try {
+      await getD1()
+        .prepare(
+          "INSERT INTO modulos_portal (chave, dados_json) VALUES ('paginas', ?) ON CONFLICT (chave) DO UPDATE SET dados_json = excluded.dados_json, atualizado_em = CURRENT_TIMESTAMP",
+        )
+        .bind(JSON.stringify(modulos))
+        .run();
+    } catch (erro) {
+      // sem a resposta do banco não dá para tratar o pedido como recusado
+      console.error("Não foi possível salvar as páginas.", erro);
+      return Response.json(
+        { erro: "Não foi possível confirmar se as páginas foram salvas. Confira antes de repetir." },
+        { status: 503 },
+      );
+    }
     return Response.json({ modulos });
   } catch (erro) {
     return Response.json(

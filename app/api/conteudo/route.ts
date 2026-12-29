@@ -40,6 +40,7 @@ import { marcarRetirados } from "../../arquivos/publicacao";
 import { areaRestrita, recursoConteudo } from "../../lib/cargos";
 import { areaPermitida, escolherArea, erroArea } from "../../lib/areas-registros";
 import { obterUsuarioPainel } from "../../lib/sessao";
+import { marcarHistoricoSemAlteracao } from "../../lib/historico-painel";
 // mantém as vagas publicadas da equipe ligadas aos cargos do estatuto
 import { condicaoVagaLivre, prepararMembroEquipe } from "../../conteudo/equipe";
 import { validarContatosEquipe } from "../../conteudo/contatos-equipe";
@@ -469,6 +470,8 @@ export async function DELETE(request: Request) {
     const [, removidos] = await d1.batch([marcarRetirados("conteudos", id, null), remocao]);
     if (!removidos.results.length && registro?.tipo === "movimentos")
       return erroMovimentoArquivado();
+    if (!removidos.results.length)
+      return marcarHistoricoSemAlteracao(Response.json({ removido: true }));
     return Response.json({ removido: true });
   } catch (erro) {
     return respostaErro(erro);

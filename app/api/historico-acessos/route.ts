@@ -21,7 +21,11 @@ export async function GET(request: Request) {
     const [acoes, contagem] = await banco.batch([
       banco
         .prepare(
-          "SELECT id, resumo, criado_em AS criadoEm FROM acoes_painel WHERE entrada_id = ? ORDER BY id LIMIT 50 OFFSET ?",
+          // no primeiro minuto o pedido ainda pode estar terminando
+          `SELECT id, resumo, criado_em AS criadoEm,
+            CASE WHEN situacao = 'pendente' AND criado_em > datetime('now', '-1 minute')
+              THEN 'andamento' ELSE situacao END AS situacao
+          FROM acoes_painel WHERE entrada_id = ? ORDER BY id LIMIT 50 OFFSET ?`,
         )
         .bind(Number(id), (pagina - 1) * 50),
       banco

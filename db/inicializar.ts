@@ -13,7 +13,7 @@ import {
 import { comandosCadastrosUnicos, comandosEstruturaEventos } from "./estrutura-eventos";
 import { comandosHistoricoSalas, comandosProtecaoSalas } from "./estrutura-salas";
 import { comandosEstruturaAcessos, garantirColunasLogin } from "./estrutura-acessos";
-import { comandosEstruturaHistorico, prepararSaidas } from "./estrutura-historico";
+import { comandosEstruturaHistorico, prepararHistorico } from "./estrutura-historico";
 // prepara os serviços e os calendários enviados para 2026
 import { comandosEstruturaServicos } from "./estrutura-servicos";
 import { calendarioInicial2026 } from "../app/servicos/calendarios-2026";
@@ -48,7 +48,7 @@ export function garantirBanco() {
 }
 
 // informe aqui o arquivo de cada nova migração
-export const ultimaMigracao: string = "0028_mensagens_por_situacao.sql";
+export const ultimaMigracao: string = "0029_situacao_das_acoes.sql";
 // mude o final quando só a carga inicial precisar rodar de novo
 const versaoPreparada = `portal-${ultimaMigracao.slice(0, 4)}-v1`;
 
@@ -289,7 +289,7 @@ async function prepararEstrutura(d1: BancoD1) {
   await d1.batch(comandosEstruturaAcessos.map((comando) => d1.prepare(comando)));
   await garantirColunasLogin(d1);
   await d1.batch(comandosEstruturaHistorico.map((comando) => d1.prepare(comando)));
-  await prepararSaidas(d1);
+  await prepararHistorico(d1);
   // mantém a prévia local em paridade com a migração 0004 sem inserir dados fictícios
   await executarEmLotes(
     d1,

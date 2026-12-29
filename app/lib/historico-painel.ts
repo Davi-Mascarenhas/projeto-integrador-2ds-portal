@@ -3,22 +3,65 @@ import { getD1 } from "../../db";
 import { garantirBanco } from "../../db/inicializar";
 import { NOME_COOKIE_SESSAO, obterUsuarioPeloToken, type UsuarioPainel } from "./sessao";
 import type { AcessoSalvo } from "./senhas-painel";
+import { obterCargo } from "./cargos";
 
 type Objeto = Record<string, unknown>;
 type Alvo = { tabela: string; nome: string; cadastrado?: boolean; arquivar?: boolean };
 type ContextoAcao = {
+  // linha própria deste pedido no histórico
+  linha: number;
   usuario: UsuarioPainel;
   recurso: string;
   metodo: string;
   entidade: string;
   acao: string;
   tipo: string;
-  id: unknown;
+  id: number;
   cargoAlvo: string;
   dados: Objeto;
   anterior: Objeto | null;
   alvo: Alvo;
 };
+
+// lê os dados de exclusão conforme a rota que os consome
+function comandoExclusaoDaRota(
+  request: Request,
+  recurso: string,
+  corpo: Objeto,
+): { entidade: string; acao: string; id: number } {
+  const parametros = new URL(request.url).searchParams;
+  const endereco = {
+    entidade: parametros.get("entidade"),
+    acao: parametros.get("acao"),
+    id: parametros.get("id"),
+  };
+  let origem: { entidade?: unknown; acao?: unknown; id?: unknown };
+  if (recurso === "acessos") origem = corpo;
+  else if (
+    recurso === "mapa" &&
+    !(parametros.get("entidade") || parametros.get("id"))
+  )
+    origem = corpo;
+  else origem = endereco;
+  return {
+    entidade: texto(origem.entidade),
+    acao: recurso === "acessos" ? "" : texto(origem.acao),
+    id: numeroDoRegistro(origem.id),
+  };
+}
+
+export const CABECALHO_HISTORICO_SEM_ALTERACAO = "x-gecep-historico-sem-alteracao";
+
+// evita concluir uma exclusão que não apagou registro
+export function marcarHistoricoSemAlteracao(resposta: Response) {
+  const cabecalhos = new Headers(resposta.headers);
+  cabecalhos.set(CABECALHO_HISTORICO_SEM_ALTERACAO, "1");
+  return new Response(resposta.body, {
+    status: resposta.status,
+    statusText: resposta.statusText,
+    headers: cabecalhos,
+  });
+}
 
 // cria uma entrada diferente para cada login correto
 export async function registrarEntradaPainel(acesso: Pick<AcessoSalvo, "id" | "nome" | "cargo">) {
@@ -31,7 +74,7 @@ export async function registrarEntradaPainel(acesso: Pick<AcessoSalvo, "id" | "n
   return linha.id;
 }
 
-// identifica o registro antes da alteração para manter o nome também nas exclusões
+// identifica o registro e grava a ação como pendente antes de a rota alterar alguma coisa
 export async function prepararHistoricoAcao(request: Request): Promise<ContextoAcao | null> {
   const caminho = new URL(request.url);
   const recurso = caminho.pathname.split("/")[2];
@@ -56,51 +99,59 @@ export async function prepararHistoricoAcao(request: Request): Promise<ContextoA
   )
     return null;
   if (recurso === "mensagens" && request.method === "POST") return null;
-  const cookie = (request.headers.get("cookie") || "")
-    .split(";")
-    .map((parte) => parte.trim())
-    .find((parte) => parte.startsWith(`${NOME_COOKIE_SESSAO}=`));
-  if (!cookie) return null;
+  const token = tokenDaRota(request.headers.get("cookie") || "");
+  if (!token) return null;
   let usuario: UsuarioPainel | null;
   try {
-    usuario = await obterUsuarioPeloToken(
-      decodeURIComponent(cookie.slice(NOME_COOKIE_SESSAO.length + 1)),
-    );
+    usuario = await obterUsuarioPeloToken(token);
   } catch {
     return null;
   }
   if (!usuario) return null;
   let corpo: Objeto = {};
-  if (request.headers.get("content-type")?.includes("application/json")) {
+  const envioArquivo = recurso === "arquivos" && request.method === "POST";
+  if (!envioArquivo && request.body) {
+    let recebido: unknown = null;
     try {
-      corpo = objeto(await request.clone().json());
+      recebido = await request.clone().json();
     } catch {
-      return null;
+      if (request.method !== "DELETE") return null;
     }
+    if (objeto(recebido) === recebido) corpo = objeto(recebido);
+    else if (request.method !== "DELETE") return null;
   }
-  // a consulta pública do mapa vale só para as turmas
-  const entidade =
-    recurso === "mapa" && corpo.acao === "consulta_publica"
-      ? "turmas"
-      : texto(corpo.entidade || caminho.searchParams.get("entidade"));
+  let entidade: string;
+  let acao: string;
+  let id: number;
+  if (request.method === "DELETE") {
+    ({ entidade, acao, id } = comandoExclusaoDaRota(request, recurso, corpo));
+  } else {
+    // a consulta pública do mapa vale só para as turmas
+    entidade =
+      recurso === "mapa" && corpo.acao === "consulta_publica"
+        ? "turmas"
+        : texto(corpo.entidade || caminho.searchParams.get("entidade"));
+    acao =
+      recurso === "acessos" ? (corpo.solicitar === true ? "solicitar" : "") : texto(corpo.acao);
+    id = numeroDoRegistro(corpo.id ?? caminho.searchParams.get("id"));
+  }
   const tipo = texto(corpo.tipo);
-  const acao =
-    recurso === "acessos" ? (corpo.solicitar === true ? "solicitar" : "") : texto(corpo.acao);
   const dados = objeto(corpo.dados);
-  const id =
-    corpo.id ??
-    caminho.searchParams.get("id") ??
-    (recurso === "arquivos" ? caminho.pathname.split("/")[3] : null);
-  const alvo = alvoDaAcao(recurso, entidade, tipo);
+  // a senha provisória só serve para criar a senha pessoal
+  if (usuario.provisoria && (recurso !== "senha-geral" || (acao && acao !== "ativar"))) return null;
+  let alvo = alvoDaAcao(recurso, entidade, tipo);
   if (!alvo) return null;
   let anterior: Objeto | null = null;
   if (alvo.tabela && id && (request.method !== "POST" || acao))
     anterior = await getD1()
       .prepare(`SELECT * FROM ${alvo.tabela} WHERE id = ?`)
-      .bind(Number(id) || 0)
+      .bind(id)
       .first<Objeto>();
+  // o tipo verdadeiro da linha mantém exclusões de conteúdos com o nome correto
+  if (recurso === "conteudo" && anterior)
+    alvo = alvoDaAcao(recurso, "", texto(anterior.tipo)) ?? alvo;
   // conserva somente os sinais usados na frase e nunca os dados de senha
-  return {
+  const contexto = {
     usuario,
     recurso,
     metodo: request.method,
@@ -118,29 +169,108 @@ export async function prepararHistoricoAcao(request: Request): Promise<ContextoA
       status: corpo.status,
       confirmarDiferente: corpo.confirmarDiferente === true,
       visivel: corpo.visivel,
+      excluir: caminho.searchParams.get("acao") === "excluir",
     },
   };
+  const linha = await getD1()
+    .prepare(
+      "INSERT INTO acoes_painel (entrada_id, resumo, recurso, situacao) VALUES (?, ?, ?, 'pendente') RETURNING id",
+    )
+    .bind(usuario.entradaId, resumirTentativa(contexto), recurso)
+    .first<{ id: number }>();
+  if (!linha) throw new Error("O histórico não devolveu a ação pendente.");
+  return { ...contexto, linha: linha.id };
 }
 
-// salva somente operações concluídas e vincula a frase à entrada assinada da sessão
-export async function concluirHistoricoAcao(contexto: ContextoAcao | null, resposta: Response) {
-  if (!contexto || !resposta.ok) return;
+// confirma a ação aceita, retira a recusada e mantém a dúvida como pendente
+export async function concluirHistoricoAcao(
+  contexto: ContextoAcao | null,
+  resposta: Response,
+  semAlteracao = false,
+) {
+  if (!contexto) return;
+  if (semAlteracao) {
+    await getD1()
+      .prepare("DELETE FROM acoes_painel WHERE id = ? AND situacao = 'pendente'")
+      .bind(contexto.linha)
+      .run();
+    return;
+  }
+  if (!resposta.ok) {
+    // a importação grava em grupos e um conflito pode chegar depois do primeiro
+    const parcial = contexto.acao === "importar" && resposta.status === 409;
+    if (resposta.status >= 400 && resposta.status < 500 && !parcial)
+      await getD1()
+        .prepare("DELETE FROM acoes_painel WHERE id = ? AND situacao = 'pendente'")
+        .bind(contexto.linha)
+        .run();
+    return;
+  }
   let resultado: Objeto = {};
   if (resposta.headers.get("content-type")?.includes("application/json"))
     resultado = objeto(await resposta.clone().json());
   const item = objeto(resultado.item);
   const registro = Object.keys(objeto(item.item)).length ? objeto(item.item) : item;
-  const alvoAtual = { ...contexto.alvo };
-  // o tipo verdadeiro da linha mantém exclusões de conteúdos com o nome correto
-  if (contexto.recurso === "conteudo" && contexto.anterior)
-    Object.assign(alvoAtual, alvoDaAcao("conteudo", "", texto(contexto.anterior.tipo)));
   const nome =
     nomeDoRegistro(registro) || nomeDoRegistro(contexto.anterior) || texto(resultado.nome);
-  const resumo = resumirAcao({ ...contexto, alvo: alvoAtual }, nome, registro);
+  // a hora passa a ser a do fim da alteração
   await getD1()
-    .prepare("INSERT INTO acoes_painel (entrada_id, resumo, recurso) VALUES (?, ?, ?)")
-    .bind(contexto.usuario.entradaId, resumo, contexto.recurso)
+    .prepare(
+      "UPDATE acoes_painel SET resumo = ?, situacao = 'concluida', criado_em = CURRENT_TIMESTAMP WHERE id = ? AND situacao = 'pendente'",
+    )
+    .bind(resumirAcao(contexto, nome, registro), contexto.linha)
     .run();
+}
+
+const tentativas = new Map([
+  ["duplicar", "duplicação"],
+  ["importar", "importação"],
+  ["arquivar", "arquivamento"],
+  ["destituir", "encerramento do mandato"],
+  ["adicionar_turmas", "inclusão de turmas"],
+  ["trocar_turmas", "troca de turmas da chave"],
+  ["gerar_chave", "geração da chave"],
+  ["registrar_resultado", "registro de resultado"],
+  ["atualizar_jogo", "atualização de jogo"],
+  ["definir_campeao", "definição do campeão"],
+  ["gerar_presencas", "geração da lista de presença"],
+  ["publicacao_presencas", "mudança na visibilidade da lista de presença"],
+  ["status_presencas", "mudança nas situações de presença"],
+  ["consulta_publica", "mudança na consulta pública"],
+  ["solicitar", "solicitação aos três titulares"],
+  ["ativar", "definição da senha pessoal"],
+  ["aprovar", "aprovação"],
+  ["recusar", "recusa"],
+  ["cancelar", "cancelamento"],
+]);
+
+// diz o que foi tentado sem afirmar que aconteceu e sem citar o que veio no formulário
+function resumirTentativa(contexto: Omit<ContextoAcao, "linha">) {
+  const { recurso, metodo, entidade, acao, dados, anterior, alvo } = contexto;
+  // a mensagem é citada só pelo número para não mostrar quem escreveu
+  if (recurso === "mensagens")
+    return `Mensagem #${contexto.id}: tentativa de ${metodo === "DELETE" ? "exclusão" : "mudança de situação"}`;
+  if (recurso === "cargos") {
+    const cargo = obterCargo(contexto.cargoAlvo)?.nome;
+    return `Permissões do cargo${cargo ? ` “${cargo}”` : ""}: tentativa de mudança`;
+  }
+  const nome = nomeDoRegistro(anterior);
+  const quem =
+    recurso === "senha-geral" && acao !== "ativar"
+      ? "Solicitação de acesso"
+      : `${recurso === "senha-geral" ? "Acesso" : alvo.nome}${nome ? ` “${nome}”` : ""}`;
+  let tentativa = tentativas.get(acao);
+  if (!tentativa) {
+    if (metodo === "DELETE" || (entidade === "participantes" && dados.ativo === false))
+      tentativa = alvo.arquivar && !dados.excluir ? "arquivamento" : "exclusão";
+    else if (recurso === "acessos")
+      tentativa = metodo === "POST" ? "criação" : "substituição da senha";
+    else if (recurso === "arquivos")
+      tentativa = metodo === "POST" ? "envio à biblioteca" : "mudança de visibilidade";
+    else if (metodo === "POST") tentativa = "cadastro";
+    else tentativa = alvo.tabela ? "edição" : "atualização";
+  }
+  return `${quem}: tentativa de ${tentativa}`;
 }
 
 // usa frases previsíveis para facilitar a leitura do histórico
@@ -187,8 +317,8 @@ function resumirAcao(contexto: ContextoAcao, nome: string, registro: Objeto) {
   if (recurso === "cargos") return `Permissões do cargo${citado} atualizadas`;
   if (recurso === "mensagens")
     return metodo === "DELETE"
-      ? `Mensagem #${Number(contexto.id)} excluída`
-      : `Situação da mensagem #${Number(contexto.id)} atualizada`;
+      ? `Mensagem #${contexto.id} excluída`
+      : `Situação da mensagem #${contexto.id} atualizada`;
   if (acao === "consulta_publica")
     return `${alvo.nome}${citado} de ${Number(anterior?.ano)} ${
       dados.visivel ? `${flexionar("devolvido")} à` : `${flexionar("retirado")} da`
@@ -209,8 +339,10 @@ function resumirAcao(contexto: ContextoAcao, nome: string, registro: Objeto) {
     status_presencas: "Situações de presença atualizadas em lote",
   };
   if (especiais[acao]) return especiais[acao];
-  if (metodo === "DELETE" || (entidade === "participantes" && dados.ativo === false))
-    return `${alvo.nome}${citado} ${flexionar(alvo.arquivar ? "arquivado" : "excluído")}`;
+  if (metodo === "DELETE" || (entidade === "participantes" && dados.ativo === false)) {
+    const verbo = alvo.arquivar && !dados.excluir ? "arquivado" : "excluído";
+    return `${alvo.nome}${citado} ${flexionar(verbo)}`;
+  }
   // explica quando uma turma sai do público ou volta do arquivo
   if (recurso === "mapa" && entidade === "turmas" && metodo === "PUT") {
     if (dados.ativo === false) return `Turma${citado} arquivada`;
@@ -340,6 +472,28 @@ function alvoDaAcao(recurso: string, entidade: string, tipo: string): Alvo | nul
 }
 function objeto(valor: unknown): Objeto {
   return valor && typeof valor === "object" && !Array.isArray(valor) ? (valor as Objeto) : {};
+}
+// um id malformado não acha registro e a própria rota recusa o pedido
+function numeroDoRegistro(valor: unknown) {
+  try {
+    const numero = Number(valor);
+    return Number.isSafeInteger(numero) ? numero : 0;
+  } catch {
+    return 0;
+  }
+}
+// com o cookie repetido a rota usa o último legível e o histórico precisa ver a mesma sessão
+function tokenDaRota(cookies: string) {
+  let token = "";
+  for (const parte of cookies.split(";").map((item) => item.trim())) {
+    if (!parte.startsWith(`${NOME_COOKIE_SESSAO}=`)) continue;
+    try {
+      token = decodeURIComponent(parte.slice(NOME_COOKIE_SESSAO.length + 1));
+    } catch {
+      // um valor quebrado também é ignorado pela rota
+    }
+  }
+  return token;
 }
 function objetoJson(valor: unknown) {
   try {

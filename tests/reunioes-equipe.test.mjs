@@ -1049,6 +1049,7 @@ async function reuniaoDeTeste(portal, dados = {}) {
     ).item;
   const marcar = (corpo, esperado) =>
     pedir("PUT", { acao: "status_presencas", id, situacao: "presente", ...corpo }, esperado);
+  // a ação que falhou no meio fica no histórico só como pendente
   const fotografar = () =>
     JSON.stringify(
       [
@@ -1056,7 +1057,7 @@ async function reuniaoDeTeste(portal, dados = {}) {
         "votacoes_reuniao",
         "opcoes_votacao_reuniao",
         "reunioes",
-        "acoes_painel",
+        "acoes_painel WHERE situacao = 'concluida'",
       ].map((tabela) => sqlite.prepare(`SELECT * FROM ${tabela} ORDER BY id`).all()),
     );
   const recusar = async (method, corpo, esperado = 400) => {

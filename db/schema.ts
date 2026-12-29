@@ -1058,7 +1058,7 @@ export const entradasPainel = sqliteTable(
   (tabela) => [index("entradas_painel_data_idx").on(tabela.entradaEm, tabela.id)],
 );
 
-// relaciona as alterações concluídas com a entrada que as realizou
+// relaciona as alterações com a entrada que as realizou
 export const acoesPainel = sqliteTable(
   "acoes_painel",
   {
@@ -1071,6 +1071,11 @@ export const acoesPainel = sqliteTable(
     criadoEm: text("criado_em")
       .notNull()
       .default(sql`CURRENT_TIMESTAMP`),
+    // a ação fica pendente até a resposta confirmar o que aconteceu
+    situacao: text("situacao").notNull().default("concluida"),
   },
-  (tabela) => [index("acoes_painel_entrada_idx").on(tabela.entradaId, tabela.id)],
+  (tabela) => [
+    index("acoes_painel_entrada_idx").on(tabela.entradaId, tabela.id),
+    check("acoes_painel_situacao_ck", sql`${tabela.situacao} IN ('pendente', 'concluida')`),
+  ],
 );

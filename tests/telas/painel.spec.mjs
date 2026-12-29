@@ -7,6 +7,8 @@ import {
   botaoJogo,
   comoConsulta,
   comoGeral,
+  conferirAxe,
+  conferirLargura,
   criarCampeonato,
   criarMovimento,
   criarNoticia,
@@ -340,6 +342,47 @@ test.describe("conta geral", () => {
     await abrirSecao(page, "Projetos");
     await expect(falha).toHaveCount(0);
   });
+
+  for (const [tela, viewport] of [
+    ["375 px", { width: 375, height: 720 }],
+    ["tamanho comum", null],
+  ])
+    test(`a ação sem confirmação aparece em conferência em ${tela}`, async ({ page }) => {
+      if (viewport) await page.setViewportSize(viewport);
+      await page.route("**/api/historico-acessos?id=*", async (rota) => {
+        const resposta = await rota.fetch();
+        const dados = await resposta.json();
+        const acao = { criadoEm: `${ano}-02-03 15:00:00`, situacao: "concluida" };
+        await rota.fulfill({
+          json: {
+            ...dados,
+            total: 4,
+            totalPaginas: 1,
+            acoes: [
+              { ...acao, id: 1, resumo: "Projeto “Horta” criado" },
+              { ...acao, id: 2, resumo: "Projeto “Horta”: tentativa de edição", situacao: "pendente" },
+              { ...acao, id: 3, resumo: "Projeto: tentativa de cadastro", situacao: "andamento" },
+            ],
+          },
+        });
+      });
+      await abrir(page, "/painel");
+      await abrirSecao(page, "Histórico de acessos");
+      await conteudo(page).locator(".entrada-historico").first().click();
+      const acoes = conteudo(page).locator(".acoes-entrada li");
+      await expect(acoes).toHaveCount(3);
+      await expect(conteudo(page).locator(".entrada-historico").first()).toContainText(
+        "4 ações registradas",
+      );
+      await expect(acoes.nth(0)).not.toContainText(/conferência|andamento/i);
+      const pendente = acoes.nth(1);
+      await expect(pendente.getByText("Em conferência", { exact: true })).toBeVisible();
+      await expect(pendente).toContainText("Confira o registro antes de repetir");
+      await expect(acoes.nth(2).getByText("Em andamento", { exact: true })).toBeVisible();
+      await expect(acoes.nth(2)).not.toContainText("Confira o registro");
+      await conferirLargura(page, "histórico");
+      await conferirAxe(page, "histórico");
+    });
 
   test("a reunião só abre para edição com o detalhe carregado", async ({ page, api }) => {
     const titulo = unico("Reunião com falha");

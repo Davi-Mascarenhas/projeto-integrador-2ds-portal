@@ -118,7 +118,11 @@ export async function POST(request: Request) {
     console.error("Não foi possível guardar o arquivo.", erro);
     await devolver();
     return Response.json(
-      { erro: "Não foi possível guardar o arquivo agora. Tente novamente." },
+      {
+        erro:
+          "Não deu para confirmar se o arquivo foi guardado. " +
+          "Confira a biblioteca antes de enviar de novo.",
+      },
       { status: 503 },
     );
   }

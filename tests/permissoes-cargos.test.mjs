@@ -606,9 +606,15 @@ async function prepararMapa(t) {
     .prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name")
     .all()
     .map((linha) => linha.name);
+  // a linha provisória sai do histórico, mas o contador interno da tabela avança
+  const ler = (nome) =>
+    sqlite
+      .prepare(`SELECT * FROM "${nome}"`)
+      .all()
+      .filter((linha) => nome !== "sqlite_sequence" || linha.name !== "acoes_painel");
   const fotografar = () =>
     JSON.stringify([
-      tabelas.map((nome) => sqlite.prepare(`SELECT * FROM "${nome}"`).all()),
+      tabelas.map(ler),
       [...objetos].map(([chave, { bytes, ...dados }]) => [chave, [...bytes], dados]),
     ]);
   // a recusa só vale se o banco e os arquivos continuarem iguais

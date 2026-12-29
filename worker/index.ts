@@ -7,8 +7,12 @@ import {
   politicaDaPagina,
   protegerResposta,
 } from "./seguranca";
-// registra as alterações concluídas por cada entrada no painel
-import { prepararHistoricoAcao, concluirHistoricoAcao } from "../app/lib/historico-painel";
+// registra as alterações feitas por cada entrada no painel
+import {
+  prepararHistoricoAcao,
+  concluirHistoricoAcao,
+  CABECALHO_HISTORICO_SEM_ALTERACAO,
+} from "../app/lib/historico-painel";
 import {
   conferenciaDaSessao,
   conferirSessaoDoPedido,
@@ -84,6 +88,18 @@ function responderIndisponivel(
   return paginaDeAviso(request, titulo, conteudo, opcoes, aba);
 }
 
+// avisa que nada mudou porque a ação não pôde ser anotada antes
+function avisoDoHistorico(request: Request) {
+  return responderIndisponivel(
+    request,
+    true,
+    "Não foi possível registrar esta ação no histórico do painel. Nada foi alterado. Tente novamente em alguns instantes.",
+    "Não foi possível registrar a ação",
+    `<p>Nada foi alterado. Tente novamente em alguns instantes.</p>
+      <p><a href="/painel">Abrir o painel</a></p>`,
+  );
+}
+
 // recebe todos os pedidos do portal
 const worker = {
   // decide como cada pedido será atendido
@@ -149,7 +165,6 @@ const worker = {
         const resposta = avisoDaSessao(request, url, api);
         return protegerResposta(resposta, url, politica || politicaDaPagina());
       };
-      // uma falha no histórico não repete uma alteração já salva no portal
       let historico = null;
       try {
         historico = await conferenciaDaSessao.run(conferencia, async () => {
@@ -158,8 +173,10 @@ const worker = {
           return prepararHistoricoAcao(request);
         });
       } catch (erro) {
-        if (!conferencia.falha)
+        if (!conferencia.falha) {
           console.error("Não foi possível preparar o histórico da ação.", erro);
+          return protegerResposta(avisoDoHistorico(request), url, politicaDaPagina());
+        }
       }
       // para aqui antes de a rota alterar alguma coisa
       if (conferencia.falha) return semSessao();
@@ -173,14 +190,26 @@ const worker = {
           Response.json({ erro: "Conclua o primeiro acesso para continuar." }, { status: 403 }),
           url,
         );
+      const semAlteracao = resposta.headers.get(CABECALHO_HISTORICO_SEM_ALTERACAO) === "1";
+      let respostaFinal = resposta;
+      if (semAlteracao) {
+        const cabecalhos = new Headers(resposta.headers);
+        cabecalhos.delete(CABECALHO_HISTORICO_SEM_ALTERACAO);
+        respostaFinal = new Response(resposta.body, {
+          status: resposta.status,
+          statusText: resposta.statusText,
+          headers: cabecalhos,
+        });
+      }
+      // uma falha aqui não repete a alteração já salva e a ação fica em conferência
       try {
-        await concluirHistoricoAcao(historico, resposta);
+        await concluirHistoricoAcao(historico, respostaFinal, semAlteracao);
       } catch (erro) {
-        console.error("Não foi possível registrar a ação concluída.", erro);
+        console.error("Não foi possível confirmar a ação no histórico.", erro);
       }
       // a confirmação de saída é a única página entregue por uma api
       if (url.pathname === "/api/logout") politica = politicaDaPagina();
-      return protegerResposta(resposta, url, politica);
+      return protegerResposta(respostaFinal, url, politica);
     });
   },
 };
