@@ -90,7 +90,11 @@ function rotuloFuncao(valor: string) {
 
 function CartaoReuniao({ reuniao }: { reuniao: ReuniaoPublica }) {
   return (
-    <Link className="cartao-reuniao" href={`/eventos/reunioes/${encodeURIComponent(reuniao.slug)}`}>
+    <Link
+      prefetch={false}
+      className="cartao-reuniao"
+      href={`/eventos/reunioes/${encodeURIComponent(reuniao.slug)}`}
+    >
       <div>
         <span className={`selo-situacao situacao-${classeSituacao(reuniao.situacao)}`}>
           {seloAgendado(reuniao.situacao, reuniao.data) || rotuloSituacao(reuniao.situacao)}
@@ -155,7 +159,7 @@ function SecaoReunioes({
           <h2>{titulo}</h2>
           <p>{descricao}</p>
         </div>
-        <Link href={destino}>Ver todas ›</Link>
+        <Link prefetch={false} href={destino}>Ver todas ›</Link>
       </div>
       {carregando && <EstadoCarregando texto={`Carregando ${titulo.toLowerCase()}…`} />}
       {!carregando && erro && <EstadoErro mensagem={erro} tentarNovamente={recarregar} />}
@@ -806,18 +810,21 @@ export function DetalheReuniaoPublica({
         </div>
         <nav className="guias-evento" aria-label="Seções da reunião">
           <Link
+            prefetch={false}
             href={`/eventos/reunioes/${encodeURIComponent(slug)}?guia=resumo`}
             aria-current={guia === "resumo" ? "page" : undefined}
           >
             Resumo
           </Link>
           <Link
+            prefetch={false}
             href={`/eventos/reunioes/${encodeURIComponent(slug)}?guia=presencas`}
             aria-current={guia === "presencas" ? "page" : undefined}
           >
             Presenças
           </Link>
           <Link
+            prefetch={false}
             href={`/eventos/reunioes/${encodeURIComponent(slug)}?guia=ata-documentos`}
             aria-current={guia === "ata-documentos" ? "page" : undefined}
           >

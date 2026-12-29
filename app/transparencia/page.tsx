@@ -1,6 +1,8 @@
 import type { Metadata } from "next";
 import CabecalhoPagina from "../componentes/CabecalhoPagina";
 import TransparenciaInterativa from "../componentes/TransparenciaInterativa";
+import { lerAnosIniciais, lerConteudoInicial } from "../conteudo/consulta-publica";
+import { anoDoPortal } from "../conteudo/periodos";
 import Link from "next/link";
 
 // define os dados da página de transparência
@@ -9,8 +11,15 @@ export const metadata: Metadata = {
   description: "Receitas, despesas, comprovantes e relatórios financeiros do GECEP.",
 };
 
+// lê o banco a cada visita para mostrar logo o que mudou no painel
+export const dynamic = "force-dynamic";
+
 // monta a página de transparência
-export default function PaginaTransparencia() {
+export default async function PaginaTransparencia() {
+  const [iniciais, anosIniciais] = await Promise.all([
+    lerConteudoInicial("movimentos"),
+    lerAnosIniciais("movimentos"),
+  ]);
   return (
     <main id="conteudo">
       {/* cabeçalho da página */}
@@ -20,7 +29,11 @@ export default function PaginaTransparencia() {
       />
       {/* resumo e movimentações financeiras */}
       <section className="limite pagina-conteudo">
-        <TransparenciaInterativa />
+        <TransparenciaInterativa
+          anoAtual={anoDoPortal()}
+          iniciais={iniciais}
+          anosIniciais={anosIniciais}
+        />
       </section>
 
       {/* relatórios financeiros por período */}
@@ -36,7 +49,7 @@ export default function PaginaTransparencia() {
               </p>
             </div>
           </div>
-          <Link className="botao-secundario" href="/documentos">
+          <Link prefetch={false} className="botao-secundario" href="/documentos">
             Consultar documentos e relatórios ›
           </Link>
         </div>

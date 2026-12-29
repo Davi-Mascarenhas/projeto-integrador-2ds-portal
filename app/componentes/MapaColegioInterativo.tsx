@@ -3,7 +3,6 @@
 import ImagemPortal from "./ImagemPortal";
 import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
-import { anoDoPortal } from "../conteudo/periodos";
 import { useConsultaPublica } from "../eventos/useConsultaPublica";
 import { SeletorAnoConsulta } from "./SeletorAno";
 import { rotuloDiasDeAula } from "../mapa/dias-de-aula";
@@ -18,7 +17,6 @@ import type {
   LocalMapaPublico as LocalMapa,
   TurmaAtividadeMapaPublica as TurmaAtividadeMapa,
 } from "../mapa/tipos";
-import { foiCancelada, requisitar, textoDoErro } from "../lib/requisicao";
 
 // guarda o texto usado para dados ausentes
 const informacaoAusente = "Informação ainda não cadastrada.";
@@ -55,37 +53,22 @@ type ResultadoBuscaPrincipal =
 type OpcaoTipo = { valor: string; nome: string; ordem: number };
 
 // mostra a consulta pública do mapa
-export default function MapaColegioInterativo({ turmaInicial }: { turmaInicial?: number }) {
-  // guarda os dados carregados
-  const [dados, setDados] = useState<DadosMapa | null>(null);
-  // controla o carregamento
-  const [carregando, setCarregando] = useState(true);
-  // guarda a mensagem de erro
-  const [erro, setErro] = useState("");
-  // conta as tentativas de carregamento
-  const [tentativa, setTentativa] = useState(0);
-
-  // carrega os dados públicos do mapa
-  useEffect(() => {
-    // permite cancelar a busca ao sair da página
-    const controle = new AbortController();
-
-    // consulta o mapa publicado
-    requisitar<DadosMapa>("/api/mapa", { cache: "no-store", signal: controle.signal })
-      .then((resultado) => {
-        if (dadosMapaValidos(resultado)) setDados(resultado);
-        else setErro("Os dados do mapa estão em um formato inválido.");
-      })
-      .catch((falha) => {
-        if (foiCancelada(falha)) return;
-        setErro(textoDoErro(falha, "Não foi possível carregar o mapa do colégio."));
-      })
-      .finally(() => {
-        if (!controle.signal.aborted) setCarregando(false);
-      });
-
-    return () => controle.abort();
-  }, [tentativa]);
+export default function MapaColegioInterativo({
+  anoAtual,
+  iniciais,
+  anosIniciais,
+  turmaInicial,
+}: {
+  // vem do servidor para os dois lados montarem a mesma página
+  anoAtual: number;
+  iniciais: DadosMapa | null;
+  anosIniciais: number[] | null;
+  turmaInicial?: number;
+}) {
+  // começa com o mapa que veio com a página
+  const consulta = useConsultaPublica<DadosMapa>("/api/mapa", true, iniciais);
+  const { carregando, erro, recarregar } = consulta;
+  const dados = dadosMapaValidos(consulta.dados) ? consulta.dados : null;
 
   // mostra o estado de carregamento
   if (carregando) {
@@ -103,15 +86,8 @@ export default function MapaColegioInterativo({ turmaInicial }: { turmaInicial?:
     return (
       <section className="limite pagina-conteudo pagina-mapa-colegio">
         <EstadoMapa tipo="erro" titulo="Erro ao carregar" alerta>
-          {erro || "Não foi possível carregar o mapa do colégio."}
-          <button
-            type="button"
-            onClick={() => {
-              setCarregando(true);
-              setErro("");
-              setTentativa((valor) => valor + 1);
-            }}
-          >
+          {erro || "Os dados do mapa estão em um formato inválido."}
+          <button type="button" onClick={recarregar}>
             Tentar novamente
           </button>
         </EstadoMapa>
@@ -132,7 +108,13 @@ export default function MapaColegioInterativo({ turmaInicial }: { turmaInicial?:
       </div>
 
       {/* busca por turma e atividade */}
-      <TurmasPorAno key={turmaInicial ?? "busca"} dados={dados} turmaInicial={turmaInicial} />
+      <TurmasPorAno
+        key={turmaInicial ?? "busca"}
+        dados={dados}
+        anoAtual={anoAtual}
+        anosIniciais={anosIniciais}
+        turmaInicial={turmaInicial}
+      />
       {/* busca por sala e local */}
       <BuscaLocal dados={dados} />
     </section>
@@ -140,9 +122,19 @@ export default function MapaColegioInterativo({ turmaInicial }: { turmaInicial?:
 }
 
 // troca o ano das turmas sem mexer na consulta das salas
-function TurmasPorAno({ dados, turmaInicial }: { dados: DadosMapa; turmaInicial?: number }) {
-  const [ano, setAno] = useState(String(anoDoPortal()));
-  const anterior = ano !== String(anoDoPortal());
+function TurmasPorAno({
+  dados,
+  anoAtual,
+  anosIniciais,
+  turmaInicial,
+}: {
+  dados: DadosMapa;
+  anoAtual: number;
+  anosIniciais: number[] | null;
+  turmaInicial?: number;
+}) {
+  const [ano, setAno] = useState(String(anoAtual));
+  const anterior = ano !== String(anoAtual);
   const consulta = useConsultaPublica<DadosMapa>(`/api/mapa?ano=${ano}`, anterior);
   const doAno = dadosMapaValidos(consulta.dados) ? consulta.dados : null;
 
@@ -161,7 +153,9 @@ function TurmasPorAno({ dados, turmaInicial }: { dados: DadosMapa; turmaInicial?
       <SeletorAnoConsulta
         id="ano-turmas-mapa"
         ano={ano}
+        anoAtual={anoAtual}
         consulta="/api/mapa?anos=1"
+        iniciais={anosIniciais}
         alterar={setAno}
       />
       {!anterior ? (
@@ -676,6 +670,7 @@ function CartaoResultadoTurma({
       {!anterior && (
         <>
           <Link
+            prefetch={false}
             className="botao-secundario"
             href={`/representantes?${filtrosRepresentantes}#resultado-representantes`}
           >
@@ -1116,5 +1111,7 @@ function formatarData(valor?: string | null) {
   if (partes) return `${partes[3]}/${partes[2]}/${partes[1]}`;
   // tenta ler outros formatos de data
   const data = new Date(valor);
-  return Number.isNaN(data.getTime()) ? valor : data.toLocaleDateString("pt-BR");
+  return Number.isNaN(data.getTime())
+    ? valor
+    : data.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
 }

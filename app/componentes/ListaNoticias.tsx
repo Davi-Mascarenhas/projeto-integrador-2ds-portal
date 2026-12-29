@@ -92,7 +92,11 @@ export default function ListaNoticias({
       {/* resultado da busca */}
       <div className="grade-noticias grade-noticias-completa">
         {filtradas.map((noticia) => (
-          <CartaoNoticia noticia={noticia} key={noticia.id ?? noticia.titulo} />
+          <CartaoNoticia
+            noticia={noticia}
+            prioritaria={noticia.id !== undefined && noticia.id === iniciais?.[0]?.id}
+            key={noticia.id ?? noticia.titulo}
+          />
         ))}
       </div>
       {/* aviso de busca sem resultado */}

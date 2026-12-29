@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { foiCancelada, requisitar, textoDoErro } from "../lib/requisicao";
 
 type EstadoConsulta<T> = {
@@ -10,20 +10,31 @@ type EstadoConsulta<T> = {
   recarregar: () => void;
 };
 
+const avisoFalha = "Não foi possível carregar as informações.";
+
 // consulta os dados públicos sem mostrar uma resposta antiga durante a busca
-export function useConsultaPublica<T>(url: string, habilitada = true): EstadoConsulta<T> {
+// os iniciais vêm do servidor e null avisa que a leitura de lá falhou
+export function useConsultaPublica<T>(
+  url: string,
+  habilitada = true,
+  iniciais?: T | null,
+): EstadoConsulta<T> {
   const [tentativa, setTentativa] = useState(0);
   const chave = `${url}\u0000${tentativa}`;
+  const veioPronta = iniciais !== undefined;
   const [resultado, setResultado] = useState<{ chave: string; dados: T | null; erro: string }>({
-    chave: "",
-    dados: null,
-    erro: "",
+    chave: veioPronta ? chave : "",
+    dados: iniciais ?? null,
+    erro: iniciais === null ? avisoFalha : "",
   });
+  // a consulta que veio com a página só é refeita depois de uma troca
+  const pronta = useRef(veioPronta ? chave : "");
 
   const recarregar = useCallback(() => setTentativa((valor) => valor + 1), []);
 
   useEffect(() => {
-    if (!habilitada) return;
+    if (!habilitada || pronta.current === chave) return;
+    pronta.current = "";
     const controle = new AbortController();
 
     requisitar<T>(url, { signal: controle.signal, cache: "no-store" })
@@ -33,7 +44,7 @@ export function useConsultaPublica<T>(url: string, habilitada = true): EstadoCon
         setResultado({
           chave,
           dados: null,
-          erro: textoDoErro(motivo, "Não foi possível carregar as informações."),
+          erro: textoDoErro(motivo, avisoFalha),
         });
       });
 

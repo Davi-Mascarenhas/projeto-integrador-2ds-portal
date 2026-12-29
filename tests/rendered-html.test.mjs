@@ -326,7 +326,9 @@ test("falha do banco nas páginas de detalhe responde erro em português e nunca
   const fonteErro = await readFile("app/error.tsx", "utf8");
   assert.doesNotMatch(fonteErro, /error\.(message|stack|digest)/);
   const pastaSsr = path.resolve("dist/server/ssr/_next/static");
-  const arquivoErro = (await readdir(pastaSsr)).find((nome) => /^error-[^.]+\.js$/.test(nome));
+  const arquivoErro = (await readdir(pastaSsr)).find((nome) =>
+    /^error-(?!boundary)[^.]+\.js$/.test(nome),
+  );
   assert.ok(arquivoErro, "chunk compilado de app/error.tsx deve existir");
   const codigoErro = await readFile(path.join(pastaSsr, arquivoErro), "utf8");
   assert.match(codigoErro, /id:\s*["'`]conteudo["'`]/);

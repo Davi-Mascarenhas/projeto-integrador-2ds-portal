@@ -2,7 +2,14 @@ import ImagemPortal from "./ImagemPortal";
 import type { NoticiaGecep } from "../conteudo/tipos";
 
 // mostra os dados de uma notícia
-export default function CartaoNoticia({ noticia }: { noticia: NoticiaGecep }) {
+export default function CartaoNoticia({
+  noticia,
+  prioritaria = false,
+}: {
+  noticia: NoticiaGecep;
+  // só para a foto que já aparece na primeira tela
+  prioritaria?: boolean;
+}) {
   // escolhe o endereço da notícia
   const link = noticia.id ? `/noticias/${noticia.id}` : noticia.link || "/noticias";
   // verifica se o endereço é externo
@@ -24,7 +31,8 @@ export default function CartaoNoticia({ noticia }: { noticia: NoticiaGecep }) {
             src={noticia.imagemUrl || "/logo-gecep-rodape-v1.webp"}
             alt={noticia.imagemAlt || ""}
             sizes="(max-width: 780px) calc(100vw - 32px), (max-width: 1050px) calc(50vw - 32px), 370px"
-            loading="lazy"
+            loading={prioritaria ? "eager" : "lazy"}
+            fetchPriority={prioritaria ? "high" : undefined}
           />
         </a>
       </div>

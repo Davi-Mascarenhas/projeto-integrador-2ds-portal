@@ -84,7 +84,7 @@ export default async function PaginaNoticia({ params }: { params: Promise<{ id: 
         )}
         {/* botões opcionais para páginas do portal e outros sites */}
         <BotoesNoticia noticia={noticia} />
-        <Link className="link-seta" href="/noticias">
+        <Link prefetch={false} className="link-seta" href="/noticias">
           ‹ Voltar para notícias
         </Link>
       </article>

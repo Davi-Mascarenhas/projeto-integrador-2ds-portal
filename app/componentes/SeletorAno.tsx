@@ -12,6 +12,7 @@ export default function SeletorAno({
   ano,
   datas = [],
   anos,
+  anoAtual = anoDoPortal(),
   alterar,
   aceitarTodos = true,
   rotuloTodos = "Todos os anos",
@@ -21,13 +22,14 @@ export default function SeletorAno({
   datas?: string[];
   // limita a escolha aos anos que têm registros
   anos?: number[];
+  anoAtual?: number;
   alterar: (ano: string) => void;
   aceitarTodos?: boolean;
   rotuloTodos?: string;
 }) {
   const numero = Number(ano);
   const opcoes = anos
-    ? [...new Set([anoDoPortal(), numero, ...anos])].sort((a, b) => b - a)
+    ? [...new Set([anoAtual, numero, ...anos])].sort((a, b) => b - a)
     : anosDisponiveis(datas, ano);
   // com a lista limitada os botões pulam os anos sem registros
   const anterior = anos ? opcoes.find((valor) => valor < numero) : numero - 1;
@@ -117,21 +119,31 @@ export default function SeletorAno({
 export function SeletorAnoConsulta({
   id,
   ano,
+  anoAtual,
   consulta,
+  iniciais,
   alterar,
 }: {
   id: string;
   ano: string;
+  anoAtual?: number;
   consulta: string;
+  // anos que vieram com a página
+  iniciais?: number[] | null;
   alterar: (ano: string) => void;
 }) {
-  const { dados, erro, recarregar } = useConsultaPublica<{ anos: number[] }>(consulta);
+  const { dados, erro, recarregar } = useConsultaPublica<{ anos: number[] }>(
+    consulta,
+    true,
+    iniciais && { anos: iniciais },
+  );
   return (
     <>
       <SeletorAno
         id={id}
         ano={ano}
         anos={dados?.anos || []}
+        anoAtual={anoAtual}
         alterar={alterar}
         aceitarTodos={false}
       />

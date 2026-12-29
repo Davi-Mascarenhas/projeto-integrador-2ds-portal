@@ -238,7 +238,7 @@ export async function anosComRegistros(
 }
 
 // null avisa à página que a leitura falhou
-async function lerSemInterromper<T>(leitura: () => Promise<T>) {
+export async function lerSemInterromper<T>(leitura: () => Promise<T>) {
   try {
     return await leitura();
   } catch (erro) {
@@ -248,10 +248,15 @@ async function lerSemInterromper<T>(leitura: () => Promise<T>) {
 }
 
 // entrega à página o que ela mostra ao abrir
-export function lerConteudoInicial<T extends "canais" | "chapas" | "membros" | "projetos">(
-  tipo: T,
-) {
+export function lerConteudoInicial<
+  T extends "canais" | "chapas" | "membros" | "movimentos" | "projetos",
+>(tipo: T) {
   return lerSemInterromper(() => listarConteudoPublico(tipo));
+}
+
+// os anos do seletor vêm na mesma visita e poupam um pedido do navegador
+export function lerAnosIniciais(area: Parameters<typeof anosComRegistros>[0]) {
+  return lerSemInterromper(() => anosComRegistros(area));
 }
 
 // só procura outro ano quando a página abriria vazia

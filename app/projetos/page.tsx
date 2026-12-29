@@ -81,7 +81,7 @@ export default async function PaginaProjetos() {
             construir.
           </p>
         </div>
-        <Link className="botao-primario" href="/sugestoes#projeto">
+        <Link prefetch={false} className="botao-primario" href="/sugestoes#projeto">
           Enviar proposta
         </Link>
       </section>

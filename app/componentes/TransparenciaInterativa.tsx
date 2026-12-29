@@ -2,36 +2,56 @@
 
 import { useState } from "react";
 import { ordenarConteudosMaisRecentes } from "../conteudo/ordenacao";
-import { anoDoPortal } from "../conteudo/periodos";
 import type { MovimentoGecep } from "../conteudo/tipos";
 import { useConsultaPublica } from "../eventos/useConsultaPublica";
 import { SeletorAnoConsulta } from "./SeletorAno";
 import { EstadoErro } from "./EstadoConsultaPublica";
 
 // abre no exercício atual e deixa consultar os anteriores
-export default function TransparenciaInterativa() {
-  const [ano, setAno] = useState(String(anoDoPortal()));
+export default function TransparenciaInterativa({
+  anoAtual,
+  iniciais,
+  anosIniciais,
+}: {
+  // vem do servidor para os dois lados montarem a mesma página
+  anoAtual: number;
+  iniciais: MovimentoGecep[] | null;
+  anosIniciais: number[] | null;
+}) {
+  const [ano, setAno] = useState(String(anoAtual));
   return (
     <>
       <SeletorAnoConsulta
         id="ano-transparencia"
         ano={ano}
+        anoAtual={anoAtual}
         consulta="/api/conteudo?tipo=movimentos&anos=1"
+        iniciais={anosIniciais}
         alterar={setAno}
       />
-      <MovimentosDoAno ano={ano} />
+      <MovimentosDoAno ano={ano} iniciais={iniciais} />
     </>
   );
 }
 
 // mostra os totais e os lançamentos de um exercício
-function MovimentosDoAno({ ano }: { ano: string }) {
+function MovimentosDoAno({
+  ano,
+  iniciais,
+}: {
+  ano: string;
+  iniciais: MovimentoGecep[] | null;
+}) {
   // guarda o filtro escolhido
   const [filtro, setFiltro] = useState("todos");
   // busca os movimentos publicados
   const { dados, carregando, erro, recarregar } = useConsultaPublica<{
-    itens: { id: number; criadoEm: string; dados: MovimentoGecep }[];
-  }>(`/api/conteudo?tipo=movimentos&ano=${ano}`);
+    itens: { id?: number; criadoEm?: string; dados: MovimentoGecep }[];
+  }>(
+    `/api/conteudo?tipo=movimentos&ano=${ano}`,
+    true,
+    iniciais && { itens: iniciais.map((dados) => ({ id: dados.id, dados })) },
+  );
   const doPeriodo = ordenarConteudosMaisRecentes(
     (dados?.itens || []).map((item) => ({ ...item.dados, id: item.id, criadoEm: item.criadoEm })),
   );

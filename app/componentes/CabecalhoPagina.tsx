@@ -15,7 +15,7 @@ export default function CabecalhoPagina({
       <div className="limite topo-pagina-conteudo">
         {/* caminho da página */}
         <nav className="migalhas" aria-label="Caminho da página">
-          <Link href="/">Início</Link>
+          <Link prefetch={false} href="/">Início</Link>
           <span aria-hidden="true">›</span>
           <span>{caminho ?? titulo}</span>
         </nav>

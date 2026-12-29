@@ -37,7 +37,7 @@ export default async function PaginaLogin({
           erro={parametros.erro}
           geralInicial={parametros.geral === "1"}
         />
-        <Link href="/">Voltar ao portal</Link>
+        <Link prefetch={false} href="/">Voltar ao portal</Link>
       </section>
     </main>
   );

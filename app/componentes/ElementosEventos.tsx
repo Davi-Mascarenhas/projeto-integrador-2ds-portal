@@ -104,7 +104,7 @@ export function GaleriaPublica({ imagens }: { imagens?: ImagemPublica[] }) {
 
 export function VoltarPara({ href, children }: { href: string; children: React.ReactNode }) {
   return (
-    <Link className="voltar-eventos" href={href}>
+    <Link prefetch={false} className="voltar-eventos" href={href}>
       ‹ {children}
     </Link>
   );

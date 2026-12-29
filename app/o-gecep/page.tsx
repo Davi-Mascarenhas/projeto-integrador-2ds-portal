@@ -35,10 +35,10 @@ export default function PaginaGecep() {
             substituir o protagonismo dos estudantes.
           </p>
           <div className="botoes-inicio">
-            <Link className="botao-primario" href="/estatuto">
+            <Link prefetch={false} className="botao-primario" href="/estatuto">
               Consultar o Estatuto
             </Link>
-            <Link className="botao-secundario" href="/gestao">
+            <Link prefetch={false} className="botao-secundario" href="/gestao">
               Conhecer a gestão
             </Link>
           </div>
@@ -165,7 +165,7 @@ export default function PaginaGecep() {
             em ações.
           </p>
         </div>
-        <Link className="botao-primario" href="/crt">
+        <Link prefetch={false} className="botao-primario" href="/crt">
           Conhecer o CRT
         </Link>
       </section>

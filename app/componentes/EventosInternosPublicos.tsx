@@ -106,7 +106,7 @@ export function CartaoEventoInterno({ evento }: { evento: EventoPublico }) {
     </>
   );
   return destino ? (
-    <Link className="cartao-evento-publico" href={destino}>
+    <Link prefetch={false} className="cartao-evento-publico" href={destino}>
       {conteudo}
     </Link>
   ) : (
@@ -120,7 +120,7 @@ function CartaoInterclasseResumo({ campeonato }: { campeonato: InterclassePublic
     : "/eventos/interclasses";
   const campeao = textoParticipante(campeonato.campeao);
   return (
-    <Link className="cartao-resumo-central" href={destino}>
+    <Link prefetch={false} className="cartao-resumo-central" href={destino}>
       <SeloSituacao situacao={campeonato.situacao} inicio={campeonato.ano} />
       <h3>{campeonato.nome || "Interclasse com nome ainda não publicado"}</h3>
       <p>
@@ -149,7 +149,7 @@ function CartaoJogoResumo({ jogo }: { jogo: JogoPublico }) {
       ? `/eventos/interclasses/${encodeURIComponent(jogo.campeonatoSlug)}/jogos/${encodeURIComponent(String(jogo.slug || jogo.id))}`
       : "/eventos/interclasses";
   return (
-    <Link className="cartao-resumo-central" href={destino}>
+    <Link prefetch={false} className="cartao-resumo-central" href={destino}>
       <SeloSituacao situacao={jogo.situacao} />
       <h3>
         {participanteA || "Participante a definir"} <span aria-label="contra">×</span>{" "}
@@ -169,7 +169,7 @@ function CartaoReuniaoResumo({ reuniao }: { reuniao: ReuniaoPublica }) {
     ? `/eventos/reunioes/${encodeURIComponent(reuniao.slug)}`
     : "/eventos/reunioes";
   return (
-    <Link className="cartao-resumo-central" href={destino}>
+    <Link prefetch={false} className="cartao-resumo-central" href={destino}>
       <SeloSituacao situacao={reuniao.situacao} inicio={reuniao.data} />
       <h3>{reuniao.titulo || "Reunião com título ainda não publicado"}</h3>
       {temTexto(reuniao.tipo) && <p>{reuniao.tipo}</p>}
@@ -202,7 +202,7 @@ function SecaoCentral({
           <h2>{titulo}</h2>
           <p>{descricao}</p>
         </div>
-        <Link href={destino}>Ver tudo ›</Link>
+        <Link prefetch={false} href={destino}>Ver tudo ›</Link>
       </div>
       {possuiConteudo ? (
         <div className="grade-resumos-central">{children}</div>
@@ -240,7 +240,7 @@ function SecaoDestaquePublica({
           <h2>{titulo}</h2>
           <p>{descricao}</p>
         </div>
-        <Link href={destino}>Ver todos ›</Link>
+        <Link prefetch={false} href={destino}>Ver todos ›</Link>
       </div>
       {carregando && <EstadoCarregando texto={`Carregando ${titulo.toLowerCase()}…`} />}
       {!carregando && erro && <EstadoErro mensagem={erro} tentarNovamente={recarregar} />}
@@ -266,19 +266,19 @@ export function CentralEventos() {
       />
       <div className="limite pagina-conteudo pagina-eventos">
         <nav className="atalhos-eventos" aria-label="Áreas de eventos">
-          <Link href="/eventos/internos">
+          <Link prefetch={false} href="/eventos/internos">
             <strong>Eventos internos</strong>
             <span>Atividades, campanhas e programações</span>
           </Link>
-          <Link href="/eventos/interclasses">
+          <Link prefetch={false} href="/eventos/interclasses">
             <strong>Interclasses</strong>
             <span>Campeonatos, chaves e partidas</span>
           </Link>
-          <Link href="/eventos/reunioes">
+          <Link prefetch={false} href="/eventos/reunioes">
             <strong>Reuniões e atas</strong>
             <span>Resumos, presenças e documentos</span>
           </Link>
-          <Link href="/projetos">
+          <Link prefetch={false} href="/projetos">
             <strong>Projetos</strong>
             <span>Conheça as iniciativas do grêmio</span>
           </Link>
@@ -349,10 +349,18 @@ export function CentralEventos() {
                 </p>
               </div>
               <div>
-                <Link className="botao-secundario" href="/eventos/internos?situacao=encerrado">
+                <Link
+                  prefetch={false}
+                  className="botao-secundario"
+                  href="/eventos/internos?situacao=encerrado"
+                >
                   Eventos encerrados
                 </Link>
-                <Link className="botao-secundario" href="/eventos/internos?situacao=arquivado">
+                <Link
+                  prefetch={false}
+                  className="botao-secundario"
+                  href="/eventos/internos?situacao=arquivado"
+                >
                   Arquivo histórico
                 </Link>
               </div>

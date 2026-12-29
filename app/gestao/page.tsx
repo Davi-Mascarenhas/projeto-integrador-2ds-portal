@@ -90,7 +90,7 @@ export default async function PaginaGestao() {
             Use o formulário de participação para enviar sua mensagem à gestão.
           </p>
         </div>
-        <Link className="botao-primario" href="/sugestoes">
+        <Link prefetch={false} className="botao-primario" href="/sugestoes">
           Enviar uma demanda
         </Link>
       </section>

@@ -85,7 +85,11 @@ export default function PaginaCrt() {
             <p>Consulte os representantes e suplentes publicados para cada turma.</p>
           </div>
         </div>
-        <Link className="atalho-crt" href="/representantes?tabela=1#tabela-completa-representantes">
+        <Link
+          prefetch={false}
+          className="atalho-crt"
+          href="/representantes?tabela=1#tabela-completa-representantes"
+        >
           <span aria-hidden="true">CRT</span>
           <div>
             <strong>Conheça os representantes da sua turma ›</strong>
@@ -107,7 +111,7 @@ export default function PaginaCrt() {
               As assembleias gerais permitem discutir temas amplos e deliberar conforme as regras
               previstas no Estatuto.
             </p>
-            <Link className="link-seta" href="/documentos#atas">
+            <Link prefetch={false} className="link-seta" href="/documentos#atas">
               Consultar atas publicadas ›
             </Link>
           </div>
@@ -137,7 +141,7 @@ export default function PaginaCrt() {
             encaminhar.
           </p>
         </div>
-        <Link className="botao-primario" href="/sugestoes">
+        <Link prefetch={false} className="botao-primario" href="/sugestoes">
           Enviar demanda da turma
         </Link>
       </section>

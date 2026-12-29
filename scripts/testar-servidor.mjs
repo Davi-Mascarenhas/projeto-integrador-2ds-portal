@@ -457,7 +457,10 @@ async function testarMapaPublicoSemLogin() {
   assert.equal(pagina.status, 200);
   const html = await pagina.text();
   assert.match(html, /Mapa do Colégio/);
-  assert.match(html, /Carregando informações do colégio/);
+  // as turmas e as salas já chegam com a página
+  assert.match(html, /Preencha os três campos/);
+  assert.match(html, /nome\\?":\\?"3J\\?"/);
+  assert.doesNotMatch(html, /Carregando informações do colégio/);
 
   // verifica a primeira leitura dos dados
   const respostaPublica = await fetch(`${endereco}/api/mapa`);

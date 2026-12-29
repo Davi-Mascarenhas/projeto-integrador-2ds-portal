@@ -140,7 +140,12 @@ export default function CalendarioPortal({ calendarios }: { calendarios: Calenda
                     <h4>{item.titulo}</h4>
                     <p>{item.descricao}</p>
                     {item.paginaUrl && (
-                      <Link href={item.paginaUrl}>Ver publicação relacionada ›</Link>
+                      <Link
+                        prefetch={false}
+                        href={item.paginaUrl}
+                      >
+                        Ver publicação relacionada ›
+                      </Link>
                     )}
                   </article>
                 ))
@@ -164,7 +169,7 @@ export default function CalendarioPortal({ calendarios }: { calendarios: Calenda
                 <p>{item.descricao}</p>
               </div>
               {item.paginaUrl && (
-                <Link className="botao-secundario" href={item.paginaUrl}>
+                <Link prefetch={false} className="botao-secundario" href={item.paginaUrl}>
                   Saiba mais ›
                 </Link>
               )}

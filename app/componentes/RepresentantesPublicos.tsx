@@ -535,7 +535,7 @@ function DetalheRepresentante({ id }: { id: number }) {
       </dl>
       {temTexto(item.observacaoPublica) && <p>{item.observacaoPublica}</p>}
       {item.mapaUrl && (
-        <Link className="botao-secundario" href={item.mapaUrl}>
+        <Link prefetch={false} className="botao-secundario" href={item.mapaUrl}>
           Ver ensalamento da turma ›
         </Link>
       )}

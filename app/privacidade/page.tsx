@@ -182,7 +182,7 @@ export default function PaginaPrivacidade() {
             outra mensagem e cite o protocolo da primeira.
           </p>
           <p>
-            <Link className="link-seta" href="/contato">
+            <Link prefetch={false} className="link-seta" href="/contato">
               Ver os canais da gestão ›
             </Link>
           </p>

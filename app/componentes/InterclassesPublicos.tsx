@@ -172,7 +172,7 @@ function CartaoInterclasse({ campeonato }: { campeonato: InterclassePublico }) {
     </>
   );
   return destino ? (
-    <Link className="cartao-evento-publico cartao-interclasse" href={destino}>
+    <Link prefetch={false} className="cartao-evento-publico cartao-interclasse" href={destino}>
       {conteudo}
     </Link>
   ) : (
@@ -213,7 +213,11 @@ function CartaoResultadoRecente({
     </>
   );
   return destino ? (
-    <Link className="cartao-resumo-central cartao-resultado-recente" href={destino}>
+    <Link
+      prefetch={false}
+      className="cartao-resumo-central cartao-resultado-recente"
+      href={destino}
+    >
       {conteudo}
     </Link>
   ) : (
@@ -250,7 +254,7 @@ function SecaoInterclasses({
           <h2>{titulo}</h2>
           <p>{descricao}</p>
         </div>
-        <Link href={destino}>Ver todos ›</Link>
+        <Link prefetch={false} href={destino}>Ver todos ›</Link>
       </div>
       {antesDaLista}
       {carregando && <EstadoCarregando texto={`Carregando ${titulo.toLowerCase()}…`} />}
@@ -799,6 +803,7 @@ function ModalJogo({
         )}
         {caminhoJogo(campeonato, partida) && (
           <Link
+            prefetch={false}
             replace
             className="ic-modal-link"
             href={caminhoJogo(campeonato, partida)}
@@ -1104,6 +1109,7 @@ export function DetalheInterclasse({ slug, guiaInicial }: { slug: string; guiaIn
         <nav className="guias-evento" aria-label="Seções do campeonato">
           {guias.map((item) => (
             <Link
+              prefetch={false}
               href={`/eventos/interclasses/${encodeURIComponent(slug)}?guia=${item.id}`}
               aria-current={guia === item.id ? "page" : undefined}
               key={item.id}
@@ -1162,7 +1168,12 @@ export function DetalheInterclasse({ slug, guiaInicial }: { slug: string; guiaIn
                     .join(" · ")}
                 </p>
                 {caminhoJogo(slug, proxima) && (
-                  <Link href={caminhoJogo(slug, proxima)}>Ver a página da partida ›</Link>
+                  <Link
+                    prefetch={false}
+                    href={caminhoJogo(slug, proxima)}
+                  >
+                    Ver a página da partida ›
+                  </Link>
                 )}
               </section>
             )}
@@ -1376,7 +1387,7 @@ export function DetalheJogo({ campeonato, jogo }: { campeonato: string; jogo: st
                 .join(" · ")}
             </p>
             {caminhoJogo(campeonato, partida.proximaPartida) && (
-              <Link href={caminhoJogo(campeonato, partida.proximaPartida)}>
+              <Link prefetch={false} href={caminhoJogo(campeonato, partida.proximaPartida)}>
                 Abrir próxima partida ›
               </Link>
             )}

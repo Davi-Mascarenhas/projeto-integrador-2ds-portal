@@ -31,7 +31,7 @@ export default function BotoesNoticia({ noticia }: { noticia: Botoes }) {
   return (
     <>
       {noticia.botaoInternoAtivo && noticia.botaoInternoUrl && (
-        <Link className="chamada-noticia-interna" href={noticia.botaoInternoUrl}>
+        <Link prefetch={false} className="chamada-noticia-interna" href={noticia.botaoInternoUrl}>
           <span>
             <small>NO PORTAL DO GECEP</small>
             <strong>{noticia.botaoInternoTexto || "Saiba mais"}</strong>

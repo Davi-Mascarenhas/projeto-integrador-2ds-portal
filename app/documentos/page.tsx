@@ -58,7 +58,7 @@ export default async function PaginaDocumentos() {
                 Os registros e arquivos de cada encontro ficam disponíveis em Reuniões e atas.
               </p>
               <p>
-                <Link className="link-seta" href="/eventos/reunioes">
+                <Link prefetch={false} className="link-seta" href="/eventos/reunioes">
                   Ver reuniões e atas ›
                 </Link>
               </p>
