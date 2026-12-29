@@ -57,7 +57,13 @@ export async function abrirServidorTeste({ compilado = false, porta, instante })
       String(porta),
       "--strictPort",
     ],
-    { cwd: pasta, env: process.env, stdio: ["ignore", "pipe", "pipe"], detached: !janelas },
+    // simula um valor herdado do ambiente para garantir que o explorador continue desligado
+    {
+      cwd: pasta,
+      env: { ...process.env, X_LOCAL_EXPLORER: "true" },
+      stdio: ["ignore", "pipe", "pipe"],
+      detached: !janelas,
+    },
   );
   let registro = "";
   for (const saida of [processo.stdout, processo.stderr])

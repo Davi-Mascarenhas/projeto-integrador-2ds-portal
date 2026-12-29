@@ -31,6 +31,9 @@ try {
   // no servidor de desenvolvimento, arquivos sensíveis e externos nunca podem sair por /@fs/
   if (!testarStart) await testarProtecaoFsLocal();
 
+  // rotas internas do ambiente local não podem expor banco, arquivos nem ações sem senha
+  await testarProtecaoRotasInternasLocais();
+
   // verifica a tela de entrada
   const login = await fetch(`${endereco}/login`);
   assert.equal(login.status, 200);
@@ -143,6 +146,70 @@ async function testarProtecaoFsLocal() {
   } finally {
     await rm(pastaExterna, { recursive: true, force: true });
   }
+}
+
+// garante que rotas internas do servidor local não exponham o banco nem ações sem senha
+async function testarProtecaoRotasInternasLocais() {
+  const rotasGet = [
+    "/cdn-cgi/local/explorer",
+    "/cdn-cgi/local/explorer/api/d1/database",
+    "/cdn-cgi/local/explorer/api/r2/buckets",
+    "/cdn-cgi/explorer",
+    "/cdn-cgi/explorer/api/d1/database",
+    "/cdn-cgi/handler/explorer",
+    "/cdn-cgi/handler/explorer/api/d1/database",
+    "/cdn-cgi/local/platform-proxy",
+    "/cdn-cgi/handler/platform-proxy",
+    "/cdn-cgi/local/scheduled",
+    "/cdn-cgi/mf/scheduled",
+    "/cdn-cgi/handler/scheduled",
+    "/cdn-cgi/local/email",
+    "/cdn-cgi/handler/email",
+    "/__open-in-editor",
+    "/__open-in-editor?file=package.json",
+  ];
+  const vazamentoGet =
+    /Local Explorer|"success"\s*:\s*true|00000000-0000-4000-8000-000000000000|portal-gecep-arquivos|Invalid proxy request|Invalid email|launch-editor-middleware/i;
+  for (const rota of rotasGet) {
+    const resposta = await fetch(`${endereco}${rota}`);
+    const corpo = await resposta.text();
+    assert.equal(resposta.status, 404, `${rota} deveria responder 404`);
+    assert.doesNotMatch(corpo, vazamentoGet, `${rota} não pode expor dados internos`);
+  }
+
+  const consultaSql = JSON.stringify({
+    sql: "SELECT name FROM sqlite_master WHERE type='table'",
+  });
+  const vazamentoSql = /"success"\s*:\s*true|sqlite_master|modulos_portal|usuarios_painel|conteudos/i;
+  for (const prefixo of [
+    "/cdn-cgi/local/explorer",
+    "/cdn-cgi/explorer",
+    "/cdn-cgi/handler/explorer",
+  ]) {
+    const rota = `${prefixo}/api/d1/database/00000000-0000-4000-8000-000000000000/raw`;
+    const resposta = await fetch(`${endereco}${rota}`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: consultaSql,
+    });
+    const corpo = await resposta.text();
+    assert.equal(resposta.status, 404, `POST ${rota} deveria responder 404`);
+    assert.doesNotMatch(corpo, vazamentoSql, `POST ${rota} não pode devolver dados do banco`);
+  }
+
+  const emailBruto =
+    "From: teste@local.invalid\r\nTo: destino@local.invalid\r\nMessage-ID: <teste@local.invalid>\r\nSubject: teste\r\n\r\noi\r\n";
+  const respostaEmail = await fetch(
+    `${endereco}/cdn-cgi/local/email?from=teste@local.invalid&to=destino@local.invalid`,
+    {
+      method: "POST",
+      headers: { "content-type": "message/rfc822" },
+      body: emailBruto,
+    },
+  );
+  const corpoEmail = await respostaEmail.text();
+  assert.equal(respostaEmail.status, 404);
+  assert.doesNotMatch(corpoEmail, /message stored|email\(\)/i);
 }
 
 // muda a data vista pelo servidor sem mexer no relógio do computador
@@ -2945,6 +3012,15 @@ async function testarArquivos(cookie) {
   try {
     const leituraSemSessao = await fetch(`${endereco}${privado.url}`);
     assert.equal(leituraSemSessao.status, 401);
+    for (const prefixo of ["/cdn-cgi/local/r2/public", "/cdn-cgi/handler/r2/public"]) {
+      const leituraDiretaR2 = await fetch(
+        `${endereco}${prefixo}/portal-gecep-arquivos/${encodeURIComponent(privado.chave)}`,
+      );
+      const corpoDireto = await leituraDiretaR2.text();
+      assert.equal(leituraDiretaR2.status, 404, `${prefixo} não pode entregar arquivo do R2`);
+      assert.doesNotMatch(leituraDiretaR2.headers.get("content-type") ?? "", /image\/png/i);
+      assert.doesNotMatch(corpoDireto, /IHDR/);
+    }
     const leituraComSessao = await fetch(`${endereco}${privado.url}`, { headers: { cookie } });
     assert.equal(leituraComSessao.status, 200);
     assert.equal(leituraComSessao.headers.get("cache-control"), "private, no-store");
