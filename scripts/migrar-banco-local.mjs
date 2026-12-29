@@ -8,6 +8,7 @@ import {
   lerEstrutura,
   planejarCompatibilidade,
 } from "./lib/compatibilidade-migracoes.mjs";
+import { esconderDados, exportarLocal } from "./lib/ordenar-copia.mjs";
 
 const argumentos = process.argv.slice(2);
 let persistencia = path.resolve(".wrangler/state");
@@ -29,11 +30,6 @@ const migracoes = await Promise.all(
     .map(async (nome) => ({ nome, sql: await readFile(path.join("drizzle", nome), "utf8") })),
 );
 
-async function exportarBanco(d1) {
-  const [linhas] = await d1.prepare("PRAGMA miniflare_d1_export(?,?,?);").bind(0, 0).raw();
-  return linhas.join("\n");
-}
-
 function abrirCopia(sql) {
   const copia = new DatabaseSync(":memory:");
   try {
@@ -50,7 +46,7 @@ function abrirCopia(sql) {
 let proxy;
 try {
   proxy = await abrir();
-  const sql = await exportarBanco(proxy.env.DB);
+  const sql = await exportarLocal(proxy.env.DB);
   await mkdir(".wrangler/backups-migracoes", { recursive: true });
   const pasta = await mkdtemp(
     path.resolve(
@@ -118,7 +114,7 @@ try {
     );
   });
   proxy = await abrir();
-  const bancoFinal = abrirCopia(await exportarBanco(proxy.env.DB));
+  const bancoFinal = abrirCopia(await exportarLocal(proxy.env.DB));
   try {
     const erros = conferirEstrutura(plano.estruturaEsperada, lerEstrutura(bancoFinal));
     if (erros.length || bancoFinal.prepare("PRAGMA foreign_key_check").all().length)
@@ -128,7 +124,7 @@ try {
     bancoFinal.close();
   }
 } catch (erro) {
-  console.error(erro.message);
+  console.error(esconderDados(erro.message));
   process.exitCode = 1;
 } finally {
   await proxy?.dispose();

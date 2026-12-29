@@ -18,6 +18,7 @@ export default defineConfig(async () => {
           "**/.agents/**",
           "**/.vinext/**",
           "**/output/**",
+          "**/copias/**",
           "**/*.sqlite*",
         ],
       },

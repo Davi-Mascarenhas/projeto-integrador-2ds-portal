@@ -11,6 +11,9 @@ next-env.d.ts
 # banco, arquivos e cache locais do cloudflare
 /.wrangler/
 
+# cópias do banco com contas e mensagens
+/copias/
+
 # configurações privadas e modelo sem dados sensíveis
 .env*
 .dev.vars*
