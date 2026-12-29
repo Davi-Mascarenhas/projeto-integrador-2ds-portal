@@ -175,6 +175,7 @@ npx wrangler secret put SESSION_SECRET --env producao
 No `wrangler.jsonc`, `env.producao` vem com `"workers_dev": false` e `"preview_urls": false`. Isso impede que o site oficial responda em endereços alternativos (`*.workers.dev` ou URLs de prévia por versão), evitando cópias duplicadas e impedindo que alguém contorne regras aplicadas só ao domínio oficial.
 
 - **Como publicar antes de ter o domínio oficial:** enquanto o domínio do colégio não estiver pronto, faça testes e validações em `homologacao` (que já usa `"workers_dev": true`). Se a gestão precisar colocar `producao` no ar temporariamente antes de configurar o domínio oficial, altere `"workers_dev": true` em `env.producao` no `wrangler.jsonc` para publicar e volte para `"workers_dev": false` assim que o domínio oficial (Custom Domain ou `routes`) estiver funcionando.
+- **Endereço oficial para buscadores (`ENDERECO_PORTAL`):** depois de configurar o domínio oficial, descomente e preencha `ENDERECO_PORTAL` em `env.producao` (`vars`) no `wrangler.jsonc` com o endereço `https://` completo sem caminho; mantenha `homologacao` sem essa variável para que o ambiente de testes fique fora do Google. Depois de publicar, confira `https://SEU-DOMINIO/robots.txt` (apontando para o sitemap e liberando `/api/arquivos/`) e `https://SEU-DOMINIO/sitemap.xml` (respondendo `200` com as páginas públicas no domínio oficial).
 - **Ligar `Always Use HTTPS` no domínio (obrigatório):**
   1. No painel da Cloudflare, abra o domínio oficial do portal.
   2. Acesse **SSL/TLS → Edge Certificates**.

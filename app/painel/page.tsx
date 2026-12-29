@@ -9,6 +9,8 @@ export const dynamic = "force-dynamic";
 export const metadata: Metadata = {
   title: "Painel da gestão | GECEP",
   robots: { index: false, follow: false },
+  alternates: null,
+  openGraph: null,
 };
 
 // monta a página protegida do painel

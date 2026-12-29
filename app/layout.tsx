@@ -9,17 +9,37 @@ import "./servicos.css";
 import { obterModulos } from "./servicos/banco";
 import { modulosPadrao } from "./servicos/tipos";
 import { obterAmbiente } from "../worker/ambiente";
+import {
+  enderecoPortal,
+  IMAGEM_PREVIA_DIMENSOES,
+  IMAGEM_PREVIA_PADRAO,
+} from "./lib/endereco-portal";
 
-// define os dados principais do portal
-export const metadata: Metadata = {
-  title: "GECEP | Grêmio Estudantil do Colégio Estadual do Paraná",
-  description:
-    "Portal do Grêmio Estudantil do Colégio Estadual do Paraná: notícias, eventos, documentos e transparência.",
-  icons: {
-    icon: [{ url: "/icone-gecep-32-v1.png", sizes: "32x32", type: "image/png" }],
-    apple: [{ url: "/icone-gecep-180-v1.png", sizes: "180x180", type: "image/png" }],
-  },
-};
+// define os dados principais do portal e ativa canônico e prévia quando há domínio oficial
+export function generateMetadata(): Metadata {
+  const base = enderecoPortal();
+  const dados: Metadata = {
+    title: "GECEP | Grêmio Estudantil do Colégio Estadual do Paraná",
+    description:
+      "Portal do Grêmio Estudantil do Colégio Estadual do Paraná: notícias, eventos, documentos e transparência.",
+    icons: {
+      icon: [{ url: "/icone-gecep-32-v1.png", sizes: "32x32", type: "image/png" }],
+      apple: [{ url: "/icone-gecep-180-v1.png", sizes: "180x180", type: "image/png" }],
+    },
+  };
+  if (base) {
+    dados.metadataBase = base;
+    dados.alternates = { canonical: "./" };
+    dados.openGraph = {
+      type: "website",
+      locale: "pt_BR",
+      siteName: "GECEP",
+      url: "./",
+      images: [{ url: IMAGEM_PREVIA_PADRAO, ...IMAGEM_PREVIA_DIMENSOES }],
+    };
+  }
+  return dados;
+}
 
 // uma falha no banco não impede a página de abrir e mostrar o próprio aviso
 async function lerModulos() {

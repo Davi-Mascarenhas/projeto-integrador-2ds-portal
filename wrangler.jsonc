@@ -58,7 +58,11 @@
       // produção responde só pelo domínio oficial configurado na conta
       "workers_dev": false,
       "preview_urls": false,
-      "vars": { "AMBIENTE": "producao" },
+      "vars": {
+        "AMBIENTE": "producao",
+        // informe o endereço https oficial depois de configurar o domínio na conta
+        // "ENDERECO_PORTAL": "https://SEU-DOMINIO",
+      },
       "secrets": { "required": ["ADMIN_LOGIN", "ADMIN_PASSWORD", "SESSION_SECRET"] },
       // evita muitas tentativas seguidas no mesmo login mesmo em navegadores diferentes
       "ratelimits": [

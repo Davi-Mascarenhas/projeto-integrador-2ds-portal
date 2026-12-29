@@ -1,12 +1,10 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import CabecalhoPagina from "./componentes/CabecalhoPagina";
+import { metadadosNaoEncontrado } from "./lib/endereco-portal";
 
-// define o título e a descrição para endereços indisponíveis
-export const metadata: Metadata = {
-  title: "Página não encontrada | GECEP",
-  description: "O endereço procurado não existe ou não está disponível no portal do GECEP.",
-};
+// define o título e a descrição para endereços indisponíveis sem canônico
+export const metadata: Metadata = metadadosNaoEncontrado;
 
 // exibe o aviso em português mantendo a estrutura principal do portal
 export default function PaginaNaoEncontrada() {

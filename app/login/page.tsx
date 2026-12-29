@@ -8,6 +8,8 @@ import { caminhoSeguro } from "../lib/sessao";
 export const metadata: Metadata = {
   title: "Entrar no painel | GECEP",
   robots: { index: false, follow: false },
+  alternates: null,
+  openGraph: null,
 };
 
 // monta a página de entrada do painel

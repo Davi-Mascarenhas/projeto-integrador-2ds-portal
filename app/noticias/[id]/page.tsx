@@ -9,6 +9,7 @@ import type { NoticiaGecep } from "../../conteudo/tipos";
 import { destinoDaCentralRemovida } from "../../conteudo/paginas";
 import CabecalhoPagina from "../../componentes/CabecalhoPagina";
 import BotoesNoticia from "../../componentes/BotoesNoticia";
+import { metadadosDetalhe, metadadosNaoEncontrado } from "../../lib/endereco-portal";
 
 // evita usar uma notícia antiga em cache
 export const dynamic = "force-dynamic";
@@ -26,8 +27,16 @@ export async function generateMetadata({
   const noticia = await buscarNoticia((await params).id);
   // usa título de página não encontrada quando o registro não está disponível
   return noticia
-    ? { title: `${noticia.titulo} | GECEP`, description: noticia.resumo }
-    : { title: "Página não encontrada | GECEP" };
+    ? metadadosDetalhe({
+        titulo: `${noticia.titulo} | GECEP`,
+        descricao: noticia.resumo || "Notícia publicada no portal do GECEP.",
+        caminho: `/noticias/${noticia.id}`,
+        tipo: "article",
+        imagemUrl: noticia.imagemUrl,
+        imagemAlt: noticia.imagemAlt || noticia.titulo,
+        publicadoEm: noticia.data,
+      })
+    : metadadosNaoEncontrado;
 }
 
 // monta a página completa da notícia

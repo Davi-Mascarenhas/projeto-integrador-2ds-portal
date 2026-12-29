@@ -126,7 +126,8 @@ const worker = {
 
     // o servidor coloca o mesmo código nos scripts e na resposta da página
     let politica = "";
-    if (!api && request.method === "GET" && process.env.NODE_ENV !== "development") {
+    const arquivoRobo = url.pathname === "/robots.txt" || url.pathname === "/sitemap.xml";
+    if (!api && !arquivoRobo && request.method === "GET" && process.env.NODE_ENV !== "development") {
       politica = politicaDaPagina();
       const headers = new Headers(request.headers);
       headers.set("content-security-policy", politica);

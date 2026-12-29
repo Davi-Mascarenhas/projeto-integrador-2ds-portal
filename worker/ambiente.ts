@@ -3,6 +3,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 // descreve os recursos disponíveis no servidor
 export type AmbientePortal = {
   AMBIENTE?: "local" | "producao";
+  ENDERECO_PORTAL?: string;
   LIMITE_LOGIN?: {
     limit(opcoes: { key: string }): Promise<{ success: boolean }>;
   };

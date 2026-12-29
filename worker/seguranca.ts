@@ -99,6 +99,8 @@ export function protegerResposta(resposta: Response, url: URL, politica = "") {
   cabecalhos.set("referrer-policy", "strict-origin-when-cross-origin");
   cabecalhos.set("permissions-policy", "camera=(), microphone=(), geolocation=()");
   if (url.protocol === "https:") cabecalhos.set("strict-transport-security", "max-age=31536000");
+  if (/^\/(login|painel)([./]|$)/.test(url.pathname))
+    cabecalhos.set("x-robots-tag", "noindex, nofollow");
   if (politica && cabecalhos.get("content-type")?.startsWith("text/html"))
     cabecalhos.set("content-security-policy", politica);
   if (

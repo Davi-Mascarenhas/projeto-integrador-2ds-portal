@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { cache } from "react";
 import { notFound } from "next/navigation";
 import { DetalheJogo } from "../../../../../componentes/InterclassesPublicos";
+import { metadadosDetalhe, metadadosNaoEncontrado } from "../../../../../lib/endereco-portal";
 import { obterPartida } from "../../../../banco";
 import { carregarPublicacao } from "../../../../pagina-publica";
 
@@ -27,14 +28,15 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   const { campeonato, jogo } = await params;
   const partida = await buscarPartida(campeonato, jogo);
-  if (!partida) return { title: "Página não encontrada | GECEP" };
-  return {
-    title: tituloPartida(partida),
-    description:
+  if (!partida) return metadadosNaoEncontrado;
+  return metadadosDetalhe({
+    titulo: tituloPartida(partida),
+    descricao:
       [partida.campeonatoNome, partida.faseNome, partida.rodada ? `Rodada ${partida.rodada}` : ""]
         .filter(Boolean)
         .join(" · ") || "Participantes, programação, placar e informações públicas da partida.",
-  };
+    caminho: `/eventos/interclasses/${encodeURIComponent(partida.campeonatoSlug || campeonato)}/jogos/${partida.id}`,
+  });
 }
 
 export default async function PaginaJogo({

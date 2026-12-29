@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { cache } from "react";
 import { notFound } from "next/navigation";
 import { DetalheReuniaoPublica } from "../../../componentes/ReunioesPublicas";
+import { metadadosDetalhe, metadadosNaoEncontrado } from "../../../lib/endereco-portal";
 import { obterReuniao } from "../../banco";
 import { carregarPublicacao } from "../../pagina-publica";
 
@@ -16,11 +17,12 @@ export async function generateMetadata({
   params: Promise<{ slug: string }>;
 }): Promise<Metadata> {
   const reuniao = await buscarReuniao((await params).slug);
-  if (!reuniao) return { title: "Página não encontrada | GECEP" };
-  return {
-    title: `${reuniao.item.titulo} | GECEP`,
-    description: reuniao.item.resumo || "Resumo, presenças, ata e documentos públicos da reunião.",
-  };
+  if (!reuniao) return metadadosNaoEncontrado;
+  return metadadosDetalhe({
+    titulo: `${reuniao.item.titulo} | GECEP`,
+    descricao: reuniao.item.resumo || "Resumo, presenças, ata e documentos públicos da reunião.",
+    caminho: `/eventos/reunioes/${encodeURIComponent(reuniao.item.slug)}`,
+  });
 }
 
 type Busca = Record<string, string | string[] | undefined>;
