@@ -8,7 +8,7 @@ import {
   destituirRepresentante,
   diagnosticoRepresentantes,
   listarRepresentantes,
-} from "../../eventos/banco";
+} from "../../eventos/banco/representantes";
 import { exigirAdministradorApi } from "../../lib/autorizacao";
 import { dadosDoCorpo, ErroEventos } from "../../eventos/validacao";
 import { prepararEscrita, prepararLeitura, responderErroEventos } from "../eventos/apoio";

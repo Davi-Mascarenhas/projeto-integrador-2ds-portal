@@ -1,4 +1,4 @@
-import { obterRepresentante } from "../../../eventos/banco";
+import { obterRepresentante } from "../../../eventos/banco/representantes";
 import { identificadorDaRota, prepararLeitura, responderErroEventos } from "../../eventos/apoio";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {

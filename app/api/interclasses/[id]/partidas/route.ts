@@ -1,4 +1,4 @@
-import { listarPartidasCampeonato } from "../../../../eventos/banco";
+import { listarPartidasCampeonato } from "../../../../eventos/banco/partidas";
 import { identificadorDaRota, prepararLeitura, responderErroEventos } from "../../../eventos/apoio";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {

@@ -1,5 +1,5 @@
 import { lerArquivoPublicacao } from "../../../eventos/arquivo-publicacao";
-import { obterReuniao } from "../../../eventos/banco";
+import { obterReuniao } from "../../../eventos/banco/reunioes";
 import { identificadorDaRota, prepararLeitura, responderErroEventos } from "../../eventos/apoio";
 
 export async function GET(request: Request, { params }: { params: Promise<{ id: string }> }) {

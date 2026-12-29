@@ -1,4 +1,4 @@
-import { obterPartida } from "../../../../../eventos/banco";
+import { obterPartida } from "../../../../../eventos/banco/partidas";
 import {
   identificadorDaRota,
   prepararLeitura,

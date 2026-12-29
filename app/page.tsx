@@ -9,7 +9,7 @@ import {
   lerSemInterromper,
   lerUltimoAno,
 } from "./conteudo/consulta-publica";
-import { listarProximosEventos } from "./eventos/banco";
+import { listarProximosEventos } from "./eventos/banco/eventos";
 import { carregarPublicacao, marcarLeitura } from "./eventos/pagina-publica";
 
 // define os dados da tela inicial

@@ -15,7 +15,7 @@ import {
   objetoRecebido,
   validarDocumento,
 } from "../../eventos/validacao";
-import { resolverRegistro, visibilidadeAoSalvar } from "../../eventos/banco";
+import { resolverRegistro, visibilidadeAoSalvar } from "../../eventos/banco/comum";
 import { interpretarComando, type ComandoEscrita } from "./comando";
 
 // prepara as tabelas e protege consultas que incluem rascunhos e dados internos

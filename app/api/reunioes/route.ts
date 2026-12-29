@@ -4,21 +4,23 @@ import {
   arquivarSubentidadeReuniao,
   atualizarDocumentoReuniao,
   atualizarItemReuniao,
-  atualizarPresencaReuniao,
   atualizarReuniao,
-  atualizarStatusPresencasEmMassa,
-  publicarPresencasEmMassa,
   atualizarVotacaoReuniao,
   criarDocumentoReuniao,
   criarItemReuniao,
-  criarPresencaReuniao,
   criarReuniao,
   criarVotacaoReuniao,
-  gerarPresencasDeRepresentantes,
   listarReunioes,
-  obterDocumentoParaSincronizacao,
   obterReuniao,
-} from "../../eventos/banco";
+} from "../../eventos/banco/reunioes";
+import {
+  atualizarPresencaReuniao,
+  atualizarStatusPresencasEmMassa,
+  publicarPresencasEmMassa,
+  criarPresencaReuniao,
+  gerarPresencasDeRepresentantes,
+} from "../../eventos/banco/presencas";
+import { obterDocumentoParaSincronizacao } from "../../eventos/banco/comum";
 import { dadosDoCorpo, ErroEventos, objetoRecebido } from "../../eventos/validacao";
 import {
   areaDoPedido,

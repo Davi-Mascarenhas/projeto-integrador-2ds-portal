@@ -1,34 +1,38 @@
 import {
-  adicionarTurmasCampeonato,
-  trocarTurmasChave,
   arquivarCampeonato,
-  excluirRascunhoComplemento,
   excluirRascunhoCampeonato,
   arquivarAtualizacaoCampeonato,
   arquivarDocumentoCampeonato,
   arquivarFaseCampeonato,
-  arquivarParticipanteCampeonato,
-  arquivarPartidaCampeonato,
   atualizarCampeonato,
   atualizarAtualizacaoCampeonato,
   atualizarDocumentoCampeonato,
   atualizarFaseCampeonato,
-  atualizarParticipanteCampeonato,
-  atualizarPartidaCampeonato,
-  atualizarJogoPublicado,
   criarAtualizacaoCampeonato,
   criarCampeonato,
   criarDocumentoCampeonato,
   criarFaseCampeonato,
-  criarParticipanteCampeonato,
-  criarPartidaCampeonato,
-  definirCampeaoCampeonato,
-  gerarChaveCampeonato,
   listarCampeonatos,
   obterCampeonato,
-  obterDocumentoParaSincronizacao,
+} from "../../eventos/banco/campeonatos";
+import {
+  adicionarTurmasCampeonato,
+  trocarTurmasChave,
+  arquivarParticipanteCampeonato,
+  atualizarParticipanteCampeonato,
+  criarParticipanteCampeonato,
+} from "../../eventos/banco/participantes";
+import { arquivarPartidaCampeonato, criarPartidaCampeonato } from "../../eventos/banco/partidas";
+import {
+  atualizarPartidaCampeonato,
+  atualizarJogoPublicado,
   registrarResultadoPartida,
-} from "../../eventos/banco";
+} from "../../eventos/banco/resultados";
+import { definirCampeaoCampeonato, gerarChaveCampeonato } from "../../eventos/banco/chaves";
+import {
+  excluirRascunhoComplemento,
+  obterDocumentoParaSincronizacao,
+} from "../../eventos/banco/comum";
 import { booleano, dadosDoCorpo, ErroEventos, objetoRecebido } from "../../eventos/validacao";
 import {
   edicaoDoCorpo,
