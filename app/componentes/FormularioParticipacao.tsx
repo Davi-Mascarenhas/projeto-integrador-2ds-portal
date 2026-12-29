@@ -284,6 +284,14 @@ export default function FormularioParticipacao() {
         Não preencha este campo
         <input type="text" name="site" tabIndex={-1} autoComplete="off" />
       </label>
+      {/* abre em outra aba para não perder o que já foi escrito */}
+      <p className="aviso-anonimato">
+        As mensagens ficam arquivadas e não são apagadas. Em caso urgente ou de risco, fale direto
+        com um adulto de confiança no colégio.{" "}
+        <a className="link-seta" href="/privacidade" target="_blank" rel="noreferrer">
+          Leia sobre privacidade (abre em outra aba)
+        </a>
+      </p>
       {/* botão de envio */}
       <button type="submit" disabled={envioDesativado}>
         {enviando ? "Enviando..." : carregando ? "Aguarde..." : "Enviar participação"}
@@ -291,7 +299,9 @@ export default function FormularioParticipacao() {
       {/* confirmação com protocolo */}
       {protocolo && (
         <p className="confirmacao-formulario" role="status">
-          Mensagem enviada. Guarde o protocolo <strong>{protocolo}</strong>.
+          Mensagem enviada. Guarde o protocolo <strong>{protocolo}</strong>. Para falar sobre esta
+          mensagem, informe esse número à gestão do GECEP. O site não tem consulta de protocolo. Se
+          você não se identificou, quem receber o protocolo saberá que a mensagem é sua.
         </p>
       )}
       {/* mensagem de erro */}

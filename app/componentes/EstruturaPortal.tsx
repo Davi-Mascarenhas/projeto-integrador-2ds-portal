@@ -440,6 +440,7 @@ export default function EstruturaPortal({
             </a>
             <Link prefetch={false} href="/sugestoes">Envie uma sugestão</Link>
             <Link prefetch={false} href="/contato">Fale com o GECEP</Link>
+            <Link prefetch={false} href="/privacidade">Privacidade</Link>
             <Link prefetch={false} href="/painel">Painel da gestão</Link>
           </div>
         </div>

@@ -117,7 +117,7 @@ export default async function PaginaGestao() {
           <span className="rotulo-secao">FALE COM A GESTÃO</span>
           <h2>Tem uma demanda para uma área específica?</h2>
           <p>
-            Use o canal de participação para registrar a mensagem e permitir seu acompanhamento.
+            Use o formulário de participação para enviar sua mensagem à gestão.
           </p>
         </div>
         <Link className="botao-primario" href="/sugestoes">

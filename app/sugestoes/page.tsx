@@ -54,8 +54,8 @@ export default function PaginaSugestoes() {
             <strong>Privacidade</strong>
             <p>
               Ao preservar sua identidade, nome, turma e contato não serão enviados. Sua sugestão
-              será considerada, mas não poderemos enviar uma resposta. Evite escrever dados pessoais
-              na mensagem.
+              será considerada, mas não poderemos enviar uma resposta. O próprio texto pode mostrar
+              quem você é. Evite escrever dados pessoais na mensagem.
             </p>
           </div>
         </div>

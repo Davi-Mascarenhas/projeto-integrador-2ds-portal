@@ -3,6 +3,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFile, readdir } from "node:fs/promises";
+import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
+
+// lê só o texto que a pessoa vê no miolo ou no rodapé da página
+function textoVisivel(html, etiqueta) {
+  const trecho = html.match(new RegExp(`<${etiqueta}[\\s>][\\s\\S]*</${etiqueta}>`))?.[0] ?? "";
+  return trecho
+    .replace(/<!--[\s\S]*?-->/g, "")
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ");
+}
 
 test("mensagens começam pelas novas e podem ser filtradas sem permitir exclusão", async () => {
   const sqlite = new DatabaseSync(":memory:");
@@ -181,5 +191,127 @@ test("mensagens começam pelas novas e podem ser filtradas sem permitir exclusã
     await chamar("/api/mensagens?id=1", { method: "DELETE", autenticado: false, esperado: 401 });
   } finally {
     sqlite.close();
+  }
+});
+
+test("a página de privacidade abre pelo rodapé e antes do envio", async () => {
+  const portal = await abrirPortalMemoria();
+  try {
+    const visitante = new Map();
+    for (const caminho of ["/", "/sugestoes"]) {
+      const html = await (await portal.chamar(caminho, { jar: visitante })).text();
+      assert.match(html.match(/<footer[\s\S]*<\/footer>/)[0], /href="\/privacidade"/, caminho);
+    }
+    const sugestoes = await (await portal.chamar("/sugestoes", { jar: visitante })).text();
+    const formulario = sugestoes.match(/<form class="formulario-participacao"[\s\S]*?<\/form>/)[0];
+    const aviso = formulario.indexOf('href="/privacidade"');
+    assert.ok(aviso > 0 && aviso < formulario.indexOf('type="submit"'));
+    assert.match(textoVisivel(sugestoes, "main"), /adulto de confiança no colégio/);
+
+    const pagina = await (await portal.chamar("/privacidade", { jar: visitante })).text();
+    assert.match(pagina, /<h1[^>]*>Privacidade<\/h1>/);
+    // sem responsável definido a pessoa é levada aos canais da gestão
+    const { informacoesPrivacidade } = await import("../app/conteudo/privacidade.ts");
+    const texto = textoVisivel(pagina, "main");
+    for (const [rotulo, valor] of [
+      ["Responsável pelos dados:", informacoesPrivacidade.responsavel],
+      ["Contato:", informacoesPrivacidade.contato],
+    ])
+      assert.equal(texto.includes(rotulo), Boolean(valor));
+    assert.match(pagina.match(/<main[\s\S]*<\/main>/)[0], /href="\/contato"/);
+    assert.match(texto, /gestão do GECEP/);
+    assert.match(texto, /adulto de confiança no colégio/);
+  } finally {
+    await portal.fechar();
+  }
+});
+
+test("o texto de privacidade corresponde ao que o portal guarda", async () => {
+  const portal = await abrirPortalMemoria();
+  try {
+    const visitante = new Map();
+    const texto = textoVisivel(
+      await (await portal.chamar("/privacidade", { jar: visitante })).text(),
+      "main",
+    );
+
+    // as mensagens só são arquivadas e o texto não pode prometer outra coisa
+    assert.match(texto, /mensagens são arquivadas e não são apagadas/);
+    assert.doesNotMatch(texto, /(será|serão|podemos|vamos) (apagar|apagad|excluir|excluíd)/i);
+    assert.doesNotMatch(texto, /LGPD|base legal|garantimos/i);
+
+    // o modo anônimo descarta os campos mesmo quando eles chegam ao servidor
+    assert.match(texto, /próprio texto pode mostrar quem você é/);
+    const envio = await portal.chamar("/api/mensagens", {
+      method: "POST",
+      jar: visitante,
+      esperado: 201,
+      corpo: {
+        nome: "Pessoa fictícia",
+        turma: "2A",
+        assunto: "Sugestão",
+        titulo: "Título fictício",
+        mensagem: "Texto fictício para o teste",
+        tipoContato: "email",
+        contato: "ficticio@example.test",
+        anonimo: true,
+      },
+    });
+    const salva = portal.sqlite
+      .prepare("SELECT nome, turma, tipo_contato, contato, mensagem FROM mensagens")
+      .get();
+    assert.deepEqual(
+      { ...salva },
+      {
+        nome: "",
+        turma: "",
+        tipo_contato: null,
+        contato: null,
+        mensagem: "Texto fictício para o teste",
+      },
+    );
+
+    // os prazos escritos na página são os dos cookies
+    const cookieDe = (resposta, nome) =>
+      resposta.headers.getSetCookie().find((item) => item.startsWith(`${nome}=`));
+    assert.match(cookieDe(envio, "gecep_navegador"), /Max-Age=31536000/);
+    assert.match(texto, /gecep_navegador[^.]*\.[^.]*\. Vale por um ano/);
+    const entrada = await portal.chamar("/api/login", {
+      method: "POST",
+      jar: new Map(),
+      esperado: 303,
+      formulario: { login: "admin", senha: portal.senhaAdmin, geral: "1", returnTo: "/painel" },
+    });
+    assert.match(cookieDe(entrada, "gecep_sessao"), /Max-Age=28800/);
+    assert.match(texto, /gecep_sessao[^.]*\. Vale por até oito horas/);
+
+    // os cargos citados são os que leem as mensagens sem uma liberação extra
+    const { cargosPainel, podeAcessar } = await import("../app/lib/cargos.ts");
+    assert.deepEqual(
+      cargosPainel.filter(({ chave }) => podeAcessar(chave, "mensagens")).map(({ chave }) => chave),
+      ["geral", "presidente", "vice-presidente", "comunicacao"],
+    );
+    assert.match(
+      texto,
+      /administração geral do portal, a presidência, a vice-presidência e a diretoria de comunicação/,
+    );
+  } finally {
+    await portal.fechar();
+  }
+});
+
+test("o protocolo é levado à gestão e nenhuma página promete consulta pelo site", async () => {
+  const fonte = await readFile("app/componentes/FormularioParticipacao.tsx", "utf8");
+  const confirmacao = fonte.match(/className="confirmacao-formulario"[\s\S]*?<\/p>/)[0];
+  assert.match(confirmacao, /\{protocolo\}/);
+  assert.match(confirmacao, /informe\s+esse\s+número\s+à\s+gestão/);
+  assert.match(confirmacao, /não\s+tem\s+consulta\s+de\s+protocolo/);
+
+  const portal = await abrirPortalMemoria();
+  try {
+    const gestao = await (await portal.chamar("/gestao", { jar: new Map() })).text();
+    assert.doesNotMatch(textoVisivel(gestao, "main"), /permitir seu acompanhamento/);
+  } finally {
+    await portal.fechar();
   }
 });
