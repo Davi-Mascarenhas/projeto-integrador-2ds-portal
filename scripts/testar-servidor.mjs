@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { randomBytes } from "node:crypto";
 import { spawn } from "node:child_process";
+import { stripVTControlCharacters } from "node:util";
 import { anoVigente } from "../tests/apoio/relogio.mjs";
 
 // guarda o endereço usado pelos testes
@@ -323,7 +324,7 @@ async function testarLimitesNavegador(cookieAdministrador, senha) {
 
 // devolve as últimas linhas úteis do registro sem expor senhas ou segredos
 function resumirRegistro(texto) {
-  const limpas = texto
+  const limpas = stripVTControlCharacters(texto)
     .replace(/\r/g, "")
     .split("\n")
     .map((linha) => linha.trimEnd())
@@ -353,7 +354,7 @@ async function esperarServidor() {
       );
     }
     // espera a porta do nosso processo para nunca usar outro site que já esteja aberto
-    if (!registro.includes("Local:")) {
+    if (!stripVTControlCharacters(registro).includes("Local:")) {
       await new Promise((resolver) => setTimeout(resolver, 250));
       continue;
     }
