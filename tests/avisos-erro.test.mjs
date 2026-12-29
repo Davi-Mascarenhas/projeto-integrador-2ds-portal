@@ -260,15 +260,3 @@ test("as telas usam a mesma requisição e não mostram a mensagem do navegador"
     }
   }
 });
-
-test("a reunião só abre para edição com o detalhe carregado", async () => {
-  const fonte = await readFile("app/componentes/PainelReunioes.tsx", "utf8");
-  assert.doesNotMatch(fonte, /\.catch\(\(\) => \(\{ item \}\)\)/);
-});
-
-test("toda saída do painel continua possível com um envio sem resposta", async () => {
-  const fonte = await readFile("app/componentes/useSaidaPainel.ts", "utf8");
-  assert.match(fonte, /protegerSaida/);
-  assert.doesNotMatch(fonte, /confirmarSaida\(/);
-  assert.equal(fonte.match(/await confirmarSaidaDoPainel\(\)/g)?.length, 3);
-});

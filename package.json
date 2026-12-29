@@ -14,9 +14,10 @@
     "test": "npm run build && node --import ./scripts/registrar-typescript-testes.mjs --test tests/*.test.mjs",
     "test:local": "node scripts/testar-servidor.mjs",
     "test:start": "npm run build && node scripts/testar-servidor.mjs --start",
+    "test:telas": "node scripts/testar-telas.mjs",
     "lint": "eslint . --ignore-pattern dist --ignore-pattern .next --ignore-pattern .wrangler --max-warnings=0",
     "typecheck": "tsc --noEmit",
-    "verificar": "npm run lint && npm run typecheck && npm test && npm run test:local && node scripts/testar-servidor.mjs --start && npm audit --audit-level=high",
+    "verificar": "npm run lint && npm run typecheck && npm test && npm run test:local && node scripts/testar-servidor.mjs --start && npm run test:telas && npm audit --audit-level=high",
     "db:copiar": "node scripts/copiar-banco.mjs",
     "db:restaurar": "node scripts/restaurar-banco.mjs",
     "db:generate": "node scripts/comando-local.mjs drizzle-kit generate",
@@ -32,7 +33,9 @@
     "react-dom": "19.3.1"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@cloudflare/vite-plugin": "1.72.3",
+    "@playwright/test": "1.66.1",
     "@tailwindcss/postcss": "4.3.5",
     "@types/node": "22.20.8",
     "@types/react": "19.3.4",

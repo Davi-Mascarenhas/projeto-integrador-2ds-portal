@@ -70,32 +70,32 @@ export default async function PaginaEstatuto() {
           </div>
           <div className="grade-topicos-estatuto">
             <article>
-              <span>I</span>
+              <span aria-hidden="true">I</span>
               <h3>Identidade e objetivos</h3>
               <p>Natureza da entidade, sede, duração, finalidades e princípios.</p>
             </article>
             <article>
-              <span>II</span>
+              <span aria-hidden="true">II</span>
               <h3>Estudantes e participação</h3>
               <p>Condições de participação, direitos, deveres e representação.</p>
             </article>
             <article>
-              <span>III</span>
+              <span aria-hidden="true">III</span>
               <h3>Órgãos do GECEP</h3>
               <p>Assembleia, diretoria, conselhos e suas responsabilidades.</p>
             </article>
             <article>
-              <span>IV</span>
+              <span aria-hidden="true">IV</span>
               <h3>Eleições e mandatos</h3>
               <p>Regras para escolha da gestão e processos relacionados.</p>
             </article>
             <article>
-              <span>V</span>
+              <span aria-hidden="true">V</span>
               <h3>Patrimônio e finanças</h3>
               <p>Uso de recursos, responsabilidade e prestação de contas.</p>
             </article>
             <article>
-              <span>VI</span>
+              <span aria-hidden="true">VI</span>
               <h3>Disposições finais</h3>
               <p>Alterações do Estatuto, casos omissos e vigência.</p>
             </article>

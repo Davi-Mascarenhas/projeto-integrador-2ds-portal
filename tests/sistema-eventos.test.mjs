@@ -618,7 +618,7 @@ test("a chave espelhada recupera o alinhamento de fases puladas sem mexer nos jo
   assert.deepEqual(fases, original);
 });
 
-test("possui as páginas públicas e navegação acessível do sistema", async () => {
+test("possui as páginas públicas do sistema e suas partes principais", async () => {
   const rotas = [
     "app/eventos/page.tsx",
     "app/eventos/internos/page.tsx",
@@ -633,31 +633,12 @@ test("possui as páginas públicas e navegação acessível do sistema", async (
   for (const rota of rotas)
     assert.ok((await stat(path.join(raiz, rota))).isFile(), `${rota} deve existir`);
 
-  const [menu, chavePublica, reunioes, representantes, estilos] = await Promise.all([
-    readFile("app/componentes/EstruturaPortal.tsx", "utf8"),
+  const [chavePublica, reunioes, representantes, estilos] = await Promise.all([
     readFile("app/componentes/InterclassesPublicos.tsx", "utf8"),
     readFile("app/componentes/ReunioesPublicas.tsx", "utf8"),
     readFile("app/componentes/RepresentantesPublicos.tsx", "utf8"),
     readFile("app/eventos.css", "utf8"),
   ]);
-
-  assert.match(menu, /nome:\s*["']Eventos["']/);
-  for (const item of [
-    "Visão geral",
-    "Eventos internos",
-    "Interclasses",
-    "Reuniões e atas",
-    "Representantes",
-  ]) {
-    assert.ok(menu.includes(item), `${item} deve estar na navegação`);
-  }
-  assert.match(menu, /onPointerEnter=/);
-  assert.match(menu, /pointerType\s*===\s*["']mouse["']/);
-  assert.match(menu, /onFocus=/);
-  assert.match(menu, /onClick=/);
-  assert.match(menu, /evento\.key\s*===\s*["']Escape["']/);
-  assert.match(menu, /aria-expanded=/);
-  assert.match(menu, /aria-controls=/);
 
   assert.match(chavePublica, /aria-label=/);
   assert.match(chavePublica, /avanç/i);
@@ -668,47 +649,6 @@ test("possui as páginas públicas e navegação acessível do sistema", async (
   assert.match(estilos, /@media\s*\(max-width:/);
   assert.match(estilos, /overflow-x:\s*auto/);
   assert.match(estilos, /:focus-visible/);
-});
-
-test("as coleções públicas priorizam conteúdo antes do arquivo de filtros", async () => {
-  const [eventos, interclasses, reunioes, estilos] = await Promise.all([
-    readFile("app/componentes/EventosInternosPublicos.tsx", "utf8"),
-    readFile("app/componentes/InterclassesPublicos.tsx", "utf8"),
-    readFile("app/componentes/ReunioesPublicas.tsx", "utf8"),
-    readFile("app/eventos.css", "utf8"),
-  ]);
-
-  for (const [fonte, secoes, acao] of [
-    [
-      eventos,
-      ["Acontecendo agora", "Próximos eventos", "Eventos recentes"],
-      "Procurar outro evento",
-    ],
-    [
-      interclasses,
-      [
-        "Interclasses acontecendo agora",
-        "Próximos interclasses",
-        "Últimos resultados",
-        "Campeonatos encerrados",
-      ],
-      "Procurar campeonato",
-    ],
-    [
-      reunioes,
-      ["Últimas reuniões", "Próximas reuniões", "Reuniões internas do GECEP"],
-      "Procurar reunião ou ata",
-    ],
-  ]) {
-    for (const secao of secoes) assert.ok(fonte.includes(secao), `${secao} deve ser exibida.`);
-    assert.ok(fonte.includes(acao), `${acao} deve abrir o arquivo da coleção.`);
-    assert.ok(
-      fonte.indexOf(secoes.at(-1)) < fonte.indexOf("filtros-eventos"),
-      "As seções de conteúdo devem aparecer antes dos filtros.",
-    );
-    assert.match(fonte, /aria-expanded=/);
-    assert.match(fonte, /limite=3/);
-  }
   assert.match(estilos, /arquivo-colecao/);
   assert.match(estilos, /cartao-resultado-recente/);
 });

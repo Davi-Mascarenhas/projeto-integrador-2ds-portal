@@ -388,23 +388,9 @@ test("a correção dos tipos antigos respeita o que o painel já editou", async 
   sqlite.close();
 });
 
-// verifica a página e os itens de navegação do mapa
-test("possui página pública, Notícias e menu Mais acessível", async () => {
-  // lê os arquivos usados pela página e pelo menu
-  const [pagina, menu, estilos] = await Promise.all([
-    readFile(path.join(raiz, "app/mapa-do-colegio/page.tsx"), "utf8"),
-    readFile(path.join(raiz, "app/componentes/EstruturaPortal.tsx"), "utf8"),
-    readFile(path.join(raiz, "app/estilos/base.css"), "utf8"),
-  ]);
-
-  assert.match(pagina, /title:\s*["']Mapa do Colégio \| GECEP["']/);
-  assert.match(pagina, /MapaColegioInterativo/);
-  assert.match(menu, /nome:\s*["']Notícias["']\s*,\s*destino:\s*["']\/noticias["']/);
-  assert.match(menu, /nome:\s*["']Mais["']/);
-  assert.match(menu, /nome:\s*["']Mapa do Colégio["'][\s\S]*destino:\s*["']\/mapa-do-colegio["']/);
-  assert.match(menu, /aria-expanded=/);
-  assert.match(menu, /aria-controls=/);
-  assert.match(menu, /onFocus=/);
+// verifica o espaço reservado para o botão do submenu
+test("o botão do submenu tem coluna própria e não gira ao abrir", async () => {
+  const estilos = await readFile(path.join(raiz, "app/estilos/base.css"), "utf8");
   assert.match(
     estilos,
     /\.item-menu-tem-submenu\s*\{[^}]*display:\s*grid[^}]*grid-template-columns:/s,

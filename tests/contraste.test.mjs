@@ -313,6 +313,19 @@ test("parágrafos em seção cinza, números de valores e editor de chaves ating
     );
   }
 
+  // legenda da logo em O GECEP e ajuda dos filtros de representantes sobre o fundo azulado
+  const regrasEventos = extrairRegras(lerCss("app/eventos.css"));
+  for (const [regras, seletor] of [
+    [regrasBase, ".quadro-logo-interno small"],
+    [regrasEventos, ".filtros-representantes .ajuda-busca"],
+  ]) {
+    const cor = lerCor(regras, seletor);
+    assert.ok(
+      razaoContraste(cor, "#eef4f6") >= 4.5,
+      `${seletor} (${cor}) sobre #eef4f6 deve ter >= 4,5:1`,
+    );
+  }
+
   // .grade-valores article > span sobre fundo branco (Transparência e O GECEP)
   const corValorSpan = lerCor(regrasBase, ".grade-valores article > span");
   assert.ok(

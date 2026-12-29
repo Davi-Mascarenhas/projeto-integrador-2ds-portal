@@ -36,10 +36,10 @@ export async function comRelogio(instanteISO, tarefa) {
   }
 }
 
-export function anoVigente() {
+export function anoVigente(instante = new Date()) {
   return Number(
     new Intl.DateTimeFormat("en-CA", { year: "numeric", timeZone: "America/Sao_Paulo" }).format(
-      new Date(),
+      instante,
     ),
   );
 }

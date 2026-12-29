@@ -73,7 +73,7 @@ export default async function PaginaGestao() {
           {/* cria um cartão para cada área */}
           {areas.map(([titulo, texto], indice) => (
             <article key={titulo}>
-              <span>{String(indice + 1).padStart(2, "0")}</span>
+              <span aria-hidden="true">{String(indice + 1).padStart(2, "0")}</span>
               <h3>{titulo}</h3>
               <p>{texto}</p>
             </article>

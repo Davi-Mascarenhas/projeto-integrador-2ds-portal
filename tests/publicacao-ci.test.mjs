@@ -243,7 +243,17 @@ test("workflow de verificação tem YAML válido, permissões mínimas e ações
 
   // partes paralelas com tempo máximo, cache do npm e ações fixadas por SHA
   const jobs = Object.values(fluxo.jobs);
-  assert.ok(jobs.length >= 4, "workflow deve separar a verificação em 4 partes paralelas");
+  // a entrega na main espera por estes nomes
+  assert.deepEqual(
+    jobs.map((job) => job.name),
+    [
+      "Lint, tipos e licenças",
+      "Testes automatizados",
+      "Servidor local (dev e start)",
+      "Pacote de produção e dependências",
+      "Testes das telas",
+    ],
+  );
 
   const comandos = [];
   for (const job of jobs) {
@@ -283,6 +293,8 @@ test("workflow de verificação tem YAML válido, permissões mínimas e ações
     "npm test",
     "npm run test:local",
     "npm run test:start",
+    "npx playwright install --with-deps chromium",
+    "npm run test:telas",
     "npm run deploy:verificar",
     "npm audit --audit-level=high",
     "scripts/listar-licencas.mjs --conferir",

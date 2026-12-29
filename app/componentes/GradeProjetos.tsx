@@ -95,7 +95,7 @@ export default function GradeProjetos({
             key={`${projeto.titulo}-${projeto.id ?? indice}`}
           >
             <div className="topo-projeto">
-              <span>{String(indice + 1).padStart(2, "0")}</span>
+              <span aria-hidden="true">{String(indice + 1).padStart(2, "0")}</span>
               <small>{projeto.estado}</small>
             </div>
             <b>{projeto.categoria}</b>

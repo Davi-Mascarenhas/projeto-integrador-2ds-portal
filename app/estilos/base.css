@@ -913,7 +913,7 @@ a {
 
 .quadro-logo-interno small {
   margin-top: 18px;
-  color: #687980;
+  color: var(--texto-suave);
   text-align: center;
   line-height: 1.5;
 }

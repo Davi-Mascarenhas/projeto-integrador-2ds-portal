@@ -22,7 +22,7 @@ Antes de divulgar o portal, a gestão e a direção do colégio precisam decidir
 npm ci
 ```
 
-3. Rode a verificação completa e a simulação local de publicação (nada é enviado à Cloudflare):
+3. Rode a verificação completa e a simulação local de publicação (nada é enviado à Cloudflare). Na primeira vez, instale antes o navegador dos testes com `npx playwright install chromium`:
 
 ```bash
 npm run verificar

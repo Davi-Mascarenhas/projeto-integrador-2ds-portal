@@ -47,16 +47,16 @@ A lista abaixo é gerada automaticamente a partir do `package-lock.json` para pr
 
 <!-- inicio-lista-licencas -->
 
-Total de pacotes únicos no `package-lock.json`: **703**.
+Total de pacotes únicos no `package-lock.json`: **707**.
 
 ### Resumo por licença
 
 | Licença | Pacotes |
 |---|---:|
 | MIT | 556 |
-| Apache-2.0 | 58 |
+| Apache-2.0 | 61 |
 | LGPL-3.0-or-later | 20 |
-| MPL-2.0 | 16 |
+| MPL-2.0 | 17 |
 | ISC | 15 |
 | BSD-2-Clause | 10 |
 | Apache-2.0 AND LGPL-3.0-or-later | 6 |
@@ -74,6 +74,7 @@ Total de pacotes únicos no `package-lock.json`: **703**.
 | Pacote | Versão | Licença | Uso |
 |---|---|---|---|
 | `@alloc/quick-lru` | 5.3.0 | MIT | desenvolvimento |
+| `@axe-core/playwright` | 4.14.1 | MPL-2.0 | desenvolvimento |
 | `@babel/code-frame` | 7.29.20 | MIT | desenvolvimento |
 | `@babel/compat-data` | 7.29.17 | MIT | desenvolvimento |
 | `@babel/core` | 7.29.20 | MIT | desenvolvimento |
@@ -263,6 +264,7 @@ Total de pacotes únicos no `package-lock.json`: **703**.
 | `@nodelib/fs.walk` | 1.2.8 | MIT | desenvolvimento |
 | `@nolyfill/is-core-module` | 1.0.39 | MIT | desenvolvimento |
 | `@oxc-project/types` | 0.163.0 | MIT | desenvolvimento |
+| `@playwright/test` | 1.66.1 | Apache-2.0 | produção |
 | `@poppinss/colors` | 4.1.6 | MIT | desenvolvimento |
 | `@poppinss/dumper` | 0.6.5 | MIT | desenvolvimento |
 | `@poppinss/exception` | 1.2.3 | MIT | desenvolvimento |
@@ -656,6 +658,8 @@ Total de pacotes únicos no `package-lock.json`: **703**.
 | `picocolors` | 1.1.1 | ISC | produção |
 | `picomatch` | 2.3.2 | MIT | desenvolvimento |
 | `picomatch` | 4.0.7 | MIT | desenvolvimento |
+| `playwright` | 1.66.1 | Apache-2.0 | produção |
+| `playwright-core` | 1.66.1 | Apache-2.0 | produção |
 | `possible-typed-array-names` | 1.1.0 | MIT | desenvolvimento |
 | `postcss` | 8.5.23 | MIT | produção |
 | `postcss` | 8.5.35 | MIT | desenvolvimento |

@@ -1,88 +1,27 @@
 import assert from "node:assert/strict";
-import { cp, mkdir, mkdtemp, readFile, rename, rm, symlink, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
-import { randomBytes } from "node:crypto";
-import { spawn } from "node:child_process";
-import { stripVTControlCharacters } from "node:util";
+import { join } from "node:path";
 import { anoVigente } from "../tests/apoio/relogio.mjs";
+import { abrirServidorTeste } from "./lib/servidor-teste.mjs";
 
 // guarda o endereço usado pelos testes
 const testarStart = process.argv.includes("--start");
-const portaTeste = process.env.GECEP_TEST_PORT || (testarStart ? "4173" : "5173");
-const endereco = `http://127.0.0.1:${portaTeste}`;
-// usa uma cópia pequena e descartável sem os dados nem as senhas do site
-const pasta = await mkdtemp(join(tmpdir(), "gecep-teste-"));
-const loginTeste = "gestaoteste";
-const senhaTeste = randomBytes(24).toString("hex");
 // a carga inicial do mapa é de 2026 e precisa ser conferida naquele ano
 const instanteDoMapa =
   anoVigente() === 2026 ? new Date().toISOString() : "2026-12-28T12:00:00-03:00";
-try {
-  const itens = [
-    "app",
-    "db",
-    "drizzle",
-    "public",
-    "scripts",
-    "worker",
-    "package.json",
-    "vite.config.ts",
-    "next.config.ts",
-    "postcss.config.mjs",
-    "tsconfig.json",
-    "wrangler.jsonc",
-  ];
-  if (testarStart) itens.push("dist", ".wrangler/deploy/config.json");
-  for (const item of itens) await cp(item, join(pasta, item), { recursive: true });
-  await prepararRelogio();
-  await symlink(resolve("node_modules"), join(pasta, "node_modules"), "junction");
-  await writeFile(
-    join(pasta, ".dev.vars"),
-    [
-      `ADMIN_LOGIN=${loginTeste}`,
-      `ADMIN_PASSWORD=${senhaTeste}`,
-      `SESSION_SECRET=${randomBytes(32).toString("hex")}`,
-    ].join("\n"),
-    { mode: 0o600 },
-  );
-} catch (erro) {
-  await rm(pasta, { recursive: true, force: true });
-  throw erro;
-}
-
-// inicia o servidor local
-const servidor = spawn(
-  process.execPath,
-  [
-    "scripts/comando-local.mjs",
-    testarStart ? "start" : "vite",
-    "--port",
-    portaTeste,
-    "--strictPort",
-  ],
-  {
-    cwd: pasta,
-    env: process.env,
-    stdio: ["ignore", "pipe", "pipe"],
-  },
-);
-
-// guarda as mensagens do servidor
-let registro = "";
-// recebe as mensagens normais do servidor
-servidor.stdout.on("data", (parte) => {
-  registro += parte.toString();
+// usa uma cópia pequena e descartável sem os dados nem as senhas do site
+const servidor = await abrirServidorTeste({
+  compilado: testarStart,
+  porta: process.env.GECEP_TEST_PORT || (testarStart ? "4173" : "5173"),
+  instante: instanteDoMapa,
 });
-// recebe as mensagens de erro do servidor
-servidor.stderr.on("data", (parte) => {
-  registro += parte.toString();
-});
+const { endereco, pasta, login: loginTeste, senha: senhaTeste } = servidor;
 
 // executa a sequência completa de testes
 try {
   // espera o servidor ficar disponível
-  await esperarServidor();
+  await servidor.esperar();
 
   // verifica a tela inicial
   const inicio = await fetch(`${endereco}/`);
@@ -164,38 +103,11 @@ try {
   console.log("Servidor local, banco, login, mapa, eventos, painel, CRUD e arquivos: OK");
 } catch (erro) {
   // mostra o registro quando algum teste falha
-  console.error(registro);
+  console.error(servidor.registro());
   throw erro;
 } finally {
   // encerra o servidor mesmo após uma falha
-  await encerrarServidor();
-  await rm(pasta, { recursive: true, force: true });
-}
-
-// troca a entrada só na cópia descartável para o servidor aceitar outra data
-async function prepararRelogio() {
-  const entrada = join(pasta, testarStart ? "dist/server/index.js" : "worker/index.ts");
-  const original = testarStart ? "portal-original.js" : "portal-original.ts";
-  await rename(entrada, join(entrada, "..", original));
-  await cp("tests/apoio/relogio.mjs", join(entrada, "../relogio.mjs"));
-  await writeFile(
-    entrada,
-    `import { acertarRelogio } from "./relogio.mjs";
-import portal from "./${original}";
-let acertado = false;
-export default {
-  fetch(request, env, ctx) {
-    // a hospedagem só informa a hora depois que chega um pedido
-    if (!acertado) acertarRelogio("${instanteDoMapa}");
-    acertado = true;
-    const url = new URL(request.url);
-    if (url.pathname !== "/relogio-de-teste") return portal.fetch(request, env, ctx);
-    acertarRelogio(url.searchParams.get("agora"));
-    return new Response(new Date().toISOString());
-  },
-};
-`,
-  );
+  await servidor.encerrar();
 }
 
 // garante que /@fs/ recuse arquivos sensíveis do projeto e arquivos externos
@@ -376,78 +288,6 @@ async function testarLimitesNavegador(cookieAdministrador, senha) {
   });
   assert.match(bloqueioLogin.headers.get("location"), /erro=limite/);
   assert.ok(!bloqueioLogin.headers.getSetCookie().some((item) => item.startsWith("gecep_sessao=")));
-}
-
-// devolve as últimas linhas úteis do registro sem expor senhas ou segredos
-function resumirRegistro(texto) {
-  const limpas = stripVTControlCharacters(texto)
-    .replace(/\r/g, "")
-    .split("\n")
-    .map((linha) => linha.trimEnd())
-    .filter(Boolean)
-    .slice(-12)
-    .map((linha) =>
-      linha
-        .replace(
-          /\b(ADMIN_PASSWORD|SESSION_SECRET|gecep_sessao|cookie|authorization)\s*[:=]\s*[^\s;]+/gi,
-          "$1=[oculto]",
-        )
-        .replaceAll(senhaTeste, "[oculto]"),
-    );
-  return limpas.length ? limpas.join("\n") : "(sem saída do servidor)";
-}
-
-// espera o servidor responder
-async function esperarServidor() {
-  const prazoFinal = Date.now() + 60_000;
-  let ultimoMotivo = "o endereço local ainda não apareceu";
-  // tenta acessar o servidor dentro do prazo total sem atrasar máquinas rápidas
-  while (Date.now() < prazoFinal) {
-    // encerra imediatamente quando o processo já falhou
-    if (servidor.exitCode !== null) {
-      throw new Error(
-        `O servidor foi encerrado antes de iniciar (código ${servidor.exitCode}).\nÚltimas linhas do registro:\n${resumirRegistro(registro)}`,
-      );
-    }
-    // espera a porta do nosso processo para nunca usar outro site que já esteja aberto
-    if (!stripVTControlCharacters(registro).includes("Local:")) {
-      await new Promise((resolver) => setTimeout(resolver, 250));
-      continue;
-    }
-    const restante = prazoFinal - Date.now();
-    if (restante <= 0) break;
-    try {
-      const resposta = await fetch(`${endereco}/`, {
-        signal: AbortSignal.timeout(Math.min(10_000, restante)),
-      });
-      if (resposta.ok) return;
-      ultimoMotivo = `HTTP ${resposta.status}`;
-    } catch (erro) {
-      ultimoMotivo = erro instanceof Error ? erro.message : String(erro);
-    }
-    if (servidor.exitCode !== null) {
-      throw new Error(
-        `O servidor foi encerrado antes de iniciar (código ${servidor.exitCode}).\nÚltimas linhas do registro:\n${resumirRegistro(registro)}`,
-      );
-    }
-    // cria um pequeno intervalo entre tentativas
-    await new Promise((resolver) => setTimeout(resolver, 250));
-  }
-  throw new Error(
-    `O servidor local não respondeu dentro do tempo esperado (${ultimoMotivo}).\nÚltimas linhas do registro:\n${resumirRegistro(registro)}`,
-  );
-}
-
-// encerra o servidor iniciado pelo teste
-async function encerrarServidor() {
-  // ignora quando o servidor já terminou
-  if (servidor.exitCode !== null) return;
-  servidor.kill("SIGTERM");
-  // espera o encerramento ou o limite de tempo
-  await Promise.race([
-    new Promise((resolver) => servidor.once("exit", resolver)),
-    new Promise((resolver) => setTimeout(resolver, 3000)),
-  ]);
 }
 
 // testa os dados públicos e as proteções do mapa
