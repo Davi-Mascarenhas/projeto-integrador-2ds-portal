@@ -742,7 +742,7 @@ test("a falha no meio da rota deixa a ação em conferência", async (t) => {
   );
 });
 
-test("a importação do mapa que parou no meio não é tratada como recusa", async (t) => {
+test("a importação do mapa recusada pelo banco não grava nada nem fica em conferência", async (t) => {
   const { chamar, sqlite, linhas } = await abrirHistorico(t);
   const mapa = await json(chamar("/api/mapa?todos=1"));
   const importar = (confirmar, esperado) =>
@@ -760,7 +760,7 @@ test("a importação do mapa que parou no meio não é tratada como recusa", asy
     });
   await importar(false, 400);
   assert.deepEqual(linhas(), []);
-  // o primeiro grupo é salvo e o segundo é recusado pelo banco
+  // a recusa de um local desfaz também a categoria do mesmo lote
   sqlite.exec(`CREATE TRIGGER locais_fora BEFORE UPDATE ON locais_colegio
     BEGIN SELECT RAISE(ABORT, 'sala_ocupada'); END`);
   await importar(true, 409);
@@ -768,15 +768,12 @@ test("a importação do mapa que parou no meio não é tratada como recusa", asy
   assert.equal(
     sqlite.prepare("SELECT COUNT(*) AS total FROM categorias_mapa WHERE nome = 'Categoria importada'").get()
       .total,
-    1,
+    0,
   );
-  assert.deepEqual(
-    linhas().map(({ resumo, situacao }) => [resumo, situacao]),
-    [["Mapa: tentativa de importação", "pendente"]],
-  );
+  assert.deepEqual(linhas(), []);
 });
 
-test("o histórico lê o corpo sem tipo e mantém a ação parcial", async (t) => {
+test("o histórico lê o corpo sem tipo e retira a ação recusada", async (t) => {
   const portal = await abrirHistorico(t);
   const { chamar, responder, cookies, sqlite, linhas } = portal;
   const mapa = await json(chamar("/api/mapa?todos=1"));
@@ -801,9 +798,7 @@ test("o histórico lê o corpo sem tipo e mantém a ação parcial", async (t) =
   );
   assert.equal(resposta.status, 409);
   sqlite.exec("DROP TRIGGER locais_fora");
-  assert.deepEqual(linhas().map(({ resumo, situacao }) => [resumo, situacao]), [
-    ["Mapa: tentativa de importação", "pendente"],
-  ]);
+  assert.deepEqual(linhas(), []);
   sqlite.exec(`INSERT INTO mensagens (id, nome, turma, assunto, titulo, mensagem)
     VALUES (77, 'Estudante fictício', '2DS', 'Assunto', 'Título', 'Texto')`);
   const sessao = [...cookies].map(([chave, valor]) => `${chave}=${valor}`).join("; ");

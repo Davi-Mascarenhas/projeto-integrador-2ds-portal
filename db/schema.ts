@@ -276,6 +276,12 @@ export const ensalamentos = sqliteTable(
     uniqueIndex("ensalamentos_chave_importacao_uq").on(tabela.chaveImportacao),
     index("ensalamentos_turma_idx").on(tabela.turmaAtividadeId),
     index("ensalamentos_local_idx").on(tabela.localId),
+    index("ensalamentos_ocupacao_idx").on(
+      tabela.localId,
+      tabela.turno,
+      tabela.ativo,
+      tabela.publicado,
+    ),
     index("ensalamentos_filtros_idx").on(tabela.turno, tabela.tipo),
     index("ensalamentos_publicacao_idx").on(tabela.publicado, tabela.ativo),
   ],
@@ -1002,6 +1008,7 @@ export const acessosPainel = sqliteTable(
   ],
 );
 // guarda as aprovações até a administração concluir a troca
+// os acessos ficam sem vínculo para o pedido sobreviver a um acesso excluído
 export const pedidosSenha = sqliteTable(
   "pedidos_senha",
   {
@@ -1025,6 +1032,7 @@ export const pedidosSenha = sqliteTable(
   ],
 );
 
+// mantém o registro sem vínculo mesmo depois de o acesso ser excluído
 export const auditoriaAcessos = sqliteTable("auditoria_acessos", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   autorId: integer("autor_id").notNull(),
@@ -1052,6 +1060,7 @@ export const entradasPainel = sqliteTable(
   "entradas_painel",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    // sem vínculo de propósito para a entrada continuar depois da exclusão
     acessoId: integer("acesso_id").notNull(),
     nome: text("nome").notNull(),
     cargo: text("cargo").notNull(),

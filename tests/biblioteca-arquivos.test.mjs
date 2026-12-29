@@ -848,7 +848,7 @@ test("importar o mapa nunca devolve à sala uma foto excluída no meio do pedido
     };
     // a foto sai da sala depois da reserva e continua guardada
     const primeira = await criar();
-    antesDoLote("FROM locais_colegio r", async () => {
+    antesDoLote("JOIN locais_colegio r", async () => {
       await editar(primeira.id, { imagemUrl: "" });
       await excluir(primeira.arquivo, 409);
     });

@@ -12,6 +12,7 @@ import {
 } from "./dados-mapa-2026";
 import { comandosCadastrosUnicos, comandosEstruturaEventos } from "./estrutura-eventos";
 import { comandosHistoricoSalas, comandosProtecaoSalas } from "./estrutura-salas";
+import { comandosRegrasBanco } from "./estrutura-regras";
 import { comandosEstruturaAcessos, garantirColunasLogin } from "./estrutura-acessos";
 import { comandosEstruturaHistorico, prepararHistorico } from "./estrutura-historico";
 // prepara os serviços e os calendários enviados para 2026
@@ -48,7 +49,7 @@ export function garantirBanco() {
 }
 
 // informe aqui o arquivo de cada nova migração
-export const ultimaMigracao: string = "0030_chave_e_ano_protocolo.sql";
+export const ultimaMigracao: string = "0031_regras_do_banco.sql";
 // mude o final quando só a carga inicial precisar rodar de novo
 const versaoPreparada = `portal-${ultimaMigracao.slice(0, 4)}-v1`;
 
@@ -278,6 +279,10 @@ async function prepararEstrutura(d1: BancoD1) {
       "CREATE INDEX IF NOT EXISTS ensalamentos_turma_idx ON ensalamentos (turma_atividade_id)",
     ),
     d1.prepare("CREATE INDEX IF NOT EXISTS ensalamentos_local_idx ON ensalamentos (local_id)"),
+    // evita que a conferência de cada sala percorra todas as ocupações
+    d1.prepare(
+      "CREATE INDEX IF NOT EXISTS ensalamentos_ocupacao_idx ON ensalamentos (local_id, turno, ativo, publicado)",
+    ),
     d1.prepare("CREATE INDEX IF NOT EXISTS ensalamentos_filtros_idx ON ensalamentos (turno, tipo)"),
     d1.prepare(
       "CREATE INDEX IF NOT EXISTS ensalamentos_publicacao_idx ON ensalamentos (publicado, ativo)",
@@ -419,6 +424,7 @@ async function prepararEstrutura(d1: BancoD1) {
       "DROP TRIGGER IF EXISTS salas_por_horario_update",
       ...comandosProtecaoSalas,
       ...comandosHistoricoSalas,
+      ...comandosRegrasBanco,
     ].map((comando) => d1.prepare(comando)),
   );
 }
@@ -467,7 +473,7 @@ async function carregarConteudos(d1: BancoD1) {
       d1
         .prepare(
           `UPDATE conteudos SET dados_json = json_set(dados_json,
-    '$.documentoOficial', ?, '$.link', ?) WHERE tipo = 'documentos' AND json_extract(dados_json, '$.link') = ?`,
+    '$.documentoOficial', ?, '$.link', ?) WHERE tipo = 'documentos' AND json_valid(dados_json) = 1 AND json_extract(dados_json, '$.link') = ?`,
         )
         .bind(
           indice === 0 ? "estatuto" : "regimento",
@@ -480,7 +486,7 @@ async function carregarConteudos(d1: BancoD1) {
   // registra as notícias que já estavam públicas antes deste recurso
   await d1
     .prepare(
-      "UPDATE conteudos SET dados_json = json_set(dados_json, '$.jaPublicada', json('true')) WHERE tipo = 'noticias' AND publicado = 1 AND COALESCE(json_extract(dados_json, '$.jaPublicada'), 0) = 0",
+      "UPDATE conteudos SET dados_json = json_set(dados_json, '$.jaPublicada', json('true')) WHERE tipo = 'noticias' AND publicado = 1 AND json_valid(dados_json) = 1 AND COALESCE(json_extract(dados_json, '$.jaPublicada'), 0) = 0",
     )
     .run();
 

@@ -180,6 +180,13 @@ Se alguém já tiver usado `rollback` por engano, volte logo para a versão mais
 - Se a atualização trouxe uma migração, a versão anterior pode não combinar com o banco atual. Confira o login e as publicações logo depois. Se houver erro, restaure em um banco novo a cópia feita antes da atualização
 - Se a `SESSION_SECRET` foi trocada depois da versão escolhida, troque de novo após voltar
 
+## Ao criar uma migração que recria uma tabela
+
+O SQLite apaga os gatilhos junto com a tabela antiga e não avisa. São eles que impedem apagar o que já foi publicado, ocupar a mesma sala duas vezes e gravar dados fora da regra.
+
+- Crie de novo, na mesma migração, todos os gatilhos da tabela e os de outras tabelas que gravam nela
+- Atualize a lista em `tests/apoio/gatilhos-esperados.mjs` só quando a mudança for de propósito. O teste `tests/estrutura-banco.test.mjs` mostra o nome de cada gatilho que faltar
+
 ## Mensagens que podem aparecer
 
 | Mensagem | O que fazer |
@@ -192,7 +199,41 @@ Se alguém já tiver usado `rollback` por engano, volte logo para a versão mais
 | Nada foi gravado | O banco continua vazio. Resolva o motivo mostrado e tente de novo |
 | FICOU INCOMPLETO ou PODE TER FICADO INCOMPLETO | Não abra o portal com esse banco. No computador, mude o nome da pasta `d1` e restaure de novo. Na hospedagem, crie outro banco vazio e repita os passos |
 | Esta cópia não tem o registro das migrações | Execute `npm run db:migrate:local` no computador de origem e copie de novo |
+| Gatilho ausente ou Gatilho antigo | O histórico não mudou. Abra o portal local uma vez com `npm run dev`, pare e execute `npm run db:migrate:local` de novo |
+| Gatilho diferente | O histórico não mudou, e abrir o portal não resolve. Siga **Se um gatilho estiver diferente** logo abaixo |
+| Há rascunho de evento antigo que não está na área de eventos | O histórico não mudou. Siga **Se faltar um rascunho de evento antigo** logo abaixo |
+| A reclassificação 0003 ainda não está refletida nos dados | Salve no painel do mapa as turmas em “Outro” e os vínculos delas. A categoria salva é mantida, mesmo que seja “Outro” |
 | Informe o database_id | O `wrangler.jsonc` ainda não tem o banco da hospedagem |
+
+### Se um gatilho estiver diferente
+
+O gatilho tem o nome certo e outra regra. O portal não troca sozinho, porque alguém pode ter mudado de propósito. Troque `NOME` pelo nome que aparece na mensagem.
+
+1. Pare o portal e execute `npm run db:copiar`. Guarde a cópia
+2. Veja a regra que está no banco e a do projeto. Vale a do arquivo de número mais alto:
+
+```bash
+npx wrangler d1 execute portal-gecep-local --local --command "SELECT sql FROM sqlite_master WHERE name = 'NOME'"
+grep -n -A 20 "NOME" drizzle/*.sql
+```
+
+3. Se a diferença foi feita de propósito, pare aqui e fale com quem mantém o código
+4. Se a regra certa é a do projeto, retire a que está no banco:
+
+```bash
+npx wrangler d1 execute portal-gecep-local --local --command "DROP TRIGGER NOME"
+```
+
+5. Execute `npm run dev` e abra o portal uma vez para criar a regra do projeto. Pare e execute `npm run db:migrate:local`
+
+### Se faltar um rascunho de evento antigo
+
+O banco não mostra se a gestão excluiu o rascunho ou se a atualização antiga parou antes de copiá-lo. O comando sempre espera a sua decisão. Pergunte a quem cuida dos eventos.
+
+- **Foi excluído:** não abra o portal local antes, porque a abertura copia o rascunho de novo. Execute `npm run db:migrate:local -- --manter-exclusoes`. Nenhum evento é criado. Se o portal local for aberto depois e o rascunho voltar, exclua de novo no painel
+- **Ninguém excluiu:** execute `npm run dev`, abra o portal uma vez para copiar o rascunho, pare e execute `npm run db:migrate:local`
+
+Um evento que já foi publicado nunca é aceito dessa forma, mesmo que esteja fora do ar.
 
 ## Monitoramento, registros e alertas
 

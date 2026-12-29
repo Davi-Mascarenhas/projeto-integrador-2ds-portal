@@ -205,18 +205,24 @@ export function marcarRetirados(
   id: number,
   continuam: unknown,
 ) {
+  return marcarRetiradosDaLista(tabela, JSON.stringify([[id, continuam]]));
+}
+
+// recebe em json uma lista de pares com o registro e o que continua nele
+export function marcarRetiradosDaLista(tabela: keyof typeof registrosComArquivo, lista: string) {
   const { usos, publicado } = registrosComArquivo[tabela];
   return getD1()
     .prepare(
       `INSERT OR IGNORE INTO cargas_iniciais (chave) SELECT '${marcaPublicado}' || u.atom
-      FROM ${tabela} r, json_tree(${usos}) u WHERE r.id = ? AND ${publicado} AND u.type = 'text'
+      FROM json_each(?) m CROSS JOIN ${tabela} r CROSS JOIN json_tree(${usos}) u
+      WHERE r.id = json_extract(m.value, '$[0]') AND ${publicado} AND u.type = 'text'
         AND length(u.atom) <= 3000 AND instr(trim(u.atom), ' ') = 0
         AND EXISTS (SELECT 1 FROM json_each(?) o
           WHERE lower(substr(trim(u.atom), 1, length(o.value))) = o.value
             AND substr(trim(u.atom), length(o.value) + 1, 14) = '/api/arquivos/')
-        AND u.atom NOT IN (SELECT atom FROM json_tree(?) WHERE type = 'text')`,
+        AND u.atom NOT IN (SELECT atom FROM json_tree(m.value, '$[1]') WHERE type = 'text')`,
     )
-    .bind(id, origensDoPortal(), JSON.stringify(continuam));
+    .bind(lista, origensDoPortal());
 }
 
 export async function jaFoiPublicado(chave: string) {

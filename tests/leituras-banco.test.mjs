@@ -565,7 +565,13 @@ test("a consulta única dos cargos devolve as mesmas permissões", async (t) => 
     "INSERT INTO permissoes_cargos (cargo, editar_json, consultar_json) VALUES (?, ?, ?)",
   );
   gravar.run(salvo.chave, '["noticias"]', '["eventos"]');
+  // o banco já não aceita este texto e só uma linha antiga pode ter ficado assim
+  const { sql } = sqlite
+    .prepare("SELECT sql FROM sqlite_master WHERE name = 'permissoes_cargos_json_insert'")
+    .get();
+  sqlite.exec("DROP TRIGGER permissoes_cargos_json_insert");
   gravar.run(quebrado.chave, "não é json", "[]");
+  sqlite.exec(sql);
   gravar.run(trocado.chave, "{}", "[]");
   gravar.run(cargosProtegidos[0], "[]", "[]");
   gravar.run("cargo-que-saiu", '["geral"]', "[]");

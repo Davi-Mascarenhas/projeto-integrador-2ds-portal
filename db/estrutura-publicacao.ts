@@ -33,7 +33,7 @@ export const comandosDadosPublicacao = [
   ...principais.map((tabela) => {
     const historico =
       tabela === "conteudos"
-        ? " OR COALESCE(json_extract(dados_json, '$.jaPublicada'), 0) = 1"
+        ? " OR COALESCE(json_extract(CASE WHEN json_valid(dados_json) THEN dados_json END, '$.jaPublicada'), 0) = 1"
         : tabela === "turmas_atividades"
           ? " OR ativo = 0"
           : tabela === "calendarios_escolares"

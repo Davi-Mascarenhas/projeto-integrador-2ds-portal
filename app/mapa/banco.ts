@@ -1,12 +1,15 @@
 import { anoDoPortal, dataSqlDoPortal } from "../conteudo/periodos";
 import { getD1 } from "../../db";
-import { marcarRetirados } from "../arquivos/publicacao";
-import { condicaoConflitoSala } from "../../db/estrutura-salas";
+import { marcarRetirados, marcarRetiradosDaLista } from "../arquivos/publicacao";
+import {
+  condicaoConflitoSala,
+  periodoDaSala,
+  temConflitoNaSala,
+} from "../../db/estrutura-salas";
 // compartilha a regra de publicação com o cadastro de representantes
 import { condicaoTurmaAnterior, condicaoTurmaPublicada } from "./turmas-publicadas";
 import { diasDaMascara, mascaraDiasDeAula, rotuloDiasDeAula, semanaInteira } from "./dias-de-aula";
 import {
-  aliasesNormalizados,
   normalizarNumeroSala,
   normalizarSlug,
   normalizarTextoBusca,
@@ -954,7 +957,9 @@ export async function importarDadosMapa(valor: unknown, fotos?: FotosReservadas)
   validarIdsUnicos(ensalamentos, "ensalamentos");
 
   // reúne as categorias atuais e as importadas
-  const categoriasDisponiveis = await categoriasExistentes();
+  const categoriasDisponiveis = new Set(
+    atuais.categorias.map((categoria) => `${categoria.grupo}:${categoria.slug}`),
+  );
   categorias.forEach((categoria) =>
     categoriasDisponiveis.add(`${categoria.grupo}:${categoria.slug}`),
   );
@@ -971,74 +976,105 @@ export async function importarDadosMapa(valor: unknown, fotos?: FotosReservadas)
     }
   }
 
-  // confirma todos os vínculos dos ensalamentos
-  await validarReferenciasImportacao(locais, turmas, ensalamentos);
-  // separa os comandos pela ordem das entidades
+  // confirma todos os vínculos e a ocupação das salas antes de gravar
+  validarReferenciasImportacao(atuais, locais, turmas, ensalamentos);
   const d1 = getD1();
-  const comandosCategorias: InstrucaoD1[] = [];
-  const comandosLocais: InstrucaoD1[] = [];
-  const comandosTurmas: InstrucaoD1[] = [];
-  const comandosEnsalamentos: InstrucaoD1[] = [];
-  // prepara a criação ou atualização das categorias
-  categorias.forEach((dados) =>
-    comandosCategorias.push(
-      d1
-        .prepare(
-          `INSERT INTO categorias_mapa (grupo, slug, nome, ativo, ordem)
-    VALUES (?, ?, ?, ?, ?)
-    ON CONFLICT (grupo, slug) DO UPDATE SET
-      nome = excluded.nome, ativo = excluded.ativo, ordem = excluded.ordem,
-      atualizado_em = CURRENT_TIMESTAMP`,
-        )
-        .bind(dados.grupo, dados.slug, dados.nome, numeroBooleano(dados.ativo), dados.ordem),
-    ),
-  );
-  // prepara a criação ou atualização dos locais
-  locais.forEach(({ id, dados }) =>
-    // o par cabe sempre no mesmo lote, que tem um número par de comandos
-    comandosLocais.push(
-      marcarRetirados("locais_colegio", id, fotoVisivel(dados)),
-      d1.prepare(sqlImportarLocal()).bind(id, ...valoresLocal(dados)),
-    ),
-  );
-  // prepara as turmas e atualiza seus vínculos
-  turmas.forEach(({ id, dados }) =>
-    comandosTurmas.push(
-      // compara com a turma ainda salva para saber se a cópia muda o ano ou reabre
-      ...["ensalamentos", "representantes"].map((tabela) =>
-        d1
-          .prepare(
-            `UPDATE ${tabela} SET visivel_no_historico = 0 WHERE turma_atividade_id = ?
-      AND EXISTS (SELECT 1 FROM turmas_atividades t WHERE t.id = turma_atividade_id
-        AND (t.ano <> ? OR (t.ativo = 0 AND ? = 1)))`,
-          )
-          .bind(id, dados.ano, numeroBooleano(dados.ativo)),
-      ),
-      d1.prepare(sqlImportarTurma()).bind(id, ...valoresTurma(dados)),
-      d1
-        .prepare(
-          `UPDATE ensalamentos
-      SET turno = ?, tipo = ?, atualizado_em = CURRENT_TIMESTAMP
-      WHERE turma_atividade_id = ? AND ativo = 1`,
-        )
-        .bind(dados.turno, dados.tipo, id),
-    ),
-  );
-  // prepara a criação ou atualização dos ensalamentos
-  ensalamentos.forEach(({ id, dados }) =>
-    comandosEnsalamentos.push(
-      d1.prepare(sqlImportarEnsalamento()).bind(id, ...valoresEnsalamento(dados)),
-    ),
+  // uma situação antiga fora de zero e um não ocupa a sala
+  const semUso = await d1
+    .prepare(
+      "SELECT id, ativo FROM ensalamentos WHERE ativo NOT IN (0, 1) OR publicado NOT IN (0, 1)",
+    )
+    .all<{ id: number; ativo: number }>();
+  conferirSalasImportadas(
+    atuais,
+    turmas,
+    ensalamentos,
+    new Set(semUso.results.map((item) => item.id)),
   );
 
-  // executa as entidades na ordem de suas relações
-  for (const comandos of [
-    comandosCategorias,
-    comandosLocais,
-    comandosTurmas,
-    comandosEnsalamentos,
-  ]) {
-    await executarEmLotes(d1, comandos);
+  const comandos: D1PreparedStatement[] = [];
+  // cada comando recebe uma parte da lista e todos seguem no mesmo lote
+  const gravar = (linhas: unknown[][], ...criar: ((parte: string) => D1PreparedStatement)[]) => {
+    const partes = partesEmJson(linhas);
+    for (const comando of criar) comandos.push(...partes.map(comando));
+  };
+  const executar = (sql: string) => (parte: string) => d1.prepare(sql).bind(parte);
+
+  gravar(
+    categorias.map((dados) => [
+      dados.grupo,
+      dados.slug,
+      dados.nome,
+      numeroBooleano(dados.ativo),
+      dados.ordem,
+    ]),
+    executar(`INSERT INTO categorias_mapa (grupo, slug, nome, ativo, ordem)
+    SELECT ${colunasDoJson(5)} FROM json_each(?) WHERE true
+    ON CONFLICT (grupo, slug) DO UPDATE SET
+      nome = excluded.nome, ativo = excluded.ativo, ordem = excluded.ordem,
+      atualizado_em = CURRENT_TIMESTAMP`),
+  );
+  // a foto retirada é lida antes de a sala mudar
+  gravar(
+    locais.map(({ id, dados }) => [id, fotoVisivel(dados)]),
+    (parte) => marcarRetiradosDaLista("locais_colegio", parte),
+  );
+  gravar(
+    locais.map(({ id, dados }) => [id, ...valoresLocal(dados)]),
+    executar(sqlImportarLocal),
+  );
+  // libera as salas do arquivo para a ordem dos registros não criar um conflito passageiro
+  // a marca fica abaixo de toda situação guardada para não se confundir com uma antiga
+  const liberada =
+    semUso.results.reduce((menor, item) => Math.min(menor, Number(item.ativo) || 0), -1) - 1;
+  gravar(
+    ensalamentos.map(({ id }) => [id]),
+    executar(`UPDATE ensalamentos SET ativo = ${liberada}
+      WHERE ativo = 1 AND id IN (SELECT json_extract(value, '$[0]') FROM json_each(?))`),
+  );
+  gravar(
+    turmas.map(({ id, dados }) => [id, dados.ano, numeroBooleano(dados.ativo)]),
+    executar(`UPDATE ensalamentos SET ativo = ${liberada} WHERE ativo = 1 AND ${daTurmaImportada}`),
+    // compara com a turma ainda salva para saber se a cópia muda o ano ou reabre
+    ...["ensalamentos", "representantes"].map((tabela) =>
+      executar(`UPDATE ${tabela} SET visivel_no_historico = 0 WHERE turma_atividade_id IN (
+        SELECT t.id FROM json_each(?) j JOIN turmas_atividades t ON t.id = json_extract(j.value, '$[0]')
+        WHERE t.ano <> json_extract(j.value, '$[1]') OR (t.ativo = 0 AND json_extract(j.value, '$[2]') = 1))`),
+    ),
+  );
+  gravar(
+    turmas.map(({ id, dados }) => [id, ...valoresTurma(dados)]),
+    executar(sqlImportarTurma),
+  );
+  // o vínculo em uso acompanha a turma mesmo quando não veio no arquivo
+  gravar(
+    turmas.map(({ id }) => [id]),
+    executar(`UPDATE ensalamentos SET (turno, tipo) =
+        (SELECT t.turno, t.tipo FROM turmas_atividades t WHERE t.id = turma_atividade_id),
+        atualizado_em = CURRENT_TIMESTAMP
+      WHERE ativo = ${liberada} AND ${daTurmaImportada}`),
+  );
+  gravar(
+    ensalamentos.map(({ id, dados }) => [id, ...valoresEnsalamento(dados)]),
+    executar(sqlImportarEnsalamento),
+  );
+  // o turno vazio é recusado pelo banco e desfaz o lote quando a turma mudou depois da leitura
+  gravar(
+    ensalamentos.map(({ id }) => [id]),
+    executar(`UPDATE ensalamentos SET turno = NULL
+      WHERE id IN (SELECT json_extract(value, '$[0]') FROM json_each(?)) AND EXISTS (
+        SELECT 1 FROM turmas_atividades t WHERE t.id = ensalamentos.turma_atividade_id
+          AND (t.turno <> ensalamentos.turno OR t.tipo <> ensalamentos.tipo))`),
+  );
+  // devolve as outras salas e o banco confere a ocupação de cada uma
+  if (turmas.length)
+    comandos.push(d1.prepare(`UPDATE ensalamentos SET ativo = 1 WHERE ativo = ${liberada}`));
+  try {
+    await d1.batch(comandos);
+  } catch (erro) {
+    if (erro instanceof Error && /NOT NULL constraint failed: ensalamentos\.turno/i.test(erro.message))
+      throw new Error("sala_ocupada", { cause: erro });
+    throw erro;
   }
   // informa as quantidades importadas
   return {
@@ -1420,9 +1456,16 @@ const sqlAtualizarEnsalamento = `UPDATE ensalamentos SET
   inicio_validade = ?, fim_validade = ?, ordem = ?, ativo = ?, publicado = ?,
   visivel_no_historico = 0, atualizado_em = CURRENT_TIMESTAMP`;
 
-// cria a consulta que insere ou atualiza um local
-function sqlImportarLocal() {
-  return `INSERT INTO locais_colegio (id, ${colunasLocal}) VALUES (?, ${placeholdersLocal})
+// lê cada campo da linha recebida em json na mesma ordem das colunas
+function colunasDoJson(total: number) {
+  return Array.from({ length: total }, (_, indice) => `json_extract(value, '$[${indice}]')`).join(", ");
+}
+const daTurmaImportada =
+  "turma_atividade_id IN (SELECT json_extract(value, '$[0]') FROM json_each(?))";
+
+// insere ou atualiza um local
+const sqlImportarLocal = `INSERT INTO locais_colegio (id, ${colunasLocal})
+    SELECT ${colunasDoJson(23)} FROM json_each(?) WHERE true
     ON CONFLICT (id) DO UPDATE SET
       nome = excluded.nome, nome_normalizado = excluded.nome_normalizado,
       numero = excluded.numero, numero_normalizado = excluded.numero_normalizado,
@@ -1434,11 +1477,10 @@ function sqlImportarLocal() {
       observacoes = excluded.observacoes, acessibilidade = excluded.acessibilidade,
       horario = excluded.horario, imagem_url = excluded.imagem_url, ordem = excluded.ordem,
       ativo = excluded.ativo, publicado = excluded.publicado, atualizado_em = CURRENT_TIMESTAMP`;
-}
 
-// cria a consulta que insere ou atualiza uma turma
-function sqlImportarTurma() {
-  return `INSERT INTO turmas_atividades (id, ${colunasTurma}) VALUES (?, ${placeholdersTurma})
+// insere ou atualiza uma turma
+const sqlImportarTurma = `INSERT INTO turmas_atividades (id, ${colunasTurma})
+    SELECT ${colunasDoJson(22)} FROM json_each(?) WHERE true
     ON CONFLICT (id) DO UPDATE SET
       ano = excluded.ano, nome = excluded.nome, nome_normalizado = excluded.nome_normalizado,
       aliases = excluded.aliases, aliases_normalizados = excluded.aliases_normalizados,
@@ -1449,11 +1491,10 @@ function sqlImportarTurma() {
       visivel_no_historico = CASE WHEN excluded.ativo = 1 OR excluded.ano <> turmas_atividades.ano
         THEN 0 ELSE turmas_atividades.visivel_no_historico END,
       publicado = excluded.publicado, atualizado_em = CURRENT_TIMESTAMP`;
-}
 
-// cria a consulta que insere ou atualiza um ensalamento
-function sqlImportarEnsalamento() {
-  return `INSERT INTO ensalamentos (id, ${colunasEnsalamento}) VALUES (?, ${placeholdersEnsalamento})
+// insere ou atualiza um ensalamento
+const sqlImportarEnsalamento = `INSERT INTO ensalamentos (id, ${colunasEnsalamento})
+    SELECT ${colunasDoJson(11)} FROM json_each(?) WHERE true
     ON CONFLICT (id) DO UPDATE SET
       turma_atividade_id = excluded.turma_atividade_id, local_id = excluded.local_id,
       turno = excluded.turno, tipo = excluded.tipo, observacoes = excluded.observacoes,
@@ -1465,7 +1506,6 @@ function sqlImportarEnsalamento() {
           OR excluded.turno <> ensalamentos.turno OR excluded.tipo <> ensalamentos.tipo
         THEN 0 ELSE ensalamentos.visivel_no_historico END,
       atualizado_em = CURRENT_TIMESTAMP`;
-}
 
 // transforma verdadeiro ou falso em número do banco
 function numeroBooleano(valor: boolean) {
@@ -1503,64 +1543,107 @@ function validarIdsUnicos(itens: Array<{ id: number }>, nome: string) {
   }
 }
 
-// busca as categorias já cadastradas
-async function categoriasExistentes() {
-  // cria chaves com o grupo e o identificador
-  const resultado = await getD1()
-    .prepare("SELECT grupo, slug FROM categorias_mapa")
-    .all<{ grupo: string; slug: string }>();
-  return new Set(
-    resultado.results.map((item: { grupo: string; slug: string }) => `${item.grupo}:${item.slug}`),
-  );
-}
-
 // valida os vínculos recebidos na importação
-async function validarReferenciasImportacao(
-  locais: Array<{ id: number; dados: LocalMapaValidado }>,
+function validarReferenciasImportacao(
+  atuais: DadosMapa,
+  locais: Array<{ id: number }>,
   turmas: Array<{ id: number; dados: TurmaMapaValidada }>,
   ensalamentos: Array<{ id: number; dados: EnsalamentoMapaValidado }>,
 ) {
-  // guarda locais e turmas da própria cópia
-  const idsLocais = new Set(locais.map((item) => item.id));
-  const turmasImportadas = new Map(turmas.map((item) => [item.id, item.dados]));
-  const d1 = getD1();
-  // verifica cada ensalamento recebido
-  for (const item of ensalamentos) {
-    let turma = turmasImportadas.get(item.dados.turmaAtividadeId);
-    // procura a turma atual quando ela não veio na cópia
-    if (!turma) {
-      const existente = await buscarTurma(item.dados.turmaAtividadeId);
-      if (existente)
-        turma = {
-          ...existente,
-          aliasesNormalizados: aliasesNormalizados(existente.aliases),
-        };
-    }
+  // junta os registros salvos com os da própria cópia
+  const idsLocais = new Set([...atuais.locais, ...locais].map((item) => item.id));
+  const turmasFinais = new Map<number, { turno: string; tipo: string }>([
+    ...atuais.turmas.map((item) => [item.id, item] as const),
+    ...turmas.map((item) => [item.id, item.dados] as const),
+  ]);
+  for (const { dados } of ensalamentos) {
+    const turma = turmasFinais.get(dados.turmaAtividadeId);
     // confirma turma turno e tipo
     if (!turma) throw new ErroMapa("A cópia contém ensalamento sem turma correspondente.");
-    if (turma.turno !== item.dados.turno || turma.tipo !== item.dados.tipo) {
+    if (turma.turno !== dados.turno || turma.tipo !== dados.tipo) {
       throw new ErroMapa("A cópia contém ensalamento com turno ou tipo diferente da turma.");
     }
-    // procura o local atual quando ele não veio na cópia
-    if (item.dados.localId !== null && !idsLocais.has(item.dados.localId)) {
-      const local = await d1
-        .prepare("SELECT id FROM locais_colegio WHERE id = ?")
-        .bind(item.dados.localId)
-        .first<{ id: number }>();
-      if (!local) throw new ErroMapa("A cópia contém ensalamento sem local correspondente.");
-    }
+    if (dados.localId !== null && !idsLocais.has(dados.localId))
+      throw new ErroMapa("A cópia contém ensalamento sem local correspondente.");
   }
 }
 
-// define os tipos usados nos comandos em lote
-type BancoD1 = ReturnType<typeof getD1>;
-type InstrucaoD1 = ReturnType<BancoD1["prepare"]>;
+// o banco compara cada ocupação com as outras da mesma sala e turno e o lote tem 30 segundos
+// é uma folga de tempo, por isso duas importações juntas podem passar um pouco dele
+const LIMITE_OCUPACOES_SALA = 500;
 
-// executa comandos em grupos menores
-async function executarEmLotes(d1: BancoD1, comandos: InstrucaoD1[]) {
-  const tamanhoLote = 50;
-  // envia um grupo de comandos por vez
-  for (let inicio = 0; inicio < comandos.length; inicio += tamanhoLote) {
-    await d1.batch(comandos.slice(inicio, inicio + tamanhoLote));
+// confere a ocupação como ela ficaria depois da importação
+function conferirSalasImportadas(
+  atuais: DadosMapa,
+  turmas: Array<{ id: number; dados: TurmaMapaValidada }>,
+  ensalamentos: Array<{ id: number; dados: EnsalamentoMapaValidado }>,
+  semUso: Set<number>,
+) {
+  const importadas = new Map(turmas.map((item) => [item.id, item.dados]));
+  const horarios = new Map(
+    [...atuais.turmas.map((item) => [item.id, item] as const), ...importadas].map(([id, turma]) => [
+      id,
+      {
+        horarioInicial: turma.horarioInicial,
+        horarioFinal: turma.horarioFinal,
+        dias: mascaraDiasDeAula(turma.diasSemana) || semanaInteira,
+      },
+    ]),
+  );
+  const recebidos = new Set(ensalamentos.map((item) => item.id));
+  const salas = new Map<string, Parameters<typeof temConflitoNaSala>[0]>();
+  const ocupar = (dados: EnsalamentoMapaValidado, turno: string, mudou: boolean) => {
+    const horario = horarios.get(dados.turmaAtividadeId);
+    if (!dados.ativo || !dados.publicado || dados.localId === null || !horario) return;
+    const { inicioValidade, fimValidade } = dados;
+    const chave = `${dados.localId}:${turno}`;
+    const ocupacoes = salas.get(chave) ?? [];
+    ocupacoes.push(periodoDaSala({ inicioValidade, fimValidade, ...horario, mudou }));
+    salas.set(chave, ocupacoes);
+  };
+  const antes = new Map<string, number>();
+  for (const item of atuais.ensalamentos) {
+    if (semUso.has(item.id)) continue;
+    if (item.ativo && item.publicado) {
+      const chave = `${item.localId}:${item.turno}`;
+      antes.set(chave, (antes.get(chave) ?? 0) + 1);
+    }
+    if (recebidos.has(item.id)) continue;
+    const turma = importadas.get(item.turmaAtividadeId);
+    ocupar(item, turma?.turno ?? item.turno, Boolean(turma));
   }
+  for (const { dados } of ensalamentos) ocupar(dados, dados.turno, true);
+  for (const ocupacoes of salas.values())
+    if (temConflitoNaSala(ocupacoes)) throw new Error("sala_ocupada");
+  // a sala que já passou do limite continua editável enquanto o total não aumenta
+  for (const [chave, ocupacoes] of salas)
+    if (ocupacoes.length > Math.max(LIMITE_OCUPACOES_SALA, antes.get(chave) ?? 0))
+      throw new ErroMapa(
+        `A cópia deixaria mais de ${LIMITE_OCUPACOES_SALA} ocupações na mesma sala e no mesmo turno. Nada foi alterado. Retire do arquivo as que não estão mais em uso e tente de novo.`,
+      );
+}
+
+// separa a lista em textos abaixo do limite de dois milhões de bytes por valor do banco
+function partesEmJson(linhas: unknown[][]) {
+  const limite = 1_000_000;
+  const partes: string[] = [];
+  const codificador = new TextEncoder();
+  let atual: string[] = [];
+  let tamanho = 0;
+  for (const linha of linhas) {
+    // uma metade solta de emoji viraria um texto inválido no banco
+    const texto = JSON.stringify(linha, (_, valor) =>
+      typeof valor === "string" ? valor.replace(/\p{Surrogate}/gu, "\ufffd") : valor,
+    );
+    const bytes = codificador.encode(texto).length + 1;
+    if (atual.length && tamanho + bytes > limite) {
+      partes.push(`[${atual.join(",")}]`);
+      atual = [];
+      tamanho = 0;
+    }
+    atual.push(texto);
+    tamanho += bytes;
+  }
+  if (atual.length) partes.push(`[${atual.join(",")}]`);
+  return partes;
 }

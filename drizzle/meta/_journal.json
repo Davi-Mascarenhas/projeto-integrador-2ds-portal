@@ -218,6 +218,13 @@
       "when": 1798562687704,
       "tag": "0030_chave_e_ano_protocolo",
       "breakpoints": true
+    },
+    {
+      "idx": 31,
+      "version": "6",
+      "when": 1798570013953,
+      "tag": "0031_regras_do_banco",
+      "breakpoints": true
     }
   ]
 }

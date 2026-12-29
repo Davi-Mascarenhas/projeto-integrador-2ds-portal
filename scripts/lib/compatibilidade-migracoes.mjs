@@ -33,6 +33,7 @@ const migracoesDaPrevia = [
   "0028_mensagens_por_situacao.sql",
   "0029_situacao_das_acoes.sql",
   "0030_chave_e_ano_protocolo.sql",
+  "0031_regras_do_banco.sql",
 ];
 const identificador = (valor) => `"${valor.replaceAll('"', '""')}"`;
 const normalizarSql = (sql) =>
@@ -106,6 +107,10 @@ export function lerEstrutura(banco) {
         )
         .all(name)
         .map((indice) => ({ nome: indice.name, sql: normalizarSql(indice.sql) })),
+      gatilhos: banco
+        .prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger' AND tbl_name = ? ORDER BY name")
+        .all(name)
+        .map((gatilho) => ({ nome: gatilho.name, sql: normalizarSql(gatilho.sql) })),
       // considera iguais as restrições com ou sem o nome da própria tabela
       verificacoes: restricoesDaTabela(sql)
         .map((trecho) => normalizarSql(trecho).replaceAll(`${name.toLowerCase()}.`, ""))
@@ -113,7 +118,7 @@ export function lerEstrutura(banco) {
     }));
 }
 
-export function conferirEstrutura(esperada, atual) {
+function conferirTabelas(esperada, atual) {
   const erros = [];
   for (const tabela of esperada) {
     const existente = atual.find((item) => item.nome === tabela.nome);
@@ -141,7 +146,185 @@ export function conferirEstrutura(esperada, atual) {
   return erros;
 }
 
-export function planejarCompatibilidade(banco, migracoes) {
+const gatilhosDe = (estrutura) => estrutura.flatMap((tabela) => tabela.gatilhos);
+
+function conferirGatilhos(esperada, atual) {
+  const atuais = new Map(gatilhosDe(atual).map(({ nome, sql }) => [nome, sql]));
+  return gatilhosDe(esperada)
+    .filter(({ nome, sql }) => atuais.get(nome) !== sql)
+    .map(({ nome }) => `Gatilho ${atuais.has(nome) ? "diferente" : "ausente"}: ${nome}`);
+}
+
+export const conferirEstrutura = (esperada, atual) => [
+  ...conferirTabelas(esperada, atual),
+  ...conferirGatilhos(esperada, atual),
+];
+
+const semAlteracao = "O histórico não foi alterado.";
+const abrirPortal = "Abra o portal local uma vez para completar e rode o comando de novo.";
+
+// abrir o portal cria o gatilho que falta mas não troca o que tem outra definição
+function orientarGatilhos(erros) {
+  const diferente = erros.some((erro) => erro.startsWith("Gatilho diferente"));
+  return [
+    ...(diferente
+      ? [
+          "O portal não troca sozinho um gatilho diferente. Guarde uma cópia do banco, compare a definição com a do projeto e só então retire o gatilho. O passo a passo está em docs/recuperacao.md.",
+        ]
+      : []),
+    ...(erros.some((erro) => /^Gatilho (ausente|antigo)/.test(erro))
+      ? [diferente ? `Para os outros gatilhos: ${abrirPortal}` : abrirPortal]
+      : []),
+  ].join("\n");
+}
+
+// eventos do catálogo antigo que não estão na área de eventos
+const eventoSemCopia = `FROM conteudos c WHERE c.tipo = 'eventos' AND json_valid(c.dados_json) = 1
+      AND COALESCE(json_extract(c.dados_json, '$.exemplo'), 0) <> 1
+      AND NOT EXISTS (SELECT 1 FROM eventos_internos e WHERE e.slug = 'evento-legado-' || c.id
+        OR e.titulo = COALESCE(NULLIF(json_extract(c.dados_json, '$.titulo'), ''), c.titulo))`;
+
+// procura o que cada migração deveria ter mudado nos dados
+// a 0019 e a 0025 não deixam prova, porque a gestão pode ter mudado as mesmas marcas depois
+const dadosPendentes = [
+  // como na prévia, a turma editada no painel fica com a categoria que a gestão escolheu
+  {
+    migracao: "0003_reclassificar_mapa_2026.sql",
+    consulta: `SELECT 1 FROM turmas_atividades t WHERE t.chave_importacao LIKE 'pdf2026:turma:%' AND t.nome <> 'Reforço'
+      AND ((t.tipo = 'outro' AND t.atualizado_em = t.criado_em)
+        OR EXISTS (SELECT 1 FROM ensalamentos e WHERE e.turma_atividade_id = t.id
+          AND e.chave_importacao LIKE 'pdf2026:ensalamento:%' AND e.tipo = 'outro' AND e.atualizado_em = e.criado_em))`,
+    aviso:
+      "A reclassificação 0003 ainda não está refletida nos dados. Confira a categoria das turmas em “Outro” e salve essas turmas e os vínculos com as salas no painel do mapa. A categoria salva é mantida, mesmo que seja “Outro”.",
+  },
+  {
+    migracao: "0004_sistema_eventos.sql",
+    consulta: `SELECT 1 FROM conteudos WHERE tipo = 'eventos' AND publicado <> 0
+      AND json_valid(dados_json) = 1 AND json_extract(dados_json, '$.exemplo') = 1`,
+    aviso: "A ocultação de exemplos da migração 0004 ainda não está refletida nos dados.",
+  },
+  {
+    migracao: "0004_sistema_eventos.sql",
+    consulta: (foiPublicado) => `SELECT 1 ${eventoSemCopia} AND (${foiPublicado})`,
+    aviso: `A migração 0004 ainda não copiou todo evento antigo para a área de eventos. ${abrirPortal}`,
+  },
+  // título e endereço mudam no painel, então só a pessoa sabe se o rascunho foi excluído
+  {
+    migracao: "0004_sistema_eventos.sql",
+    rascunhos: true,
+    consulta: (foiPublicado) => `SELECT 1 ${eventoSemCopia} AND NOT (${foiPublicado})`,
+    aviso:
+      "Há rascunho de evento antigo que não está na área de eventos, e o banco não mostra se ele foi excluído ou se a migração 0004 não terminou. Se a gestão excluiu o rascunho, rode npm run db:migrate:local -- --manter-exclusoes. Se ninguém excluiu, veja em docs/recuperacao.md como trazer o rascunho de volta.",
+  },
+  {
+    migracao: "0007_amusing_toad_men.sql",
+    consulta: `SELECT 1 FROM conteudos WHERE tipo = 'documentos' AND publicado = 0
+      AND json_valid(dados_json) = 1 AND json_extract(dados_json, '$.link') LIKE '/documentacao/%'`,
+    aviso: `A migração 0007 ainda não retirou do catálogo os documentos internos. ${abrirPortal}`,
+  },
+  // só os registros nunca editados mostram que o valor padrão da coluna ficou para trás
+  {
+    migracao: "0008_massive_shooting_star.sql",
+    consulta: `SELECT 1 FROM turmas_atividades WHERE chave_importacao LIKE 'pdf2026:%'
+      AND nivel_ensino = 'medio' AND atualizado_em = criado_em
+      AND (CAST(serie AS INTEGER) BETWEEN 6 AND 9 OR tipo NOT IN ('aula_regular', 'curso_tecnico'))`,
+    aviso:
+      "A migração 0008 ainda não definiu o nível de ensino das turmas antigas. Confira o nível e salve essas turmas no painel do mapa.",
+  },
+  {
+    migracao: "0017_first_randall.sql",
+    consulta: `SELECT 1 FROM turmas_atividades WHERE ano = 2026 AND atualizado_em = criado_em
+      AND substr(inicio_validade, 1, 4) NOT IN ('', '2026')
+      UNION ALL SELECT 1 FROM representantes r JOIN turmas_atividades t ON t.id = r.turma_atividade_id
+      WHERE r.ano = 2026 AND t.ano <> 2026 AND r.atualizado_em = r.criado_em`,
+    aviso:
+      "A migração 0017 ainda não definiu o ano das turmas ou dos representantes antigos. Confira o ano e salve esses registros no painel.",
+  },
+];
+
+// repete só o que dá sempre o mesmo resultado e não apaga uma escolha da gestão
+const anexosPublicados = [
+  ["documentos_eventos", "eventos_internos", "evento_id"],
+  ["documentos_campeonato", "campeonatos", "campeonato_id"],
+  ["atualizacoes_campeonato", "campeonatos", "campeonato_id"],
+  ["documentos_reuniao", "reunioes", "reuniao_id"],
+  ["itens_reuniao", "reunioes", "reuniao_id"],
+  ["votacoes_reuniao", "reunioes", "reuniao_id"],
+  ["presencas_reuniao", "reunioes", "reuniao_id"],
+];
+const dadosRefeitos = [
+  {
+    migracao: "0017_first_randall.sql",
+    tabela: "campeonatos",
+    valor:
+      "ano = CAST(COALESCE(NULLIF(substr(data_inicial, 1, 4), ''), substr(criado_em, 1, 4)) AS INTEGER)",
+    condicao: "ano IS NULL",
+  },
+  ...[
+    "conteudos",
+    "calendarios_escolares",
+    "eventos_internos",
+    "campeonatos",
+    "reunioes",
+    "representantes",
+    "turmas_atividades",
+  ].map((tabela) => ({
+    migracao: "0020_historico_publicacao.sql",
+    tabela,
+    valor: "ja_publicado = 1",
+    condicao: "ja_publicado = 0 AND publicado = 1",
+  })),
+  ...anexosPublicados.map(([tabela, pai, chave]) => ({
+    migracao: "0020_historico_publicacao.sql",
+    tabela,
+    valor: "ja_publicado = 1",
+    condicao: `ja_publicado = 0 AND publicado = 1 AND ativo = 1${tabela === "votacoes_reuniao" ? " AND interno = 0" : ""}
+      AND EXISTS (SELECT 1 FROM ${pai} p WHERE p.id = ${tabela}.${chave} AND p.publicado = 1 AND p.ativo = 1)`,
+  })),
+  {
+    migracao: "0030_chave_e_ano_protocolo.sql",
+    tabela: "mensagens",
+    valor: "ano_protocolo = CAST(substr(criado_em, 1, 4) AS INTEGER)",
+    condicao: "ano_protocolo IS NULL AND length(criado_em) >= 4",
+  },
+];
+
+// encontra até onde a base já chegou, sem reconhecer uma migração que só falta criar gatilhos
+function reconhecerVersao(etapas, atual) {
+  const nomes = new Set(gatilhosDe(atual).map(({ nome }) => nome));
+  let ultima = etapas.findLastIndex(({ estrutura }) => !conferirTabelas(estrutura, atual).length);
+  while (ultima > 0) {
+    const anterior = etapas[ultima - 1].estrutura;
+    const antigos = new Set(gatilhosDe(anterior).map(({ nome }) => nome));
+    const novos = gatilhosDe(etapas[ultima].estrutura).filter(({ nome }) => !antigos.has(nome));
+    if (
+      !novos.length ||
+      novos.some(({ nome }) => nomes.has(nome)) ||
+      conferirTabelas(etapas[ultima].estrutura, anterior).length
+    )
+      break;
+    ultima -= 1;
+  }
+  if (ultima < 0) return ultima;
+  const atuais = gatilhosDe(etapas[ultima].estrutura).map(({ nome }) => nome);
+  const retirados = new Set(
+    etapas
+      .slice(0, ultima)
+      .flatMap(({ estrutura }) => gatilhosDe(estrutura).map(({ nome }) => nome))
+      .filter((nome) => !atuais.includes(nome) && nomes.has(nome)),
+  );
+  const erros = [
+    ...conferirGatilhos(etapas[ultima].estrutura, atual),
+    ...[...retirados].map((nome) => `Gatilho antigo: ${nome}`),
+  ];
+  if (erros.length)
+    throw new Error(
+      `As proteções do banco não estão completas. ${semAlteracao}\n${erros.join("\n")}\n${orientarGatilhos(erros)}`,
+    );
+  return ultima;
+}
+
+export function planejarCompatibilidade(banco, migracoes, { manterExclusoes = false } = {}) {
   const referencia = new DatabaseSync(":memory:");
   try {
     const possuiHistorico = banco
@@ -156,60 +339,42 @@ export function planejarCompatibilidade(banco, migracoes) {
         : [],
     );
     const atual = lerEstrutura(banco);
-    let reconhecidas = [];
-    let estruturaEsperada = [];
-    for (const [indice, nome] of migracoesDaPrevia.entries()) {
+    const etapas = migracoesDaPrevia.map((nome) => {
       const migracao = migracoes.find((item) => item.nome === nome);
       if (!migracao) throw new Error(`Migração da prévia não encontrada: ${nome}`);
       referencia.exec(migracao.sql);
-      estruturaEsperada = lerEstrutura(referencia);
-      // confere também a regra que protege os integrantes já publicados
-      const faltaProtecaoEquipe =
-        nome === "0021_arquivo_publicacoes.sql" &&
-        !banco
-          .prepare(
-            "SELECT 1 FROM sqlite_master WHERE type = 'trigger' AND name = 'conteudos_preserva_publicados'",
-          )
-          .get();
-      if (!faltaProtecaoEquipe && !conferirEstrutura(estruturaEsperada, atual).length)
-        reconhecidas = migracoesDaPrevia.slice(0, indice + 1);
-    }
-    const registrar = reconhecidas.filter((nome) => !aplicadas.has(nome));
-    if (registrar.includes("0003_reclassificar_mapa_2026.sql")) {
-      const turmas = banco
-        .prepare(
-          `SELECT COUNT(*) AS total FROM turmas_atividades
-        WHERE chave_importacao LIKE 'pdf2026:turma:%' AND tipo = 'outro' AND nome <> 'Reforço'`,
-        )
-        .get().total;
-      const ensalamentos = banco
-        .prepare(
-          `SELECT COUNT(*) AS total FROM ensalamentos
-        WHERE chave_importacao LIKE 'pdf2026:ensalamento:%' AND tipo = 'outro'
-        AND turma_atividade_id IN (SELECT id FROM turmas_atividades WHERE chave_importacao LIKE 'pdf2026:turma:%' AND nome <> 'Reforço')`,
-        )
-        .get().total;
-      if (turmas || ensalamentos)
-        throw new Error(
-          "A reclassificação 0003 ainda não está refletida nos dados. O histórico não foi alterado.",
-        );
-    }
-    if (
-      registrar.includes("0004_sistema_eventos.sql") &&
-      banco
-        .prepare(
-          `SELECT COUNT(*) AS total FROM conteudos
-      WHERE tipo = 'eventos' AND json_valid(dados_json) = 1 AND json_extract(dados_json, '$.exemplo') = 1 AND publicado <> 0`,
-        )
-        .get().total
-    ) {
-      throw new Error(
-        "A ocultação de exemplos da migração 0004 ainda não está refletida nos dados. O histórico não foi alterado.",
-      );
-    }
+      return { nome, estrutura: lerEstrutura(referencia) };
+    });
+    let estruturaEsperada = etapas.at(-1).estrutura;
+    const registrar = etapas
+      .slice(0, reconhecerVersao(etapas, atual) + 1)
+      .map(({ nome }) => nome)
+      .filter((nome) => !aplicadas.has(nome));
+    // a marca de que já esteve no ar só existe a partir da 0020
+    const temMarca = atual
+      .find(({ nome }) => nome === "conteudos")
+      ?.colunas.some(({ nome }) => nome === "ja_publicado");
+    const foiPublicado = `c.publicado <> 0${temMarca ? " OR c.ja_publicado <> 0" : ""}`;
+    const avisos = dadosPendentes
+      .filter(({ rascunhos }) => !(rascunhos && manterExclusoes))
+      .filter(
+        ({ migracao, consulta }) =>
+          registrar.includes(migracao) &&
+          banco.prepare(typeof consulta === "function" ? consulta(foiPublicado) : consulta).get(),
+      )
+      .map(({ aviso }) => aviso);
+    if (avisos.length) throw new Error(`${avisos.join("\n")}\n${semAlteracao}`);
+    const refazer = dadosRefeitos
+      .filter(
+        ({ migracao, tabela, condicao }) =>
+          registrar.includes(migracao) &&
+          banco.prepare(`SELECT 1 FROM ${tabela} WHERE ${condicao}`).get(),
+      )
+      .map(({ tabela, valor, condicao }) => `UPDATE ${tabela} SET ${valor} WHERE ${condicao}`);
     // ensaia as migrações restantes no backup antes de alterar o histórico real
     banco.exec("SAVEPOINT conferir_migracoes");
     try {
+      for (const sql of refazer) banco.exec(sql);
       for (const migracao of migracoes) {
         if (!aplicadas.has(migracao.nome) && !registrar.includes(migracao.nome))
           banco.exec(migracao.sql);
@@ -222,13 +387,13 @@ export function planejarCompatibilidade(banco, migracoes) {
     } catch (erro) {
       const diferencas = conferirEstrutura(estruturaEsperada, atual);
       throw new Error(
-        `O banco não é compatível com as migrações: ${erro.message}${diferencas.length ? "\n" + diferencas.join("\n") : ""}`,
+        `O banco não é compatível com as migrações: ${erro.message}${diferencas.length ? "\n" + diferencas.join("\n") : ""}\n${orientarGatilhos(diferencas)}`.trimEnd(),
         { cause: erro },
       );
     } finally {
       banco.exec("ROLLBACK TO conferir_migracoes; RELEASE conferir_migracoes");
     }
-    return { registrar, estruturaEsperada };
+    return { registrar, refazer, estruturaEsperada };
   } finally {
     referencia.close();
   }

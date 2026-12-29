@@ -10,11 +10,16 @@ import {
 } from "./lib/compatibilidade-migracoes.mjs";
 import { esconderDados, exportarLocal } from "./lib/ordenar-copia.mjs";
 
-const argumentos = process.argv.slice(2);
+const recebidos = process.argv.slice(2);
+// confirma que a gestão excluiu os rascunhos que o banco não consegue explicar
+const manterExclusoes = recebidos.includes("--manter-exclusoes");
+const argumentos = recebidos.filter((argumento) => argumento !== "--manter-exclusoes");
 let persistencia = path.resolve(".wrangler/state");
 if (argumentos.length) {
   if (argumentos.length !== 2 || argumentos[0] !== "--persist-to")
-    throw new Error("Use somente --persist-to <pasta> para escolher outro banco local.");
+    throw new Error(
+      "Use somente --persist-to <pasta> para escolher outro banco local e --manter-exclusoes para aceitar os rascunhos que a gestão excluiu.",
+    );
   persistencia = path.resolve(argumentos[1]);
 }
 const abrir = () =>
@@ -72,7 +77,7 @@ try {
         "O banco apresenta erros de integridade ou de chaves estrangeiras. Nenhuma migração foi aplicada.",
       );
     }
-    plano = planejarCompatibilidade(copia, migracoes);
+    plano = planejarCompatibilidade(copia, migracoes, { manterExclusoes });
   } finally {
     copia.close();
   }
@@ -83,7 +88,9 @@ try {
       ...plano.registrar.map((nome) =>
         proxy.env.DB.prepare("INSERT INTO d1_migrations (name) VALUES (?)").bind(nome),
       ),
+      ...plano.refazer.map((sql) => proxy.env.DB.prepare(sql)),
     ]);
+    if (plano.refazer.length) console.log("Dados antigos completados junto com o histórico.");
     console.log(`Estrutura conferida: ${plano.registrar.length} migrações da prévia reconhecidas.`);
   }
   await proxy.dispose();

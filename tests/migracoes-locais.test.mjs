@@ -8,6 +8,7 @@ import "../scripts/registrar-typescript-testes.mjs";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { getPlatformProxy } from "wrangler";
+import { bancoDaPrevia } from "./apoio/banco-previa.mjs";
 import { migrar } from "./apoio/portal-memoria.mjs";
 import { anoVigente } from "./apoio/relogio.mjs";
 import {
@@ -24,29 +25,6 @@ const migracoes = await Promise.all(
     .map(async (nome) => ({ nome, sql: await readFile(`drizzle/${nome}`, "utf8") })),
 );
 
-async function bancoDaPrevia(banco = new DatabaseSync(":memory:")) {
-  const prepare = (sql, valores = []) => ({
-    bind: (...recebidos) => prepare(sql, recebidos),
-    async first() {
-      return banco.prepare(sql).get(...valores) ?? null;
-    },
-    async all() {
-      return { results: banco.prepare(sql).all(...valores) };
-    },
-    async run() {
-      return banco.prepare(sql).run(...valores);
-    },
-  });
-  const d1 = {
-    prepare,
-    async batch(comandos) {
-      return Promise.all(comandos.map((comando) => comando.all()));
-    },
-  };
-  const inicializador = await import(`../db/inicializar.ts?teste=${Math.random()}`);
-  await ambienteDaRequisicao.run({ DB: d1 }, () => inicializador.garantirBanco());
-  return banco;
-}
 // um banco local antigo continua abrindo sem o comando de migração
 test("a prévia atualiza um banco antigo e mantém os dados e os mandatos", async () => {
   const banco = new DatabaseSync(":memory:");
@@ -744,4 +722,308 @@ test("o migrador local cria backup e aplica a 0030 preservando mensagens antigas
   } finally {
     await depois.dispose();
   }
+});
+
+// a estrutura das tabelas sozinha não prova que a migração terminou
+test("o migrador diz qual proteção falta e só reconhece depois que ela volta", async () => {
+  for (const nome of [
+    "guardar_sala_update",
+    "salas_por_dia_insert",
+    "conteudos_preserva_publicados",
+    "reunioes_marca_publicacao_1",
+    "partidas_mesmo_campeonato_update",
+  ]) {
+    const banco = await bancoDaPrevia();
+    try {
+      const { sql } = banco.prepare("SELECT sql FROM sqlite_master WHERE name = ?").get(nome);
+      banco.exec(`DROP TRIGGER ${nome}`);
+      const antes = retrato(banco);
+      assert.throws(
+        () => planejarCompatibilidade(banco, migracoes),
+        (erro) =>
+          erro.message.includes(`Gatilho ausente: ${nome}`) &&
+          !/Gatilho.*\n.*Gatilho/.test(erro.message) &&
+          /histórico não foi alterado/.test(erro.message) &&
+          /Abra o portal local/.test(erro.message),
+        nome,
+      );
+      assert.deepEqual(retrato(banco), antes);
+      // com o mesmo nome e outra regra a proteção também não vale
+      banco.exec(sql.replace(/RAISE\(ABORT, '\w+'\)|'reunioes'|SET ja_publicado = 1|INSERT INTO historico_salas_turma/, (trecho) =>
+        trecho.startsWith("RAISE") ? "RAISE(IGNORE)" : trecho.replace("ja_publicado = 1", "ja_publicado = 0").replace("INSERT", "INSERT OR IGNORE"),
+      ));
+      assert.throws(
+        () => planejarCompatibilidade(banco, migracoes),
+        (erro) => erro.message.includes(`Gatilho diferente: ${nome}`),
+        nome,
+      );
+      // abrir o portal recria o que faltava
+      banco.exec(`DROP TRIGGER ${nome}`);
+      await bancoDaPrevia(banco);
+      assert.equal(planejarCompatibilidade(banco, migracoes).registrar.length, migracoes.length);
+    } finally {
+      banco.close();
+    }
+  }
+});
+
+test("o migrador acusa uma regra antiga que deveria ter saído", async () => {
+  const banco = await bancoDaPrevia();
+  try {
+    banco.exec(
+      "CREATE TRIGGER salas_por_horario_insert BEFORE INSERT ON ensalamentos BEGIN SELECT RAISE(ABORT, 'sala_ocupada'); END",
+    );
+    assert.throws(
+      () => planejarCompatibilidade(banco, migracoes),
+      /Gatilho antigo: salas_por_horario_insert/,
+    );
+    await bancoDaPrevia(banco);
+    assert.equal(planejarCompatibilidade(banco, migracoes).registrar.length, migracoes.length);
+  } finally {
+    banco.close();
+  }
+});
+
+test("uma base que parou em qualquer versão recebe só o que falta", async () => {
+  for (const item of migracoes) {
+    const banco = new DatabaseSync(":memory:");
+    try {
+      await migrar(banco, item.nome.slice(0, 4));
+      // a 0003 só corrige dados e é reconhecida quando não há nada para corrigir
+      assert.deepEqual(
+        planejarCompatibilidade(banco, migracoes).registrar,
+        item.nome.startsWith("0002") ? ["0003_reclassificar_mapa_2026.sql"] : [],
+        item.nome,
+      );
+    } finally {
+      banco.close();
+    }
+  }
+  // sem histórico, uma base criada até a 0030 recebe só o índice e os gatilhos novos
+  const banco = await bancoDaPrevia();
+  try {
+    banco.exec("DROP INDEX ensalamentos_ocupacao_idx");
+    for (const { name } of banco
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'trigger'")
+      .all())
+      if (migracoes.at(-1).sql.includes(`CREATE TRIGGER ${name} `)) banco.exec(`DROP TRIGGER ${name}`);
+    assert.deepEqual(
+      planejarCompatibilidade(banco, migracoes).registrar,
+      migracoes.slice(0, 31).map((item) => item.nome),
+    );
+  } finally {
+    banco.close();
+  }
+});
+
+// tira as proteções por um momento para imitar uma atualização que parou antes dos dados
+function semGatilhos(banco, comandos) {
+  const gatilhos = banco.prepare("SELECT name, sql FROM sqlite_master WHERE type = 'trigger'").all();
+  for (const { name } of gatilhos) banco.exec(`DROP TRIGGER ${name}`);
+  banco.exec(comandos);
+  for (const { sql } of gatilhos) banco.exec(sql);
+}
+
+test("o migrador explica os dados que uma migração deveria ter mudado", async () => {
+  for (const [comandos, aviso] of [
+    [
+      `INSERT INTO conteudos (tipo, titulo, dados_json, publicado) VALUES ('eventos', 'Feira', '{"titulo":"Feira"}', 1)`,
+      /0004.*evento/i,
+    ],
+    [
+      `INSERT INTO conteudos (tipo, titulo, dados_json, publicado) VALUES ('documentos', 'Interno', '{"link":"/documentacao/a.pdf"}', 0)`,
+      /0007.*documento/i,
+    ],
+    [
+      `UPDATE turmas_atividades SET nivel_ensino = 'medio' WHERE id = (SELECT id FROM turmas_atividades WHERE nivel_ensino <> 'medio' AND chave_importacao LIKE 'pdf2026:%' LIMIT 1)`,
+      /0008.*nível/i,
+    ],
+    [
+      `UPDATE turmas_atividades SET inicio_validade = '2025-02-01' WHERE id = (SELECT min(id) FROM turmas_atividades)`,
+      /0017.*ano/i,
+    ],
+  ]) {
+    const banco = await bancoDaPrevia();
+    try {
+      semGatilhos(banco, comandos);
+      const antes = retrato(banco);
+      assert.throws(
+        () => planejarCompatibilidade(banco, migracoes),
+        (erro) => aviso.test(erro.message) && /histórico não foi alterado/.test(erro.message),
+        String(aviso),
+      );
+      assert.deepEqual(retrato(banco), antes);
+    } finally {
+      banco.close();
+    }
+  }
+});
+
+test("o migrador completa só os dados que podem ser refeitos com segurança", async () => {
+  const banco = await bancoDaPrevia();
+  try {
+    assert.deepEqual(planejarCompatibilidade(banco, migracoes).refazer, []);
+    semGatilhos(
+      banco,
+      `INSERT INTO campeonatos (id, slug, nome, modalidade, data_inicial, ano, publicado, ja_publicado) VALUES
+        (1, 'a', 'A', 'Futsal', '2025-05-01', NULL, 1, 0), (2, 'b', 'B', 'Futsal', '2026-05-01', 2026, 0, 0);
+      INSERT INTO documentos_campeonato (id, campeonato_id, titulo, arquivo_url, tipo, publicado, ativo, ja_publicado) VALUES
+        (1, 1, 'Público', '/a.pdf', 'regulamento', 1, 1, 0), (2, 2, 'De rascunho', '/b.pdf', 'regulamento', 1, 1, 0);
+      INSERT INTO reunioes (id, slug, titulo, tipo, publicado) VALUES (1, 'r', 'R', 'representantes', 1);
+      INSERT INTO votacoes_reuniao (id, reuniao_id, titulo, publicado, ativo, interno) VALUES (1, 1, 'Interna', 1, 1, 1), (2, 1, 'Aberta', 1, 1, 0);
+      INSERT INTO conteudos (id, tipo, titulo, dados_json, publicado) VALUES (900, 'noticias', 'Quebrada', '{', 1), (901, 'noticias', 'Rascunho', '{}', 0);
+      INSERT INTO mensagens (id, nome, turma, assunto, titulo, mensagem, criado_em) VALUES (1, 'A', 'B', 'C', 'D', 'E', '2025-03-01 12:00:00')`,
+    );
+    const antes = retrato(banco);
+    const plano = planejarCompatibilidade(banco, migracoes);
+    assert.equal(plano.registrar.length, migracoes.length);
+    // o plano só ensaia e quem grava é o comando, junto com o histórico
+    assert.deepEqual(retrato(banco), antes);
+    for (const sql of plano.refazer) banco.exec(sql);
+    const valores = (sql) => banco.prepare(sql).all().map((linha) => Object.values(linha));
+    assert.deepEqual(valores("SELECT id, ano, ja_publicado FROM campeonatos"), [[1, 2025, 1], [2, 2026, 0]]);
+    assert.deepEqual(valores("SELECT id, ja_publicado FROM documentos_campeonato"), [[1, 1], [2, 0]]);
+    assert.deepEqual(valores("SELECT id, ja_publicado FROM votacoes_reuniao"), [[1, 0], [2, 1]]);
+    assert.deepEqual(valores("SELECT id, ja_publicado, dados_json FROM conteudos WHERE id >= 900"), [[900, 1, "{"], [901, 0, "{}"]]);
+    assert.deepEqual(valores("SELECT ano_protocolo FROM mensagens"), [[2025]]);
+    // a repetição não encontra mais nada
+    assert.deepEqual(planejarCompatibilidade(banco, migracoes).refazer, []);
+  } finally {
+    banco.close();
+  }
+});
+
+test("só a decisão da pessoa aceita o rascunho de evento que falta", async () => {
+  const antigo = (id, titulo, publicado) =>
+    `INSERT INTO conteudos (id, tipo, titulo, dados_json, publicado) VALUES (${id}, 'eventos', '${titulo}', '{"titulo":"${titulo}"}', ${publicado});`;
+  const conferir = async (comandos, testar) => {
+    const banco = await bancoDaPrevia();
+    try {
+      banco.exec("INSERT INTO entradas_painel (id, acesso_id, nome, cargo) VALUES (1, 1, 'A', 'presidente')");
+      banco.exec(comandos);
+      const antes = retrato(banco);
+      await testar(banco);
+      assert.deepEqual(retrato(banco), antes);
+    } finally {
+      banco.close();
+    }
+  };
+  const faltaPublicado = (banco) => {
+    for (const manterExclusoes of [false, true])
+      assert.throws(
+        () => planejarCompatibilidade(banco, migracoes, { manterExclusoes }),
+        /0004 ainda não copiou/,
+      );
+  };
+
+  // o título e o endereço de outro evento não provam o que houve com o rascunho
+  for (const indicio of [
+    "",
+    "INSERT INTO acoes_painel (entrada_id, resumo, recurso) VALUES (1, 'Evento “Feira” excluído', 'eventos')",
+    "INSERT INTO eventos_internos (slug, titulo) VALUES ('evento-legado-901', 'Gincana')",
+    "INSERT INTO eventos_internos (slug, titulo) VALUES ('evento-legado-901-escola', 'Gincana')",
+  ])
+    await conferir(antigo(900, "Feira", 0) + indicio, (banco) => {
+      assert.throws(
+        () => planejarCompatibilidade(banco, migracoes),
+        (erro) =>
+          /rascunho/i.test(erro.message) &&
+          /--manter-exclusoes/.test(erro.message) &&
+          /histórico não foi alterado/.test(erro.message) &&
+          !/Abra o portal local/.test(erro.message),
+        indicio,
+      );
+      assert.equal(
+        planejarCompatibilidade(banco, migracoes, { manterExclusoes: true }).registrar.length,
+        migracoes.length,
+      );
+    });
+  // o que já foi publicado não é rascunho, mesmo fora do ar
+  await conferir(antigo(900, "Feira", 1), faltaPublicado);
+  await conferir(
+    `${antigo(900, "Feira", 1)} UPDATE conteudos SET publicado = 0 WHERE id = 900`,
+    faltaPublicado,
+  );
+
+  // uma base anterior à marca de publicação também recebe a resposta certa
+  for (const publicado of [0, 1]) {
+    const banco = new DatabaseSync(":memory:");
+    try {
+      await migrar(banco, "0018");
+      banco.exec(`DROP TABLE d1_migrations; ${antigo(900, "Feira", publicado)}`);
+      if (publicado) faltaPublicado(banco);
+      else {
+        assert.throws(() => planejarCompatibilidade(banco, migracoes), /--manter-exclusoes/);
+        assert.ok(planejarCompatibilidade(banco, migracoes, { manterExclusoes: true }).registrar.length);
+      }
+    } finally {
+      banco.close();
+    }
+  }
+});
+
+test("a categoria Outro escolhida pela gestão não impede o reconhecimento", async () => {
+  const banco = await bancoDaPrevia();
+  try {
+    const { id } = banco
+      .prepare("SELECT id FROM turmas_atividades WHERE chave_importacao LIKE 'pdf2026:turma:%' AND tipo = 'aula_regular' LIMIT 1")
+      .get();
+    // sem edição no painel a categoria ainda é a da carga antiga
+    banco.exec(`UPDATE turmas_atividades SET tipo = 'outro' WHERE id = ${id};
+      UPDATE ensalamentos SET tipo = 'outro' WHERE turma_atividade_id = ${id}`);
+    assert.throws(
+      () => planejarCompatibilidade(banco, migracoes),
+      /reclassificação 0003[^\n]*categoria[^\n]*salve/,
+    );
+    // salvar no painel confirma a escolha
+    banco.exec(`UPDATE turmas_atividades SET atualizado_em = datetime(criado_em, '+1 day') WHERE id = ${id};
+      UPDATE ensalamentos SET atualizado_em = datetime(criado_em, '+1 day') WHERE turma_atividade_id = ${id}`);
+    const plano = planejarCompatibilidade(banco, migracoes);
+    assert.equal(plano.registrar.length, migracoes.length);
+    assert.deepEqual(plano.refazer, []);
+    assert.equal(banco.prepare("SELECT tipo FROM turmas_atividades WHERE id = ?").get(id).tipo, "outro");
+  } finally {
+    banco.close();
+  }
+});
+
+test("o migrador orienta de um jeito o gatilho que falta e de outro o que está diferente", async () => {
+  const banco = await bancoDaPrevia();
+  const recusa = () => {
+    try {
+      planejarCompatibilidade(banco, migracoes);
+    } catch (erro) {
+      return erro.message;
+    }
+    return "";
+  };
+  const alterar = (nome) => {
+    const { sql } = banco.prepare("SELECT sql FROM sqlite_master WHERE name = ?").get(nome);
+    banco.exec(`DROP TRIGGER ${nome}; ${sql.replace("json_quebrado", "outra_regra")}`);
+  };
+  try {
+    alterar("conteudos_json_update");
+    const diferente = recusa();
+    assert.match(diferente, /Gatilho diferente: conteudos_json_update/);
+    assert.match(diferente, /cópia[^]*compare[^]*retire[^]*docs\/recuperacao\.md/i);
+    assert.match(diferente, /não troca/);
+    // a prévia não troca uma regra desconhecida em silêncio
+    await bancoDaPrevia(banco);
+    assert.equal(recusa(), diferente);
+    banco.exec("DROP TRIGGER reunioes_json_insert");
+    const ambos = recusa();
+    assert.match(ambos, /Gatilho ausente: reunioes_json_insert/);
+    assert.match(ambos, /Abra o portal local/);
+    assert.match(ambos, /retire/);
+    // o caminho do guia termina com as duas proteções no lugar
+    banco.exec("DROP TRIGGER conteudos_json_update");
+    assert.doesNotMatch(recusa(), /retire/);
+    await bancoDaPrevia(banco);
+    assert.equal(recusa(), "");
+  } finally {
+    banco.close();
+  }
+  const guia = await readFile("docs/recuperacao.md", "utf8");
+  assert.match(guia, /DROP TRIGGER/);
+  assert.match(guia, /--manter-exclusoes/);
 });

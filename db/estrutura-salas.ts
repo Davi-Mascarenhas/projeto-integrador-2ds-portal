@@ -21,6 +21,60 @@ export function condicaoConflitoSala(
     )`;
 }
 
+export type OcupacaoSala = {
+  inicioValidade: string;
+  fimValidade: string;
+  horarioInicial: string;
+  horarioFinal: string;
+  dias: number;
+};
+
+type PeriodoSala = OcupacaoSala & { inicio: number; fim: number };
+
+// conta os dias uma única vez para a comparação de muitos registros ser rápida
+export function periodoDaSala<Item extends OcupacaoSala>(item: Item): Item & PeriodoSala {
+  const dia = (data: string) => Date.parse(`${data}T00:00:00Z`) / 86_400_000;
+  return {
+    ...item,
+    inicio: dia(item.inicioValidade || "0001-01-01"),
+    fim: dia(item.fimValidade || "9999-12-31"),
+  };
+}
+
+// repete a mesma regra fora do banco para conferir muitos registros de uma vez
+export function salasEmConflito(uma: PeriodoSala, outra: PeriodoSala) {
+  if (
+    uma.horarioInicial &&
+    outra.horarioInicial &&
+    (uma.horarioInicial >= outra.horarioFinal || outra.horarioInicial >= uma.horarioFinal)
+  )
+    return false;
+  const emComum = uma.dias & outra.dias;
+  if (!emComum) return false;
+  const inicio = Math.max(uma.inicio, outra.inicio);
+  const duracao = Math.min(uma.fim, outra.fim) - inicio;
+  // o dia zero da contagem é uma quinta e o primeiro bit representa segunda
+  const primeiroDia = (((inicio + 3) % 7) + 7) % 7;
+  for (let dia = 0; dia <= Math.min(duracao, 6); dia += 1)
+    if (emComum & (1 << ((primeiroDia + dia) % 7))) return true;
+  return false;
+}
+
+// percorre as ocupações pelo início e só compara as que ainda não terminaram
+export function temConflitoNaSala(ocupacoes: Array<PeriodoSala & { mudou: boolean }>) {
+  let abertas: typeof ocupacoes = [];
+  // um período invertido ou com data ilegível não chega a ocupar a sala
+  const validas = ocupacoes.filter((item) => item.fim >= item.inicio);
+  for (const nova of validas.sort((a, b) => a.inicio - b.inicio)) {
+    abertas = abertas.filter((item) => item.fim >= nova.inicio);
+    // um conflito antigo que a cópia não toca continua como está
+    if (abertas.some((item) => (nova.mudou || item.mudou) && salasEmConflito(item, nova)))
+      return true;
+    abertas.push(nova);
+  }
+  return false;
+}
+
 // impede ocupações simultâneas mesmo em gravações que chegam juntas
 export const comandosProtecaoSalas = ["INSERT", "UPDATE"].map(
   (operacao) => `

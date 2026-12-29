@@ -197,9 +197,7 @@ export async function concluirHistoricoAcao(
     return;
   }
   if (!resposta.ok) {
-    // a importação grava em grupos e um conflito pode chegar depois do primeiro
-    const parcial = contexto.acao === "importar" && resposta.status === 409;
-    if (resposta.status >= 400 && resposta.status < 500 && !parcial)
+    if (resposta.status >= 400 && resposta.status < 500)
       await getD1()
         .prepare("DELETE FROM acoes_painel WHERE id = ? AND situacao = 'pendente'")
         .bind(contexto.linha)
