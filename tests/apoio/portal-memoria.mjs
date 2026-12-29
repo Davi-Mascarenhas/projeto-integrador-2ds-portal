@@ -1,5 +1,6 @@
 // usa um banco e uma biblioteca descartáveis para os testes não alterarem o site local
 import assert from "node:assert/strict";
+import { createHash } from "node:crypto";
 import { DatabaseSync } from "node:sqlite";
 import { readFile, readdir, stat } from "node:fs/promises";
 import path from "node:path";
@@ -9,7 +10,10 @@ export async function migrar(sqlite, ate = "9999") {
   sqlite.exec(`CREATE TABLE IF NOT EXISTS "d1_migrations" (
     id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT UNIQUE,
     applied_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP NOT NULL)`);
-  const aplicadas = sqlite.prepare("SELECT name FROM d1_migrations").all().map(({ name }) => name);
+  const aplicadas = sqlite
+    .prepare("SELECT name FROM d1_migrations")
+    .all()
+    .map(({ name }) => name);
   for (const nome of (await readdir("drizzle")).filter((item) => item.endsWith(".sql")).sort()) {
     if (aplicadas.includes(nome) || nome.slice(0, 4) > ate) continue;
     sqlite.exec(await readFile(`drizzle/${nome}`, "utf8"));
@@ -64,22 +68,35 @@ export async function abrirPortalMemoria({ variaveis = {}, assets = false, entra
     },
   };
   const objetos = new Map();
+  const etag = (bytes) => createHash("md5").update(bytes).digest("hex");
+  const dadosDoObjeto = (item) => ({
+    ...item,
+    size: item.bytes.length,
+    etag: etag(item.bytes),
+    httpEtag: `"${etag(item.bytes)}"`,
+    writeHttpMetadata(headers) {
+      headers.set("content-type", item.httpMetadata?.contentType || "text/plain");
+    },
+  });
   const bucket = {
-    async put(chave, corpo, metadados = {}) {
+    async put(chave, corpo, { onlyIf, ...metadados } = {}) {
+      const atual = objetos.get(chave);
+      if (onlyIf?.etagMatches && (!atual || etag(atual.bytes) !== onlyIf.etagMatches)) return null;
       const bytes = new Uint8Array(await new Response(corpo).arrayBuffer());
       objetos.set(chave, { bytes, uploaded: new Date(), ...metadados });
+      return dadosDoObjeto(objetos.get(chave));
+    },
+    async head(chave) {
+      const item = objetos.get(chave);
+      return item ? dadosDoObjeto(item) : null;
     },
     async get(chave) {
       const item = objetos.get(chave);
       return item
         ? {
-            ...item,
+            ...dadosDoObjeto(item),
             body: new Blob([item.bytes]).stream(),
-            httpEtag: '"teste"',
             arrayBuffer: async () => item.bytes.slice().buffer,
-            writeHttpMetadata(headers) {
-              headers.set("content-type", item.httpMetadata?.contentType || "text/plain");
-            },
           }
         : null;
     },
@@ -225,6 +242,7 @@ export async function abrirPortalMemoria({ variaveis = {}, assets = false, entra
     responder,
     d1,
     sqlite,
+    bucket,
     objetos,
     senhaAdmin: ambiente.ADMIN_PASSWORD,
     async fechar() {

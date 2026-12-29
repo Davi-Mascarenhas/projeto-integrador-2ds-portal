@@ -3,7 +3,7 @@ import { obterAmbiente } from "../../../worker/ambiente";
 import { garantirBanco } from "../../../db/inicializar";
 import { getD1 } from "../../../db";
 import { consultaReferenciaPublica } from "../../arquivos/publicacao";
-import { podeUsarArquivo } from "../../arquivos/acesso";
+import { podeUsarArquivo, reservarEnvio } from "../../arquivos/acesso";
 import { areaRestrita } from "../../lib/cargos";
 import { tipoArquivoValido } from "../../arquivos/formatos";
 
@@ -45,6 +45,18 @@ export async function GET(request: Request) {
   );
 }
 
+// corta só nomes maiores do que os aparelhos aceitam e mantém a extensão
+function nomeGuardado(nome: string) {
+  if (nome.length <= 255) return nome;
+  const extensao = nome.slice(nome.lastIndexOf("."));
+  let inicio = "";
+  for (const letra of nome) {
+    if (inicio.length + letra.length + extensao.length > 255) break;
+    inicio += letra;
+  }
+  return inicio + extensao;
+}
+
 // recebe arquivos privados que poderão ser usados em uma publicação depois
 export async function POST(request: Request) {
   if (!origemValida(request)) return Response.json({ erro: "Origem inválida." }, { status: 403 });
@@ -78,24 +90,43 @@ export async function POST(request: Request) {
       { status: 400 },
     );
   }
-  const nomeSeguro = arquivo.name
+  const nome = nomeGuardado(arquivo.name);
+  const nomeSeguro = nome
     .toLowerCase()
     .replace(/[^a-z0-9._-]+/g, "-")
     .slice(-80);
   const chave = `${Date.now()}-${crypto.randomUUID()}-${nomeSeguro || "arquivo"}`;
-  await bucket.put(chave, bytes, {
-    httpMetadata: { contentType: tipo },
-    customMetadata: {
-      nomeOriginal: arquivo.name,
-      visibilidade: "privada",
-      areaResponsavel: areaRestrita(acesso.usuario!.cargo) || "geral",
-    },
-  });
+  await garantirBanco();
+  const devolver = await reservarEnvio(acesso.usuario!.acessoId, bytes.length);
+  if (!devolver)
+    return Response.json(
+      {
+        erro: "Este envio passa do limite de 500 MB de arquivos por dia deste acesso. Envie um arquivo menor ou tente novamente amanhã.",
+      },
+      { status: 429 },
+    );
+  try {
+    await bucket.put(chave, bytes, {
+      httpMetadata: { contentType: tipo },
+      customMetadata: {
+        nomeOriginal: nome,
+        visibilidade: "privada",
+        areaResponsavel: areaRestrita(acesso.usuario!.cargo) || "geral",
+      },
+    });
+  } catch (erro) {
+    console.error("Não foi possível guardar o arquivo.", erro);
+    await devolver();
+    return Response.json(
+      { erro: "Não foi possível guardar o arquivo agora. Tente novamente." },
+      { status: 503 },
+    );
+  }
   return Response.json(
     {
       chave,
       url: `/api/arquivos/${encodeURIComponent(chave)}`,
-      nome: arquivo.name,
+      nome,
       visibilidade: "privada",
     },
     { status: 201 },

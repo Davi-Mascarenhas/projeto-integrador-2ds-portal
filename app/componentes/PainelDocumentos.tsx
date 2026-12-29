@@ -76,7 +76,7 @@ export default function PainelDocumentos({
       setSucesso(
         chave
           ? "PDF enviado. Clique em Salvar versão para atualizar o site."
-          : `“${arquivo.name}” foi guardado na biblioteca e continua privado.`,
+          : `“${resultado.nome || arquivo.name}” foi guardado na biblioteca e continua privado.`,
       );
     } catch (falha) {
       setErro(textoDoErro(falha, "Não foi possível enviar o arquivo."));

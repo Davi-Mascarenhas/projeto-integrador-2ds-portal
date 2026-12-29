@@ -2,6 +2,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
+import { pdfCompleto } from "./apoio/amostras.mjs";
 import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
 import { ativarTitular, entrarNoTeste } from "./apoio/aprovacoes.mjs";
 import { anoDoPortal } from "../app/conteudo/periodos.ts";
@@ -236,11 +237,7 @@ test("a chapa guarda materiais, impede resultados inválidos e preserva o histó
   try {
     const png = await readFile("public/logo-gecep.png");
     const logoUrl = await enviar("logo-chapa.png", "image/png", png);
-    const planoAcaoUrl = await enviar(
-      "plano-acao.pdf",
-      "application/pdf",
-      "%PDF-1.4\nplano fictício\n%%EOF",
-    );
+    const planoAcaoUrl = await enviar("plano-acao.pdf", "application/pdf", pdfCompleto());
     const fotoUrl = await enviar("foto-chapa.png", "image/png", png);
     assert.equal(
       (await (await chamar("/api/arquivos")).json()).itens.filter((item) =>

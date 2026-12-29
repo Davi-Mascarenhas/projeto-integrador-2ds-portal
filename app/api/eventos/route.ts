@@ -42,7 +42,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const { bloqueio, comando } = await prepararEscrita(request);
+  const { bloqueio, comando, liberar } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
     const { acao, entidade, paiId, corpo } = comando;
@@ -60,11 +60,13 @@ export async function POST(request: Request) {
     return Response.json({ item }, { status: 201 });
   } catch (erro) {
     return responderErroEventos(erro, "POST /api/eventos");
+  } finally {
+    await liberar();
   }
 }
 
 export async function PUT(request: Request) {
-  const { bloqueio, comando } = await prepararEscrita(request);
+  const { bloqueio, comando, liberar } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
     const { acao, entidade, registroId, corpo } = comando;
@@ -90,6 +92,8 @@ export async function PUT(request: Request) {
     return Response.json({ item });
   } catch (erro) {
     return responderErroEventos(erro, "PUT /api/eventos");
+  } finally {
+    await liberar();
   }
 }
 

@@ -7,6 +7,7 @@ import { enviando } from "../lib/envios";
 import type { ListaPaginada, Paginacao } from "../eventos/tipos";
 import { lerLista, numero, registro } from "../lib/formatos-api";
 import { ErroRequisicao, requisitar, textoDoErro } from "../lib/requisicao";
+import { reduzirImagem } from "../lib/reduzir-imagem";
 import AvisoErro, { AvisoLista } from "./AvisoErro";
 
 export type Identificador = number;
@@ -214,7 +215,7 @@ export async function enviarArquivoPainel(
   visibilidade: "publica" | "privada" = "publica",
 ) {
   const dados = new FormData();
-  dados.append("arquivo", arquivo);
+  dados.append("arquivo", await reduzirImagem(arquivo));
   dados.append("visibilidade", visibilidade);
   return requisitar<{ url: string; nome?: string }>("/api/arquivos", {
     method: "POST",

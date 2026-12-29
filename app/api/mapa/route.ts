@@ -5,6 +5,7 @@ import {
   alterarConsultaTurma,
   atualizarRegistroMapa,
   criarRegistroMapa,
+  erroFotosMudaram,
   excluirRegistroMapa,
   exportarDadosMapa,
   importarDadosMapa,
@@ -12,6 +13,7 @@ import {
   obterMapaAnterior,
   obterHistoricoTurma,
   fotosParaConferir,
+  type FotosReservadas,
   type SecaoMapa,
 } from "../../mapa/banco";
 import type { EntidadeMapa } from "../../mapa/tipos";
@@ -21,7 +23,13 @@ import { ErroMapa, objetoRecebido } from "../../mapa/validacao";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
 import { ErroJsonInvalido } from "../../lib/corpo-json";
 import type { UsuarioPainel } from "../../lib/sessao";
-import { chaveDoEndereco, ErroArquivoPrivado, validarArquivosDoCargo } from "../../arquivos/acesso";
+import {
+  ErroArmazenamento,
+  ErroArquivoAusente,
+  ErroArquivoPrivado,
+  ErroMuitosArquivos,
+  reservarArquivos,
+} from "../../arquivos/acesso";
 
 // lista as entidades aceitas pela api
 const entidades: EntidadeMapa[] = ["categorias", "locais", "turmas", "ensalamentos"];
@@ -91,31 +99,41 @@ export async function GET(request: Request) {
 
 // cria um registro ou importa uma cópia do mapa
 export async function POST(request: Request) {
+  let liberar: (() => Promise<void>) | undefined;
   try {
-    const { bloqueio, comando } = await prepararEscrita(request);
+    const { bloqueio, comando, fotos } = await prepararEscrita(request);
     if (bloqueio) return bloqueio;
+    liberar = fotos?.liberar;
     // executa a importação quando solicitada
     if (comando.acao === "importar") {
       if (comando.corpo.confirmar !== true) {
         throw new ErroMapa("Confirme a importação antes de alterar os dados.");
       }
-      return Response.json(await importarDadosMapa(comando.corpo.dados));
+      return Response.json(await importarDadosMapa(comando.corpo.dados, fotos?.reservadas));
     }
 
     // cria um registro na entidade informada
-    const item = await criarRegistroMapa(validarEntidade(comando.entidade), comando.corpo.dados);
+    const item = await criarRegistroMapa(
+      validarEntidade(comando.entidade),
+      comando.corpo.dados,
+      fotos?.reservadas,
+    );
     if (!item) throw new Error("O banco não devolveu o registro criado.");
     return Response.json({ item }, { status: 201 });
   } catch (erro) {
     return responderErro(erro);
+  } finally {
+    await liberar?.();
   }
 }
 
 // atualiza um registro do mapa
 export async function PUT(request: Request) {
+  let liberar: (() => Promise<void>) | undefined;
   try {
-    const { bloqueio, comando } = await prepararEscrita(request);
+    const { bloqueio, comando, fotos } = await prepararEscrita(request);
     if (bloqueio) return bloqueio;
+    liberar = fotos?.liberar;
     if (comando.acao === "consulta_publica") {
       const { resposta } = await exigirAdministradorApi("geral");
       if (resposta) return resposta;
@@ -125,22 +143,33 @@ export async function PUT(request: Request) {
     }
     // atualiza o registro na entidade informada
     const entidade = validarEntidade(comando.entidade);
-    const item = await atualizarRegistroMapa(entidade, comando.id, comando.corpo.dados);
+    const item = await atualizarRegistroMapa(
+      entidade,
+      comando.id,
+      comando.corpo.dados,
+      fotos?.reservadas,
+    );
     if (!item) throw new Error("O banco não devolveu o registro atualizado.");
     return Response.json({ item });
   } catch (erro) {
     return responderErro(erro);
+  } finally {
+    await liberar?.();
   }
 }
 
 // exclui um registro do mapa
 export async function DELETE(request: Request) {
+  let liberar: (() => Promise<void>) | undefined;
   try {
-    const { bloqueio, comando } = await prepararEscrita(request);
+    const { bloqueio, comando, fotos } = await prepararEscrita(request);
     if (bloqueio) return bloqueio;
+    liberar = fotos?.liberar;
     return Response.json(await excluirRegistroMapa(validarEntidade(comando.entidade), comando.id));
   } catch (erro) {
     return responderErro(erro);
+  } finally {
+    await liberar?.();
   }
 }
 
@@ -183,10 +212,15 @@ async function interpretarComando(request: Request): Promise<ComandoMapa> {
     : { acao, entidade: corpo.entidade, id: corpo.id, corpo };
 }
 
+type FotosDoPedido = { reservadas: FotosReservadas; liberar: () => Promise<void> };
+
 // protege as operações de escrita
 async function prepararEscrita(
   request: Request,
-): Promise<{ bloqueio: Response; comando?: undefined } | { bloqueio: null; comando: ComandoMapa }> {
+): Promise<
+  | { bloqueio: Response; comando?: undefined; fotos?: undefined }
+  | { bloqueio: null; comando: ComandoMapa; fotos?: FotosDoPedido }
+> {
   // bloqueia chamadas de outra origem
   if (!origemValida(request)) {
     return { bloqueio: Response.json({ erro: "Origem inválida." }, { status: 403 }) };
@@ -205,14 +239,18 @@ async function prepararEscrita(
         ? turmas.resposta
         : salas.resposta;
   if (bloqueio) return { bloqueio };
-  await conferirFotos(comando, request.method, salas.acesso.usuario!);
-  return { bloqueio: null, comando };
+  const fotos = await conferirFotos(comando, request, salas.acesso.usuario!);
+  return { bloqueio: null, comando, fotos };
 }
 
 // confere as fotos novas e as que a operação deixaria visíveis ao público
-async function conferirFotos(comando: ComandoMapa, metodo: string, usuario: UsuarioPainel) {
-  if (metodo === "DELETE") return;
-  const editar = metodo === "PUT";
+async function conferirFotos(
+  comando: ComandoMapa,
+  request: Request,
+  usuario: UsuarioPainel,
+): Promise<FotosDoPedido | undefined> {
+  if (request.method === "DELETE") return;
+  const editar = request.method === "PUT";
   let recebidos: unknown = [];
   if (comando.acao === "importar") {
     if (comando.corpo.confirmar !== true) return;
@@ -221,15 +259,40 @@ async function conferirFotos(comando: ComandoMapa, metodo: string, usuario: Usua
     recebidos = [{ ...objetoRecebido(comando.corpo.dados), id: editar ? comando.id : null }];
   if (!Array.isArray(recebidos) || !recebidos.length) return;
   try {
-    const fotos = await fotosParaConferir(recebidos, editar);
-    fotos.forEach(chaveDoEndereco);
-    await validarArquivosDoCargo(fotos, usuario);
+    // a foto pode sair da sala e ser apagada entre a leitura e a reserva
+    for (let tentativa = 0; tentativa < 3; tentativa++) {
+      const { novas, mantidas } = await fotosParaConferir(recebidos, editar);
+      if (!novas.length && !mantidas.length) return;
+      const liberar = await reservarArquivos(
+        { pedido: request.url, recebido: { fotos: novas }, guardado: { fotos: mantidas } },
+        usuario,
+      );
+      const reservadas = new Set([...novas, ...mantidas]);
+      let continuam = false;
+      try {
+        const agora = await fotosParaConferir(recebidos, editar);
+        const conferidas = new Set(novas);
+        continuam =
+          agora.novas.every((foto) => conferidas.has(foto)) &&
+          agora.mantidas.every((foto) => reservadas.has(foto));
+      } finally {
+        if (!continuam) await liberar();
+      }
+      if (continuam) return { reservadas, liberar };
+    }
+    throw erroFotosMudaram();
   } catch (erro) {
     if (erro instanceof ErroArquivoPrivado)
       throw new ErroMapa(
         "A foto da sala é privada de outra área do grêmio. Troque a foto ou peça ajuda à área que a enviou.",
         403,
       );
+    if (erro instanceof ErroArmazenamento) throw new ErroMapa(erro.message, 503);
+    if (erro instanceof ErroArquivoAusente)
+      throw new ErroMapa(
+        "A foto da sala não foi encontrada. Escolha a foto na biblioteca ou envie novamente.",
+      );
+    if (erro instanceof ErroMuitosArquivos) throw new ErroMapa(erro.message);
     if (erro instanceof ErroJsonInvalido)
       throw new ErroMapa("Informe um endereço válido para a foto da sala.");
     throw erro;

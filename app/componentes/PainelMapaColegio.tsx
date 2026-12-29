@@ -18,6 +18,7 @@ import { dataDoPortal } from "../conteudo/periodos";
 import { rotuloDiasDeAula } from "../mapa/dias-de-aula";
 import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
 import { requisitar, textoDoErro } from "../lib/requisicao";
+import { reduzirImagem } from "../lib/reduzir-imagem";
 import { conflitosDaSala } from "../mapa/conflitos";
 type ValorFormulario = string | number | boolean | null;
 type FormularioMapa = Record<string, ValorFormulario>;
@@ -259,7 +260,7 @@ export default function PainelMapaColegio({
     setErro("");
     try {
       const corpo = new FormData();
-      corpo.append("arquivo", arquivo);
+      corpo.append("arquivo", await reduzirImagem(arquivo));
       const resultado = await requisitar<{ url: string }>("/api/arquivos", {
         method: "POST",
         body: corpo,

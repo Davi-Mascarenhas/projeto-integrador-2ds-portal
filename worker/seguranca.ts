@@ -27,7 +27,9 @@ export async function conferirEnvio(request: Request, caminho: string) {
       : caminho === "/api/mensagens"
         ? 64 * 1024
         : 11 * 1024 * 1024;
-  const grande = () => Response.json({ erro: "Envio muito grande." }, { status: 413 });
+  const erro =
+    caminho === "/api/arquivos" ? "O arquivo deve ter no máximo 10 MB." : "Envio muito grande.";
+  const grande = () => Response.json({ erro }, { status: 413 });
   const tamanho = request.headers.get("content-length");
   if (tamanho !== null && Number(tamanho) > limite) return grande();
   if (!request.body) return request;

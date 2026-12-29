@@ -1,5 +1,6 @@
 import { anoDoPortal, dataSqlDoPortal } from "../conteudo/periodos";
 import { getD1 } from "../../db";
+import { marcarRetirados } from "../arquivos/publicacao";
 import { condicaoConflitoSala } from "../../db/estrutura-salas";
 // compartilha a regra de publicação com o cadastro de representantes
 import { condicaoTurmaAnterior, condicaoTurmaPublicada } from "./turmas-publicadas";
@@ -292,11 +293,25 @@ function limitarSecao(dados: DadosMapa, publicos: DadosMapa, secao: SecaoMapa): 
   };
 }
 
+// as fotos que o pedido conferiu e reservou antes de gravar
+export type FotosReservadas = ReadonlySet<string>;
+
+export function erroFotosMudaram() {
+  return new ErroMapa("As fotos das salas mudaram agora. Tente salvar novamente.", 409);
+}
+
+// outro pedido pode trocar a foto da sala depois que este já fez a reserva
+function exigirFotoReservada(foto: string, fotos?: FotosReservadas) {
+  if (foto && !fotos?.has(foto)) throw erroFotosMudaram();
+}
+
 // separa as fotos que a operação liga a uma sala ou torna públicas
+// e as que a sala só conserva
 export async function fotosParaConferir(locais: unknown[], completar: boolean) {
   const { results } = await getD1().prepare("SELECT * FROM locais_colegio").all<LinhaLocal>();
   const salvos = new Map(results.map((linha) => [linha.id, formatarLocal(linha)]));
-  return locais.flatMap((item) => {
+  const mantidas: string[] = [];
+  const novas = locais.flatMap((item) => {
     const recebido = objetoRecebido(item);
     const salvo = salvos.get(Number(recebido.id));
     // a edição de uma sala que não existe é recusada na gravação
@@ -306,8 +321,10 @@ export async function fotosParaConferir(locais: unknown[], completar: boolean) {
     const continuaIgual =
       salvo?.imagemUrl === final.imagemUrl &&
       ((salvo.ativo && salvo.publicado) || !final.ativo || !final.publicado);
+    if (final.imagemUrl && continuaIgual) mantidas.push(final.imagemUrl);
     return final.imagemUrl && !continuaIgual ? [final.imagemUrl] : [];
   });
+  return { novas, mantidas };
 }
 
 // cria uma cópia completa dos dados do mapa
@@ -320,7 +337,11 @@ export async function exportarDadosMapa(): Promise<ExportacaoMapa> {
 }
 
 // cria um registro na entidade escolhida
-export async function criarRegistroMapa(entidade: EntidadeMapa, valor: unknown) {
+export async function criarRegistroMapa(
+  entidade: EntidadeMapa,
+  valor: unknown,
+  fotos?: FotosReservadas,
+) {
   const d1 = getD1();
   // valida e cria uma categoria
   if (entidade === "categorias") {
@@ -342,7 +363,7 @@ export async function criarRegistroMapa(entidade: EntidadeMapa, valor: unknown) 
 
   // valida e cria um local
   if (entidade === "locais") {
-    return salvarLocalComTurma(null, valor);
+    return salvarLocalComTurma(null, valor, fotos);
   }
 
   // valida e cria uma turma ou atividade
@@ -365,6 +386,7 @@ export async function atualizarRegistroMapa(
   entidade: EntidadeMapa,
   idRecebido: unknown,
   valor: unknown,
+  fotos?: FotosReservadas,
 ) {
   // valida o identificador e abre o banco
   const id = idPositivo(idRecebido);
@@ -428,7 +450,7 @@ export async function atualizarRegistroMapa(
 
   // atualiza um local
   if (entidade === "locais") {
-    return salvarLocalComTurma(id, valor);
+    return salvarLocalComTurma(id, valor, fotos);
   }
 
   // atualiza uma turma e seus ensalamentos
@@ -514,12 +536,17 @@ async function conferirOcupacoes(
   return [...ocupacoes.values()];
 }
 
+// a foto só continua no portal enquanto a sala aparece
+const fotoVisivel = (dados: ReturnType<typeof validarLocalMapa>) =>
+  dados.ativo && dados.publicado ? dados.imagemUrl : "";
+
 // salva a sala e o vínculo opcional com uma turma existente na mesma transação
-async function salvarLocalComTurma(id: number | null, valor: unknown) {
+async function salvarLocalComTurma(id: number | null, valor: unknown, fotos?: FotosReservadas) {
   const recebido = objetoRecebido(valor);
   const existente = id ? await buscarLocal(id) : null;
   if (id && !existente) throw new ErroMapa("Sala ou local não encontrado.", 404);
   const dados = validarLocalMapa({ ...existente, ...recebido });
+  exigirFotoReservada(dados.imagemUrl, fotos);
   await exigirCategoria("local", dados.tipo);
   const d1 = getD1();
   const turmaId =
@@ -566,6 +593,7 @@ async function salvarLocalComTurma(id: number | null, valor: unknown) {
     );
   }
   const chave = `cadastro:${crypto.randomUUID()}`;
+  if (id) comandos.push(marcarRetirados("locais_colegio", id, fotoVisivel(dados)));
   comandos.push(
     id
       ? d1.prepare(`${sqlAtualizarLocal} WHERE id = ?`).bind(...valoresLocal(dados), id)
@@ -819,7 +847,11 @@ export async function excluirRegistroMapa(entidade: EntidadeMapa, idRecebido: un
         409,
       );
     }
-    await d1.prepare("DELETE FROM locais_colegio WHERE id = ?").bind(id).run();
+    // a sala pública pode ser excluída, mas a foto que ela mostrou fica guardada
+    await d1.batch([
+      marcarRetirados("locais_colegio", id, null),
+      d1.prepare("DELETE FROM locais_colegio WHERE id = ?").bind(id),
+    ]);
     // só exclui turmas que nunca foram publicadas e conserva os registros relacionados
   } else if (entidade === "turmas") {
     const turma = await buscarTurma(id);
@@ -867,7 +899,7 @@ export async function excluirRegistroMapa(entidade: EntidadeMapa, idRecebido: un
   return { removido: true };
 }
 
-export async function importarDadosMapa(valor: unknown) {
+export async function importarDadosMapa(valor: unknown, fotos?: FotosReservadas) {
   // valida o arquivo e sua versão
   const raiz = objetoRecebido(valor, "Escolha um arquivo de dados válido.");
   if (raiz.versao !== undefined && Number(raiz.versao) !== 1) {
@@ -893,6 +925,7 @@ export async function importarDadosMapa(valor: unknown) {
     id: idImportacao(item),
     dados: validarLocalMapa(item),
   }));
+  locais.forEach(({ dados }) => exigirFotoReservada(dados.imagemUrl, fotos));
   const turmas = turmasRecebidas.map((item) => ({
     id: idImportacao(item),
     dados: validarTurmaMapa(item),
@@ -948,7 +981,11 @@ export async function importarDadosMapa(valor: unknown) {
   );
   // prepara a criação ou atualização dos locais
   locais.forEach(({ id, dados }) =>
-    comandosLocais.push(d1.prepare(sqlImportarLocal()).bind(id, ...valoresLocal(dados))),
+    // o par cabe sempre no mesmo lote, que tem um número par de comandos
+    comandosLocais.push(
+      marcarRetirados("locais_colegio", id, fotoVisivel(dados)),
+      d1.prepare(sqlImportarLocal()).bind(id, ...valoresLocal(dados)),
+    ),
   );
   // prepara as turmas e atualiza seus vínculos
   turmas.forEach(({ id, dados }) =>

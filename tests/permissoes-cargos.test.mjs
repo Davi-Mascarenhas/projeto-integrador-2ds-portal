@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { readFile, readdir } from "node:fs/promises";
 import { cargosPainel, obterCargo } from "../app/lib/cargos.ts";
 import { cargosAprovadores } from "../app/lib/regras-acesso.ts";
+import { pdfCompleto } from "./apoio/amostras.mjs";
 import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
 import { ativarTitular, entrarNoTeste } from "./apoio/aprovacoes.mjs";
 import { anoDoPortal, dataDoPortal } from "../app/conteudo/periodos.ts";
@@ -54,6 +55,9 @@ test("a administração gerencia cargos sem transferir seus privilégios e a con
     const bucket = {
       async put(chave, bytes, metadados) {
         objetos.set(chave, { bytes: new Uint8Array(bytes), ...metadados });
+      },
+      async head(chave) {
+        return this.get(chave);
       },
       async get(chave) {
         const item = objetos.get(chave);
@@ -621,7 +625,7 @@ async function prepararMapa(t) {
     formulario.set(
       "arquivo",
       new File(
-        [pdf ? "%PDF-1.4\n%%EOF" : new Uint8Array([137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13])],
+        [pdf ? pdfCompleto() : await readFile("public/icone-gecep-32-v1.png")],
         pdf ? "reservado.pdf" : "reservada.png",
         { type: pdf ? "application/pdf" : "image/png" },
       ),

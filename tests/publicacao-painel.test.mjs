@@ -1,6 +1,7 @@
 // testa o histórico com o servidor e um banco descartável
 import test from "node:test";
 import assert from "node:assert/strict";
+import { pdfCompleto } from "./apoio/amostras.mjs";
 import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
 import { dataDoPortal } from "../app/conteudo/periodos.ts";
 import { calendarioVazio } from "../app/servicos/calendario.ts";
@@ -374,10 +375,7 @@ test("as versões anteriores das normas ficam no painel e o pdf antigo não pode
   const { chamar } = portal;
   async function enviar(nome) {
     const arquivo = new FormData();
-    arquivo.append(
-      "arquivo",
-      new File(["%PDF-1.4\n1 0 obj\n<<>>\nendobj\n%%EOF"], nome, { type: "application/pdf" }),
-    );
+    arquivo.append("arquivo", new File([pdfCompleto()], nome, { type: "application/pdf" }));
     return (await json(chamar("/api/arquivos", { method: "POST", arquivo, esperado: 201 }))).url;
   }
   const salvar = (arquivoUrl, versao) =>

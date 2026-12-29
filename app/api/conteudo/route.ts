@@ -22,7 +22,8 @@ import { paginasPublicadas, caminhoInterno } from "../../conteudo/paginas";
 
 import { noticiasPorPagina, paginasNoticiasValidas } from "../../conteudo/noticias-publicas";
 import { consultarNoticiasPainel, prepararNoticia } from "../../conteudo/noticias-gestao";
-import { validarArquivosDoCargo } from "../../arquivos/acesso";
+import { ErroArmazenamento, reservarArquivos } from "../../arquivos/acesso";
+import { marcarRetirados } from "../../arquivos/publicacao";
 import { areaRestrita, recursoConteudo } from "../../lib/cargos";
 import { areaPermitida, escolherArea, erroArea } from "../../lib/areas-registros";
 import { obterUsuarioPainel } from "../../lib/sessao";
@@ -189,6 +190,7 @@ export async function POST(request: Request) {
   if (!usuario)
     return Response.json({ erro: "Entre no painel para realizar esta ação." }, { status: 401 });
 
+  let liberar = async () => {};
   try {
     // prepara e valida os dados recebidos
     await garantirBanco();
@@ -201,7 +203,7 @@ export async function POST(request: Request) {
       if (revisao) return revisao;
     }
     corpo.dados.areaResponsavel = escolherArea(usuario, corpo.dados.areaResponsavel);
-    await validarArquivosDoCargo(corpo.dados, usuario);
+    liberar = await reservarArquivos({ pedido: request.url, recebido: corpo.dados }, usuario);
     if (corpo.tipo === "noticias") prepararNoticia(corpo.dados, corpo.publicado);
     if (corpo.tipo === "membros") await prepararMembroEquipe(corpo.dados, corpo.publicado);
     if (corpo.publicado) await validarBotoes(corpo.tipo, corpo.dados);
@@ -241,6 +243,8 @@ export async function POST(request: Request) {
     return Response.json({ item: resultado ? formatarLinha(resultado) : null }, { status: 201 });
   } catch (erro) {
     return respostaErro(erro);
+  } finally {
+    await liberar();
   }
 }
 
@@ -252,6 +256,7 @@ export async function PUT(request: Request) {
   if (!usuario)
     return Response.json({ erro: "Entre no painel para realizar esta ação." }, { status: 401 });
 
+  let liberar = async () => {};
   try {
     // prepara o banco e lê o identificador
     await garantirBanco();
@@ -320,7 +325,16 @@ export async function PUT(request: Request) {
     if (anterior && corpo.tipo !== "movimentos" && !areaPermitida(usuario, areaAnterior))
       return erroArea();
     corpo.dados.areaResponsavel = escolherArea(usuario, corpo.dados.areaResponsavel, areaAnterior);
-    await validarArquivosDoCargo(corpo.dados, usuario);
+    const dadosAnteriores = anterior ? JSON.parse(anterior.dados_json) : {};
+    liberar = await reservarArquivos(
+      {
+        pedido: request.url,
+        recebido: corpo.dados,
+        salvo: dadosAnteriores,
+        publicando: corpo.publicado && !anterior?.publicado,
+      },
+      usuario,
+    );
     if (anterior && anterior.tipo !== corpo.tipo)
       throw new ErroJsonInvalido("Não é possível mudar o tipo deste registro.");
     if (corpo.tipo === "noticias")
@@ -338,7 +352,8 @@ export async function PUT(request: Request) {
       throw new ErroJsonInvalido("Use a aba Estatuto e Regimento para alterar os PDFs oficiais.");
     const titulo = obterTitulo(corpo.tipo, corpo.dados);
     // atualiza o registro e sua data de alteração
-    const resultado = await getD1()
+    const d1 = getD1();
+    const atualizacao = d1
       .prepare(
         `UPDATE conteudos
         SET tipo = ?, titulo = ?, dados_json = CASE WHEN tipo = 'noticias' THEN
@@ -367,8 +382,12 @@ export async function PUT(request: Request) {
         corpo.publicado ? 1 : 0,
         id,
         Number(corpo.dados.ano) || 0,
-      )
-      .first<LinhaConteudo>();
+      );
+    const [, { results }] = await d1.batch<LinhaConteudo>([
+      marcarRetirados("conteudos", id, corpo.dados),
+      atualizacao,
+    ]);
+    const resultado = results[0];
 
     // informa quando o registro não existe
     if (!resultado && anterior?.tipo === "movimentos") return erroMovimentoArquivado();
@@ -386,6 +405,8 @@ export async function PUT(request: Request) {
     return Response.json({ item: formatarLinha(resultado) });
   } catch (erro) {
     return respostaErro(erro);
+  } finally {
+    await liberar();
   }
 }
 
@@ -421,14 +442,16 @@ export async function DELETE(request: Request) {
     }
     // o banco conserva os registros que já passaram pelo portal
     await protegerDocumentoOficial(id);
-    const removido = await getD1()
+    const d1 = getD1();
+    const remocao = d1
       .prepare(
         `DELETE FROM conteudos WHERE id = ?
       AND (tipo <> 'movimentos' OR substr(json_extract(dados_json, '$.data'), 1, 4) = ?) RETURNING id`,
       )
-      .bind(id, String(anoDoPortal()))
-      .first();
-    if (!removido && registro?.tipo === "movimentos") return erroMovimentoArquivado();
+      .bind(id, String(anoDoPortal()));
+    const [, removidos] = await d1.batch([marcarRetirados("conteudos", id, null), remocao]);
+    if (!removidos.results.length && registro?.tipo === "movimentos")
+      return erroMovimentoArquivado();
     return Response.json({ removido: true });
   } catch (erro) {
     return respostaErro(erro);
@@ -628,6 +651,8 @@ function respostaErro(erro: unknown) {
       { status: 409 },
     );
   }
+  if (erro instanceof ErroArmazenamento)
+    return Response.json({ erro: erro.message }, { status: 503 });
   if (erro instanceof ErroJsonInvalido)
     return Response.json({ erro: erro.message }, { status: 400 });
   // usa erro de entrada ou erro interno conforme a mensagem

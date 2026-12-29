@@ -64,6 +64,7 @@ import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
 import SessaoEncerrada from "./SessaoEncerrada";
 import { enviando } from "../lib/envios";
 import { ErroRequisicao, requisitar, textoDoErro } from "../lib/requisicao";
+import { reduzirImagem } from "../lib/reduzir-imagem";
 
 // define os valores aceitos nos campos
 type ValorCampo = string | number | boolean;
@@ -669,8 +670,8 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     setSalvando(true);
     setErro("");
     const dados = new FormData();
-    dados.append("arquivo", arquivo);
     try {
+      dados.append("arquivo", await reduzirImagem(arquivo));
       // envia o arquivo para o servidor
       const resultado = await requisitar<{ url?: string }>("/api/arquivos", {
         method: "POST",

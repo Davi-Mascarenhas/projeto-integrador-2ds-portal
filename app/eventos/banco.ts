@@ -10,6 +10,7 @@ import {
 import { condicaoMandatoVigente } from "./mandato";
 import { nomePublico } from "./modelo-publico";
 import { getD1 } from "../../db";
+import { marcarRetirados } from "../arquivos/publicacao";
 import { contemTexto } from "../lib/busca";
 import { lerMembrosGecep, prepararMembrosGecep } from "./membros-gecep";
 import { combinarHorario, normalizarTextoBusca, normalizarTurma } from "./normalizacao";
@@ -84,7 +85,7 @@ type ConsultaDaLista = Record<"lista" | "total", ReturnType<ReturnType<typeof ge
 };
 
 // retirar do portal guarda o registro e publicar de novo reabre o mesmo cadastro
-function visibilidadeAoSalvar(
+export function visibilidadeAoSalvar(
   existente: {
     ativo: boolean;
     publicado: boolean;
@@ -402,6 +403,7 @@ async function salvarEvento(
     const d1 = getD1();
     const comandos: D1PreparedStatement[] = [
       conferencia,
+      marcarRetirados("eventos_internos", id, [dados.imagemCapaUrl, dados.linkExterno]),
       d1
         .prepare(`${sqlAtualizarEvento}, ${dataDoArquivo} WHERE id = ?`)
         .bind(
@@ -490,10 +492,7 @@ export async function atualizarDocumentoEvento(idRecebido: unknown, valor: unkno
     .first<Linha>();
   if (!existente) throw new ErroEventos("Documento não encontrado.", 404);
   const dados = validarDocumento({ ...formatarDocumento(existente, true), ...(valor as object) });
-  await getD1()
-    .prepare(`${sqlAtualizarDocumento("documentos_eventos")} WHERE id = ?`)
-    .bind(...valoresDocumento(dados), id)
-    .run();
+  await salvarDocumento("documentos_eventos", id, dados);
   await avancarVersaoDoEvento(numero(existente.evento_id));
   const linha = await getD1()
     .prepare("SELECT * FROM documentos_eventos WHERE id = ?")
@@ -1125,11 +1124,35 @@ const sqlInserirDocumentoEvento = `INSERT INTO documentos_eventos (
   evento_id, titulo, tipo, descricao, arquivo_chave, arquivo_url, link_externo, data, ordem, publicado, ativo
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
-function sqlAtualizarDocumento(
+type DocumentoValidado = ReturnType<typeof validarDocumento>;
+
+// o arquivo trocado em um anexo já publicado continua guardado
+const marcarAnexo = (
   tabela: "documentos_eventos" | "documentos_campeonato" | "documentos_reuniao",
+  id: number,
+  { arquivoChave, arquivoUrl, linkExterno }: DocumentoValidado,
+) =>
+  marcarRetirados(tabela, id, [
+    arquivoChave && `/api/arquivos/${arquivoChave}`,
+    arquivoUrl,
+    linkExterno,
+  ]);
+
+async function salvarDocumento(
+  tabela: "documentos_eventos" | "documentos_reuniao",
+  id: number,
+  dados: DocumentoValidado,
 ) {
-  return `UPDATE ${tabela} SET titulo = ?, tipo = ?, descricao = ?, arquivo_chave = ?, arquivo_url = ?,
-    link_externo = ?, data = ?, ordem = ?, publicado = ?, ativo = ?, atualizado_em = CURRENT_TIMESTAMP`;
+  const d1 = getD1();
+  await d1.batch([
+    marcarAnexo(tabela, id, dados),
+    d1
+      .prepare(
+        `UPDATE ${tabela} SET titulo = ?, tipo = ?, descricao = ?, arquivo_chave = ?, arquivo_url = ?,
+    link_externo = ?, data = ?, ordem = ?, publicado = ?, ativo = ?, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?`,
+      )
+      .bind(...valoresDocumento(dados), id),
+  ]);
 }
 
 function valoresDocumento(dados: ReturnType<typeof validarDocumento>) {
@@ -1917,6 +1940,7 @@ async function salvarCampeonato(idRecebido: unknown, valor: unknown, inicio: Est
     const d1 = getD1();
     const comandos = [
       conferencia,
+      marcarRetirados("campeonatos", id, dados.imagemCapaUrl),
       d1
         .prepare(`${sqlAtualizarCampeonato}, ${dataDoArquivo} WHERE id = ?`)
         .bind(...valoresCampeonato(dados), binario(estado.arquivar), binario(dados.publicado), id),
@@ -3097,24 +3121,27 @@ export async function atualizarDocumentoCampeonato(idRecebido: unknown, valor: u
     .first<Linha>();
   if (!linha) throw new ErroEventos("Documento do campeonato não encontrado.", 404);
   const dados = validarDocumento({ ...formatarDocumento(linha, true), ...(valor as object) });
-  await getD1()
-    .prepare(
-      `UPDATE documentos_campeonato SET titulo = ?, tipo = ?, descricao = ?, arquivo_chave = ?,
+  const d1 = getD1();
+  await d1.batch([
+    marcarAnexo("documentos_campeonato", id, dados),
+    d1
+      .prepare(
+        `UPDATE documentos_campeonato SET titulo = ?, tipo = ?, descricao = ?, arquivo_chave = ?,
     arquivo_url = ?, link_externo = ?, ordem = ?, publicado = ?, ativo = ?, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?`,
-    )
-    .bind(
-      dados.titulo,
-      dados.tipo,
-      dados.descricao,
-      dados.arquivoChave,
-      dados.arquivoUrl,
-      dados.linkExterno,
-      dados.ordem,
-      binario(dados.publicado),
-      binario(dados.ativo),
-      id,
-    )
-    .run();
+      )
+      .bind(
+        dados.titulo,
+        dados.tipo,
+        dados.descricao,
+        dados.arquivoChave,
+        dados.arquivoUrl,
+        dados.linkExterno,
+        dados.ordem,
+        binario(dados.publicado),
+        binario(dados.ativo),
+        id,
+      ),
+  ]);
   const atualizada = await getD1()
     .prepare("SELECT * FROM documentos_campeonato WHERE id = ?")
     .bind(id)
@@ -3505,10 +3532,7 @@ export async function atualizarDocumentoReuniao(idRecebido: unknown, valor: unkn
     .first<Linha>();
   if (!linha) throw new ErroEventos("Documento não encontrado.", 404);
   const dados = validarDocumento({ ...formatarDocumento(linha, true), ...(valor as object) });
-  await getD1()
-    .prepare(`${sqlAtualizarDocumento("documentos_reuniao")} WHERE id = ?`)
-    .bind(...valoresDocumento(dados), id)
-    .run();
+  await salvarDocumento("documentos_reuniao", id, dados);
   const atualizado = await getD1()
     .prepare("SELECT * FROM documentos_reuniao WHERE id = ?")
     .bind(id)

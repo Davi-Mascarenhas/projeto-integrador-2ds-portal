@@ -4,6 +4,7 @@ import { useState } from "react";
 import EscolherArquivo from "./BibliotecaArquivos";
 import FotoEquipe from "./FotoEquipe";
 import type { FotoChapa, LinkChapa } from "../conteudo/tipos";
+import { reduzirImagem } from "../lib/reduzir-imagem";
 import { requisitar, textoDoErro } from "../lib/requisicao";
 
 // reúne os materiais opcionais sem deixar o cadastro principal comprido
@@ -35,7 +36,7 @@ export default function CamposMidiaChapa({
     setErro("");
     try {
       const corpo = new FormData();
-      corpo.append("arquivo", arquivo);
+      corpo.append("arquivo", await reduzirImagem(arquivo));
       const dados = await requisitar<{ url: string }>("/api/arquivos", {
         method: "POST",
         body: corpo,

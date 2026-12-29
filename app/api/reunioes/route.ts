@@ -22,7 +22,7 @@ import {
 import { dadosDoCorpo, ErroEventos, objetoRecebido } from "../../eventos/validacao";
 import {
   areaDoPedido,
-  conferirArquivosAnexados,
+  conferirAnexos,
   edicaoDoCorpo,
   prepararEscrita,
   prepararLeitura,
@@ -44,7 +44,7 @@ export async function GET(request: Request) {
 }
 
 export async function POST(request: Request) {
-  const { bloqueio, comando } = await prepararEscrita(request);
+  const { bloqueio, comando, liberar } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
     const { acao, entidade, paiId, corpo } = comando;
@@ -55,7 +55,6 @@ export async function POST(request: Request) {
       return Response.json({ item: await criarItemReuniao(paiId, corpo.dados) }, { status: 201 });
     if (entidade === "documentos") {
       const dados = objetoRecebido(corpo.dados);
-      await conferirArquivosAnexados([dados]);
       const item = await criarDocumentoReuniao(paiId, dados);
       await sincronizarVisibilidadeArquivo(item);
       return Response.json({ item }, { status: 201 });
@@ -71,18 +70,20 @@ export async function POST(request: Request) {
         { status: 201 },
       );
     const dados = dadosDoCorpo(corpo);
-    await conferirArquivosAnexados(dados.documentosNovos);
+    conferirAnexos(dados.documentosNovos);
     const item = await criarReuniao(dados, await areaDoPedido(corpo));
     const detalhe = await obterReuniao(item.id, true);
     await sincronizarArquivosDoEvento({ documentos: detalhe.documentos });
     return Response.json({ item }, { status: 201 });
   } catch (erro) {
     return responderErroEventos(erro, "POST /api/reunioes");
+  } finally {
+    await liberar();
   }
 }
 
 export async function PUT(request: Request) {
-  const { bloqueio, comando } = await prepararEscrita(request);
+  const { bloqueio, comando, liberar } = await prepararEscrita(request);
   if (bloqueio) return bloqueio;
   try {
     const { acao, entidade, registroId, corpo } = comando;
@@ -99,7 +100,6 @@ export async function PUT(request: Request) {
     if (entidade === "documentos") {
       const dados = objetoRecebido(corpo.dados);
       const anterior = await obterDocumentoParaSincronizacao("reuniao", registroId);
-      await conferirArquivosAnexados([{ ...anterior, ...dados }]);
       const item = await atualizarDocumentoReuniao(registroId, dados);
       await sincronizarVisibilidadeArquivo(anterior);
       await sincronizarVisibilidadeArquivo(item);
@@ -113,7 +113,7 @@ export async function PUT(request: Request) {
       });
     const anterior = await obterReuniao(registroId ?? 0, true);
     const dados = dadosDoCorpo(corpo);
-    await conferirArquivosAnexados(dados.documentosNovos);
+    conferirAnexos(dados.documentosNovos);
     const item = await atualizarReuniao(
       registroId,
       dados,
@@ -128,6 +128,8 @@ export async function PUT(request: Request) {
     return Response.json({ item });
   } catch (erro) {
     return responderErroEventos(erro, "PUT /api/reunioes");
+  } finally {
+    await liberar();
   }
 }
 

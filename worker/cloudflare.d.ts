@@ -38,6 +38,7 @@ interface R2HTTPMetadata {
 interface R2PutOptions {
   httpMetadata?: R2HTTPMetadata;
   customMetadata?: Record<string, string>;
+  onlyIf?: { etagMatches?: string };
 }
 
 interface R2Object {
@@ -62,11 +63,12 @@ interface R2Bucket {
     cursor?: string;
     include?: ("httpMetadata" | "customMetadata")[];
   }): Promise<{ objects: R2Object[]; truncated: boolean; cursor?: string }>;
+  head(key: string): Promise<R2Object | null>;
   get(key: string): Promise<R2ObjectBody | null>;
   put(
     key: string,
     value: ReadableStream | ArrayBuffer | ArrayBufferView | string | null,
     options?: R2PutOptions,
-  ): Promise<R2Object>;
+  ): Promise<R2Object | null>;
   delete(key: string | string[]): Promise<void>;
 }

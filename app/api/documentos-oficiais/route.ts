@@ -4,7 +4,12 @@ import { obterAmbiente } from "../../../worker/ambiente";
 import { getD1 } from "../../../db";
 import { garantirBanco } from "../../../db/inicializar";
 import { lerObjetoJson, ErroJsonInvalido } from "../../lib/corpo-json";
-import { chaveDoEndereco, podeUsarArquivo } from "../../arquivos/acesso";
+import {
+  chaveDoEndereco,
+  ErroArmazenamento,
+  ErroArquivoPrivado,
+  reservarArquivos,
+} from "../../arquivos/acesso";
 
 // mostra apenas os documentos oficiais já em uso no site
 export async function GET(request: Request) {
@@ -24,6 +29,7 @@ export async function PUT(request: Request) {
   if (!origemValida(request)) return Response.json({ erro: "Origem inválida." }, { status: 403 });
   const { acesso, resposta } = await exigirAdministradorApi("oficiais");
   if (resposta) return resposta;
+  let liberar = async () => {};
   try {
     await garantirBanco();
     const corpo = await lerObjetoJson(request);
@@ -35,17 +41,23 @@ export async function PUT(request: Request) {
     const endereco = String(corpo.arquivoUrl || "");
     const chave = /^\/api\/arquivos\/[^/?#]+$/.test(endereco) ? chaveDoEndereco(endereco) : null;
     if (!chave) throw new ErroJsonInvalido("Escolha um PDF enviado à biblioteca.");
-    if (!(await podeUsarArquivo(chave, acesso.usuario!)))
-      return Response.json(
-        { erro: "Este arquivo é privado de outra área do grêmio." },
-        { status: 403 },
-      );
+    const atual = await getD1()
+      .prepare("SELECT arquivo_url FROM documentos_oficiais WHERE chave = ?")
+      .bind(corpo.chave)
+      .first<{ arquivo_url: string }>();
+    liberar = await reservarArquivos(
+      { pedido: request.url, recebido: { arquivoUrl: endereco }, salvo: atual?.arquivo_url },
+      acesso.usuario!,
+    );
     const arquivo = await obterAmbiente().BUCKET?.get(chave);
-    if (!arquivo || arquivo.httpMetadata?.contentType !== "application/pdf")
-      throw new ErroJsonInvalido("Este espaço aceita apenas arquivos PDF.");
-    const bytes = new Uint8Array(await arquivo.arrayBuffer());
-    if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-")
-      throw new ErroJsonInvalido("O arquivo PDF é inválido.");
+    // só a identificação pode mudar quando o pdf atual já não existe
+    if (arquivo) {
+      if (arquivo.httpMetadata?.contentType !== "application/pdf")
+        throw new ErroJsonInvalido("Este espaço aceita apenas arquivos PDF.");
+      const bytes = new Uint8Array(await arquivo.arrayBuffer());
+      if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-")
+        throw new ErroJsonInvalido("O arquivo PDF é inválido.");
+    }
     const versao = String(corpo.versao || "")
       .trim()
       .slice(0, 60);
@@ -73,9 +85,16 @@ export async function PUT(request: Request) {
     ]);
     return Response.json({ itens: await listarDocumentosOficiais(true) });
   } catch (erro) {
+    if (erro instanceof ErroArmazenamento)
+      return Response.json({ erro: erro.message }, { status: 503 });
     if (erro instanceof ErroJsonInvalido)
-      return Response.json({ erro: erro.message }, { status: 400 });
+      return Response.json(
+        { erro: erro.message },
+        { status: erro instanceof ErroArquivoPrivado ? 403 : 400 },
+      );
     console.error("Falha ao trocar o documento oficial", erro);
     return Response.json({ erro: "Não foi possível atualizar o documento." }, { status: 500 });
+  } finally {
+    await liberar();
   }
 }

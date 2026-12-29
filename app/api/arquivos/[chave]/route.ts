@@ -3,22 +3,24 @@ import { obterAmbiente } from "../../../../worker/ambiente";
 // confere a publicação atual antes de liberar o arquivo
 import { garantirBanco } from "../../../../db/inicializar";
 import { versaoOficialArquivada } from "../../../arquivos/documentos-oficiais";
-import { podeUsarArquivo } from "../../../arquivos/acesso";
+import { podeUsarArquivo, reservarExclusao, usosVisiveis } from "../../../arquivos/acesso";
 import {
+  jaFoiPublicado,
   possuiComprovanteArquivado,
-  possuiReferenciaHistorica,
   possuiReferenciaPublica,
 } from "../../../arquivos/publicacao";
 
 // devolve um arquivo guardado no armazenamento
-export async function GET(_request: Request, { params }: { params: Promise<{ chave: string }> }) {
+export async function GET(request: Request, { params }: { params: Promise<{ chave: string }> }) {
   // verifica se o armazenamento está disponível
   const bucket = obterAmbiente().BUCKET;
   if (!bucket) return new Response("Arquivo indisponível.", { status: 503 });
   // busca o arquivo pela chave recebida
   const { chave } = await params;
-  const objeto = await bucket.get(chave);
-  if (!objeto) return new Response("Arquivo não encontrado.", { status: 404 });
+  const versoes = request.headers.get("if-none-match");
+  // quem já tem uma cópia só precisa saber se ela continua igual
+  const dados = await (versoes ? bucket.head(chave) : bucket.get(chave));
+  if (!dados) return new Response("Arquivo não encontrado.", { status: 404 });
 
   // anexos explicitamente privados exigem a mesma sessão do painel
   await garantirBanco();
@@ -26,28 +28,49 @@ export async function GET(_request: Request, { params }: { params: Promise<{ cha
   if (privado) {
     const { acesso, resposta } = await exigirAdministradorApi("arquivos", false);
     if (!acesso.usuario) return resposta!;
-    if (resposta || !(await podeUsarArquivo(chave, acesso.usuario, objeto.customMetadata))) {
+    if (resposta || !(await podeUsarArquivo(chave, acesso.usuario, dados.customMetadata))) {
       const normas = await exigirAdministradorApi("oficiais", false);
       if (normas.resposta || !(await versaoOficialArquivada(chave)))
         return resposta || new Response("Acesso negado.", { status: 403 });
     }
   }
 
-  // copia os metadados e configura o cache do arquivo
+  // o navegador guarda o arquivo público, mas pergunta por ele em cada visita
   const cabecalhos = new Headers();
+  cabecalhos.set("etag", dados.httpEtag);
+  cabecalhos.set("cache-control", privado ? "private, no-store" : "public, no-cache");
+  cabecalhos.set("x-content-type-options", "nosniff");
+  if (!privado && versoes && mesmaVersao(versoes, dados.httpEtag))
+    return new Response(null, { status: 304, headers: cabecalhos });
+  const objeto = "body" in dados ? (dados as R2ObjectBody) : await bucket.get(chave);
+  if (!objeto) return new Response("Arquivo não encontrado.", { status: 404 });
   objeto.writeHttpMetadata(cabecalhos);
   cabecalhos.set("etag", objeto.httpEtag);
-  cabecalhos.set("cache-control", privado ? "private, no-store" : "public, no-store");
-  cabecalhos.set("x-content-type-options", "nosniff");
-  const nomeOriginal = objeto.customMetadata?.nomeOriginal?.replace(/[\r\n"\\]/g, "-") || "arquivo";
+  const nomeOriginal =
+    objeto.customMetadata?.nomeOriginal?.replace(/[\u0000-\u001f\u007f]/g, "-") || "arquivo";
   const abrirNoNavegador = /^(image\/(png|jpeg|webp)|application\/pdf)$/.test(
     objeto.httpMetadata?.contentType || "",
   );
   cabecalhos.set(
     "content-disposition",
-    `${abrirNoNavegador ? "inline" : "attachment"}; filename*=UTF-8''${encodeURIComponent(nomeOriginal)}`,
+    `${abrirNoNavegador ? "inline" : "attachment"}; filename*=UTF-8''${nomeNoCabecalho(nomeOriginal)}`,
   );
   return new Response(objeto.body, { headers: cabecalhos });
+}
+
+// aceita a lista de versões e a marca que alguns servidores acrescentam
+function mesmaVersao(recebidas: string, atual: string) {
+  if (recebidas.trim() === "*") return true;
+  const versoes: string[] = recebidas.match(/"[^"]*"/g) ?? [];
+  return versoes.includes(atual.replace(/^W\//, ""));
+}
+
+// estes sinais têm outro sentido no cabeçalho e também precisam do código
+function nomeNoCabecalho(nome: string) {
+  return encodeURIComponent(nome.toWellFormed()).replace(
+    /['()*]/g,
+    (sinal) => `%${sinal.charCodeAt(0).toString(16).toUpperCase()}`,
+  );
 }
 
 // altera a visibilidade de um arquivo já associado a um registro
@@ -76,7 +99,9 @@ export async function PUT(request: Request, { params }: { params: Promise<{ chav
   if (!objeto) return Response.json({ erro: "Arquivo não encontrado." }, { status: 404 });
   // materializa o conteúdo antes de substituir os metadados do mesmo objeto
   const conteudo = await objeto.arrayBuffer();
+  // não recria um arquivo excluído enquanto o conteúdo era lido
   await bucket.put(chave, conteudo, {
+    onlyIf: { etagMatches: objeto.etag },
     httpMetadata: objeto.httpMetadata,
     customMetadata: { ...objeto.customMetadata, visibilidade: corpo.visibilidade },
   });
@@ -97,22 +122,33 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ c
   await garantirBanco();
   if (!(await podeUsarArquivo(chave, acesso.usuario!)))
     return Response.json({ erro: "Arquivo de outra área." }, { status: 403 });
-  // o lançamento encerrado não pode mais ser retirado para liberar o arquivo
-  if (await possuiComprovanteArquivado(chave))
+  const liberar = await reservarExclusao(chave);
+  if (!liberar)
     return Response.json(
-      { erro: "Este comprovante faz parte do histórico da Transparência." },
+      { erro: "Este arquivo está sendo usado em um salvamento. Tente novamente em instantes." },
       { status: 409 },
     );
-  if (await possuiReferenciaPublica(chave))
-    return Response.json(
-      { erro: "Retire o arquivo das publicações antes de excluí-lo." },
-      { status: 409 },
-    );
-  if (await possuiReferenciaHistorica(chave))
-    return Response.json(
-      { erro: "Este arquivo faz parte do histórico de uma publicação." },
-      { status: 409 },
-    );
-  await bucket.delete(chave);
-  return Response.json({ removido: true });
+  try {
+    const { usos, outrosUsos } = await usosVisiveis(chave, acesso.usuario!);
+    const recusar = (erro: string) => Response.json({ erro, usos, outrosUsos }, { status: 409 });
+    // o lançamento encerrado não pode mais ser retirado para liberar o arquivo
+    if (await possuiComprovanteArquivado(chave))
+      return recusar("Este comprovante faz parte do histórico da Transparência.");
+    if (usos.length || outrosUsos)
+      return recusar("Este arquivo ainda é usado em registros do portal e não pode ser excluído.");
+    if (await jaFoiPublicado(chave))
+      return recusar("Este arquivo já foi publicado e faz parte do histórico do portal.");
+    try {
+      await bucket.delete(chave);
+    } catch (erro) {
+      console.error("Não foi possível excluir o arquivo.", erro);
+      return Response.json(
+        { erro: "Não foi possível excluir o arquivo agora. Tente novamente." },
+        { status: 503 },
+      );
+    }
+    return Response.json({ removido: true });
+  } finally {
+    await liberar();
+  }
 }

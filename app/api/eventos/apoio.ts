@@ -1,4 +1,4 @@
-import { validarArquivosDoCargo } from "../../arquivos/acesso";
+import { ErroArmazenamento, ErroArquivoPrivado, reservarArquivos } from "../../arquivos/acesso";
 import { ErroJsonInvalido } from "../../lib/corpo-json";
 import { getD1 } from "../../../db";
 import { areaRestrita, type RecursoPainel } from "../../lib/cargos";
@@ -9,12 +9,13 @@ import { possuiReferenciaPublica } from "../../arquivos/publicacao";
 import { obterAmbiente } from "../../../worker/ambiente";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
 import {
+  booleano,
   dadosDoCorpo,
   ErroEventos,
   objetoRecebido,
   validarDocumento,
 } from "../../eventos/validacao";
-import { resolverRegistro } from "../../eventos/banco";
+import { resolverRegistro, visibilidadeAoSalvar } from "../../eventos/banco";
 import { interpretarComando, type ComandoEscrita } from "./comando";
 
 // prepara as tabelas e protege consultas que incluem rascunhos e dados internos
@@ -44,9 +45,12 @@ export async function prepararLeitura(request: Request, identificador?: string) 
 }
 
 // aplica a proteção comum a toda mutação do novo domínio
-export async function prepararEscrita(
-  request: Request,
-): Promise<{ bloqueio: Response | null; comando: ComandoEscrita }> {
+export async function prepararEscrita(request: Request): Promise<{
+  bloqueio: Response | null;
+  comando: ComandoEscrita;
+  liberar: () => Promise<void>;
+}> {
+  let liberar = async () => {};
   let comando: ComandoEscrita = {
     acao: "",
     entidade: "",
@@ -55,10 +59,14 @@ export async function prepararEscrita(
     corpo: {},
   };
   if (!origemValida(request))
-    return { bloqueio: Response.json({ erro: "Origem inválida." }, { status: 403 }), comando };
+    return {
+      bloqueio: Response.json({ erro: "Origem inválida." }, { status: 403 }),
+      comando,
+      liberar,
+    };
   const recurso = recursoDaChamada(request);
   const { acesso, resposta } = await exigirAdministradorApi(recurso);
-  if (resposta) return { bloqueio: resposta, comando };
+  if (resposta) return { bloqueio: resposta, comando, liberar };
   await garantirBanco();
   const usuario = acesso.usuario!;
   try {
@@ -72,15 +80,133 @@ export async function prepararEscrita(
         (request.method !== "POST" || acao || entidade) &&
         !(await registroDaArea(recurso, entidade ? paiId : registroId, area))
       )
-        return { bloqueio: respostaOutraArea(), comando };
+        return { bloqueio: respostaOutraArea(), comando, liberar };
     } else comando = { ...comando, corpo };
+    const edicao = request.method === "PUT" ? await arquivosDaEdicao(recurso, comando) : null;
     // os valores de quando a tela abriu servem só para comparar e não são gravados
-    await validarArquivosDoCargo({ ...corpo, original: undefined }, usuario);
-    return { bloqueio: null, comando };
+    liberar = await reservarArquivos(
+      { pedido: request.url, recebido: { ...corpo, original: undefined }, ...edicao },
+      usuario,
+    );
+    // os representantes não guardam arquivos
+    if (!tabelasComArquivos[recurso]) await liberar();
+    return { bloqueio: null, comando, liberar };
   } catch (erro) {
-    const falha = erro instanceof ErroJsonInvalido ? new ErroEventos(erro.message, 403) : erro;
-    return { bloqueio: responderErroEventos(falha, `${request.method} /api/${recurso}`), comando };
+    await liberar();
+    const falha =
+      erro instanceof ErroJsonInvalido
+        ? new ErroEventos(erro.message, erro instanceof ErroArquivoPrivado ? 403 : 400)
+        : erro instanceof ErroArmazenamento
+          ? new ErroEventos(erro.message, 503)
+          : erro;
+    return {
+      bloqueio: responderErroEventos(falha, `${request.method} /api/${recurso}`),
+      comando,
+      liberar,
+    };
   }
+}
+
+const tabelasComArquivos: Record<
+  string,
+  { registro: string; capa: string; anexos: string; pai: string }
+> = {
+  eventos: {
+    registro: "eventos_internos",
+    capa: "imagem_capa_url",
+    anexos: "documentos_eventos",
+    pai: "evento_id",
+  },
+  interclasses: {
+    registro: "campeonatos",
+    capa: "imagem_capa_url",
+    anexos: "documentos_campeonato",
+    pai: "campeonato_id",
+  },
+  reunioes: { registro: "reunioes", capa: "''", anexos: "documentos_reuniao", pai: "reuniao_id" },
+};
+
+// separa o que o registro já usa do que passa a valer com a edição
+async function arquivosDaEdicao(
+  recurso: string,
+  { acao, entidade, registroId, corpo }: ComandoEscrita,
+) {
+  const tabelas = tabelasComArquivos[recurso];
+  const parte = entidade || String(corpo.entidade ?? "");
+  const id = Number(registroId ?? corpo.id);
+  if (!tabelas || acao || corpo.acao || (parte && parte !== "documentos") || !id) return null;
+  const banco = getD1();
+  const dados = dadosDoCorpo(corpo);
+  const manter = (campo: string, valor: string) => (dados[campo] === undefined ? valor : "");
+  const camposAnexo = `arquivo_chave AS arquivoChave, arquivo_url AS arquivoUrl, link_externo AS linkExterno,
+    tipo, publicado, ativo`;
+  type Anexo = {
+    arquivoChave: string;
+    arquivoUrl: string;
+    linkExterno: string;
+    tipo: string;
+    publicado: number;
+    ativo: number;
+  };
+  if (parte) {
+    const anexo = await banco
+      .prepare(`SELECT ${camposAnexo} FROM ${tabelas.anexos} WHERE id = ?`)
+      .bind(id)
+      .first<Anexo>();
+    if (!anexo) return null;
+    const { arquivoChave, arquivoUrl, linkExterno } = anexo;
+    const salvo = { arquivoChave, arquivoUrl, linkExterno };
+    const vaiAoAr =
+      booleano(dados.publicado, Boolean(anexo.publicado)) &&
+      booleano(dados.ativo, Boolean(anexo.ativo));
+    return {
+      salvo,
+      publicando: vaiAoAr && !(anexo.publicado && anexo.ativo),
+      guardado: {
+        arquivoChave: manter("arquivoChave", arquivoChave),
+        arquivoUrl: manter("arquivoUrl", arquivoUrl),
+        linkExterno: manter("linkExterno", linkExterno),
+      },
+    };
+  }
+  const [registros, anexos] = await banco.batch<
+    Anexo & { capa: string; jaPublicado: number; arquivadoEm: string | null }
+  >([
+    banco
+      .prepare(
+        `SELECT ${tabelas.capa} AS capa, publicado, ativo, ja_publicado AS jaPublicado, arquivado_em AS arquivadoEm
+        FROM ${tabelas.registro} WHERE id = ?`,
+      )
+      .bind(id),
+    banco
+      .prepare(
+        `SELECT ${camposAnexo} FROM ${tabelas.anexos} WHERE ${tabelas.pai} = ? AND ativo = 1`,
+      )
+      .bind(id),
+  ]);
+  const registro = registros.results[0];
+  if (!registro) return null;
+  const existente = {
+    publicado: Boolean(registro.publicado),
+    ativo: Boolean(registro.ativo),
+    jaPublicado: Boolean(registro.jaPublicado),
+    arquivadoEm: registro.arquivadoEm,
+  };
+  // vale o que o público passa a ver e não só a opção de publicar
+  const visivel = existente.publicado && existente.ativo && !existente.arquivadoEm;
+  const publicando = visibilidadeAoSalvar(existente, dados).publicado && !visivel;
+  const imagemCapaUrl = manter("imagemCapaUrl", registro.capa);
+  // o evento publica junto as listas do formulário e os outros anexos seguem a própria escolha
+  const listas: Record<string, string> = { documento: "documentos", imagem: "imagens" };
+  const vaiAoAr = (anexo: Anexo) => {
+    const lista = recurso === "eventos" ? listas[anexo.tipo] : undefined;
+    return lista ? dados[lista] === undefined : Boolean(anexo.publicado);
+  };
+  return {
+    salvo: [registro.capa, anexos.results],
+    publicando,
+    guardado: { imagemCapaUrl, anexos: publicando ? anexos.results.filter(vaiAoAr) : [] },
+  };
 }
 
 // lê json como objeto e converte corpos quebrados em um erro de cliente claro
@@ -116,32 +242,12 @@ export function responderErroEventos(erro: unknown, contexto: string) {
   return Response.json({ erro: "Não foi possível concluir a operação." }, { status: 500 });
 }
 
-// confere os anexos antes de salvar uma reunião com vários documentos
-export async function conferirArquivosAnexados(documentos: unknown) {
+// confere o formato dos anexos antes de salvar uma reunião com vários documentos
+export function conferirAnexos(documentos: unknown) {
   if (!Array.isArray(documentos)) return;
   if (documentos.length > 30)
     throw new ErroEventos("Adicione no máximo 30 documentos por salvamento.");
-  const normalizados = documentos.map(validarDocumento);
-  const usuario = await obterUsuarioPainel();
-  // confere também os nomes alternativos dos campos antes de usar um arquivo privado
-  if (usuario) {
-    try {
-      await validarArquivosDoCargo(normalizados, usuario);
-    } catch (erro) {
-      if (erro instanceof ErroJsonInvalido) throw new ErroEventos(erro.message, 403);
-      throw erro;
-    }
-  }
-  for (const documento of normalizados) {
-    const alvo = extrairArquivoInterno(documento);
-    if (!alvo) continue;
-    const bucket = obterAmbiente().BUCKET;
-    if (!bucket) throw new ErroEventos("O armazenamento de arquivos não está configurado.", 503);
-    if (!(await bucket.get(alvo.chave)))
-      throw new ErroEventos(
-        "Um dos arquivos anexados não foi encontrado. Escolha o arquivo na biblioteca ou envie novamente.",
-      );
-  }
+  documentos.forEach(validarDocumento);
 }
 
 // atualiza a visibilidade depois de conferir os vínculos salvos
@@ -149,18 +255,25 @@ export async function sincronizarVisibilidadeArquivo(dados: Record<string, unkno
   const alvo = extrairArquivoInterno(dados);
   if (!alvo) return;
   const { chave, endereco } = alvo;
-  const bucket = obterAmbiente().BUCKET;
-  if (!bucket) throw new ErroEventos("O armazenamento de arquivos não está configurado.", 503);
-  const objeto = await bucket.get(chave);
-  if (!objeto) throw new ErroEventos("O arquivo associado não foi encontrado.", 400);
-  // confere todos os usos salvos antes de mudar a visibilidade
-  const visibilidade = (await possuiReferenciaPublica(chave, endereco)) ? "publica" : "privada";
-  if (objeto.customMetadata?.visibilidade === visibilidade) return;
-  const conteudo = await objeto.arrayBuffer();
-  await bucket.put(chave, conteudo, {
-    httpMetadata: objeto.httpMetadata,
-    customMetadata: { ...objeto.customMetadata, visibilidade },
-  });
+  // o registro já foi salvo e o banco decide o acesso, então uma falha aqui não vira erro
+  try {
+    const bucket = obterAmbiente().BUCKET;
+    const atual = await bucket?.head(chave);
+    if (!bucket || !atual) return;
+    // confere todos os usos salvos antes de mudar a visibilidade
+    const visibilidade = (await possuiReferenciaPublica(chave, endereco)) ? "publica" : "privada";
+    if (atual.customMetadata?.visibilidade === visibilidade) return;
+    const objeto = await bucket.get(chave);
+    if (!objeto) return;
+    // não recria um arquivo excluído enquanto o conteúdo era lido
+    await bucket.put(chave, await objeto.arrayBuffer(), {
+      onlyIf: { etagMatches: objeto.etag },
+      httpMetadata: objeto.httpMetadata,
+      customMetadata: { ...objeto.customMetadata, visibilidade },
+    });
+  } catch (erro) {
+    console.error("Não foi possível atualizar a visibilidade do arquivo.", erro);
+  }
 }
 
 // aplica a mesma visibilidade do registro à capa, galeria e documentos que

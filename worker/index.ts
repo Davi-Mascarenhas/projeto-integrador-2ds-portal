@@ -135,7 +135,8 @@ const worker = {
     }
 
     // entrega os outros pedidos ao servidor das páginas
-    return ambienteDaRequisicao.run(env, async () => {
+    const ambiente = { ...env, ENDERECO_PEDIDO: request.url };
+    return ambienteDaRequisicao.run(ambiente, async () => {
       const aviso = await avisoDePreparacao(request, api);
       if (aviso) return protegerResposta(aviso, url, politica || politicaDaPagina());
       const conferencia: {

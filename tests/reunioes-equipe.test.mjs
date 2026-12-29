@@ -55,6 +55,9 @@ test("as atas preservam os membros da equipe e salvam seus anexos sem publicaÃ§Ã
       async put(chave, bytes, metadados) {
         objetos.set(chave, { bytes: new Uint8Array(bytes), ...metadados });
       },
+      async head(chave) {
+        return this.get(chave);
+      },
       async get(chave) {
         const item = objetos.get(chave);
         return item

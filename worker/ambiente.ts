@@ -4,6 +4,8 @@ import { AsyncLocalStorage } from "node:async_hooks";
 export type AmbientePortal = {
   AMBIENTE?: "local" | "producao";
   ENDERECO_PORTAL?: string;
+  // endereço usado no pedido atual, preenchido pelo servidor
+  ENDERECO_PEDIDO?: string;
   LIMITE_LOGIN?: {
     limit(opcoes: { key: string }): Promise<{ success: boolean }>;
   };
