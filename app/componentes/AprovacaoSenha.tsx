@@ -62,7 +62,12 @@ function ConfirmarDecisao({
         }),
       });
       if (acao === "ativar") {
-        window.location.replace("/api/logout");
+        // sai por um formulário como o botão do painel
+        const saida = document.createElement("form");
+        saida.method = "post";
+        saida.action = "/api/logout";
+        document.body.append(saida);
+        saida.submit();
         return;
       }
       aoFechar(

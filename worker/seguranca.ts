@@ -49,6 +49,47 @@ export async function conferirEnvio(request: Request, caminho: string) {
   return new Request(request, { body: new Blob(partes) });
 }
 
+// envia a saída por um formulário que também funciona sem javascript
+export const botaoSair = `<form method="post" action="/api/logout">
+        <button style="padding: 0.75rem 1.5rem; font: inherit; cursor: pointer">Sair do painel</button>
+      </form>`;
+
+// monta os avisos que não dependem do banco nem das páginas do portal
+export function paginaDeAviso(
+  request: Request,
+  titulo: string,
+  conteudo: string,
+  opcoes: { status: number; headers?: Record<string, string> },
+  aba = titulo,
+) {
+  return new Response(
+    request.method === "HEAD"
+      ? null
+      : `<!doctype html>
+<html lang="pt-BR">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>${aba} | GECEP</title>
+  </head>
+  <body style="margin: 0; padding: 3rem 1.5rem; font: 1.125rem/1.6 system-ui, sans-serif; text-align: center">
+    <main>
+      <h1>${titulo}</h1>
+      ${conteudo}
+    </main>
+  </body>
+</html>`,
+    {
+      ...opcoes,
+      headers: {
+        "cache-control": "private, no-store",
+        "content-type": "text/html; charset=utf-8",
+        ...opcoes.headers,
+      },
+    },
+  );
+}
+
 // protege a navegação e evita guardar dados do painel no navegador
 export function protegerResposta(resposta: Response, url: URL, politica = "") {
   const retorno = new Response(resposta.body, resposta);

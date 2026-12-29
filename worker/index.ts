@@ -1,8 +1,19 @@
 /** entrada do servidor do portal */
 import handler from "vinext/server/app-router-entry";
-import { conferirEnvio, politicaDaPagina, protegerResposta } from "./seguranca";
+import {
+  botaoSair,
+  conferirEnvio,
+  paginaDeAviso,
+  politicaDaPagina,
+  protegerResposta,
+} from "./seguranca";
 // registra as alterações concluídas por cada entrada no painel
 import { prepararHistoricoAcao, concluirHistoricoAcao } from "../app/lib/historico-painel";
+import {
+  conferenciaDaSessao,
+  conferirSessaoDoPedido,
+  type UsuarioPainel,
+} from "../app/lib/sessao";
 import { ambienteDaRequisicao, type AmbientePortal } from "./ambiente";
 import { BancoDesatualizado, conferirMigracoes } from "../db/inicializar";
 
@@ -29,40 +40,48 @@ async function avisoDePreparacao(request: Request, api: boolean) {
     if (!(erro instanceof BancoDesatualizado)) return null;
     console.error(erro.message);
   }
-  const aviso = "O portal está em preparação. Tente novamente em alguns minutos.";
+  return responderIndisponivel(
+    request,
+    api,
+    "O portal está em preparação. Tente novamente em alguns minutos.",
+    "O portal está em preparação",
+    "<p>Tente novamente em alguns minutos.</p>",
+    "Portal em preparação",
+  );
+}
+
+// avisa que o banco não respondeu sem apagar o cookie nem mandar para o login
+function avisoDaSessao(request: Request, url: URL, api: boolean) {
+  const saida = url.pathname === "/api/logout";
+  return responderIndisponivel(
+    request,
+    api,
+    "Não foi possível conferir seu acesso agora. Você continua conectado. Tente novamente em alguns instantes.",
+    saida ? "Não foi possível sair agora" : "Não foi possível conferir seu acesso",
+    saida
+      ? `<p>Você continua conectado neste navegador. Tente sair novamente em alguns instantes.</p>
+      ${botaoSair}`
+      : `<p>Você continua conectado. Tente novamente em alguns instantes.</p>
+      <p><a href="/painel">Abrir o painel</a></p>`,
+  );
+}
+
+function responderIndisponivel(
+  request: Request,
+  api: boolean,
+  erro: string,
+  titulo: string,
+  conteudo: string,
+  aba = titulo,
+) {
   const opcoes = {
     status: 503,
-    headers: {
-      "cache-control": "private, no-store",
-      "content-type": "text/html; charset=utf-8",
-      "retry-after": "60",
-    },
+    headers: { "cache-control": "private, no-store", "retry-after": "60" },
   };
   // os formulários enviados sem javascript também recebem uma página
   if (api && !request.headers.get("accept")?.includes("text/html"))
-    return Response.json(
-      { erro: aviso },
-      { ...opcoes, headers: { ...opcoes.headers, "content-type": "application/json" } },
-    );
-  return new Response(
-    request.method === "HEAD"
-      ? null
-      : `<!doctype html>
-<html lang="pt-BR">
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1" />
-    <title>Portal em preparação | GECEP</title>
-  </head>
-  <body style="margin: 0; padding: 3rem 1.5rem; font: 1.125rem/1.6 system-ui, sans-serif; text-align: center">
-    <main>
-      <h1>O portal está em preparação</h1>
-      <p>Tente novamente em alguns minutos.</p>
-    </main>
-  </body>
-</html>`,
-    opcoes,
-  );
+    return Response.json({ erro }, opcoes);
+  return paginaDeAviso(request, titulo, conteudo, opcoes, aba);
 }
 
 // recebe todos os pedidos do portal
@@ -71,6 +90,17 @@ const worker = {
   async fetch(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
     // separa o endereço do pedido
     const url = new URL(request.url);
+
+    // na hospedagem nada é lido nem respondido fora do https
+    if (env.AMBIENTE === "producao" && url.protocol === "http:") {
+      const destino = new URL(url);
+      destino.protocol = "https:";
+      destino.port = "";
+      return protegerResposta(
+        new Response(null, { status: 308, headers: { location: destino.href } }),
+        url,
+      );
+    }
 
     // o portal entrega as imagens prontas e não usa o otimizador
     if (url.pathname === "/_vinext/image") {
@@ -107,19 +137,37 @@ const worker = {
     return ambienteDaRequisicao.run(env, async () => {
       const aviso = await avisoDePreparacao(request, api);
       if (aviso) return protegerResposta(aviso, url, politica || politicaDaPagina());
+      const conferencia: { falha?: Error; usuario?: UsuarioPainel | null } = {};
+      const semSessao = () => {
+        console.error("Não foi possível conferir a sessão.", conferencia.falha);
+        const resposta = avisoDaSessao(request, url, api);
+        return protegerResposta(resposta, url, politica || politicaDaPagina());
+      };
       // uma falha no histórico não repete uma alteração já salva no portal
       let historico = null;
       try {
-        historico = await prepararHistoricoAcao(request);
+        historico = await conferenciaDaSessao.run(conferencia, async () => {
+          if (/^\/painel([./]|$)/.test(url.pathname))
+            conferencia.usuario = await conferirSessaoDoPedido(request);
+          return prepararHistoricoAcao(request);
+        });
       } catch (erro) {
-        console.error("Não foi possível preparar o histórico da ação.", erro);
+        if (!conferencia.falha)
+          console.error("Não foi possível preparar o histórico da ação.", erro);
       }
-      const resposta = await handler.fetch(request, env, ctx);
+      // para aqui antes de a rota alterar alguma coisa
+      if (conferencia.falha) return semSessao();
+      const resposta = await conferenciaDaSessao.run(conferencia, () =>
+        handler.fetch(request, env, ctx),
+      );
+      if (conferencia.falha) return semSessao();
       try {
         await concluirHistoricoAcao(historico, resposta);
       } catch (erro) {
         console.error("Não foi possível registrar a ação concluída.", erro);
       }
+      // a confirmação de saída é a única página entregue por uma api
+      if (url.pathname === "/api/logout") politica = politicaDaPagina();
       return protegerResposta(resposta, url, politica);
     });
   },

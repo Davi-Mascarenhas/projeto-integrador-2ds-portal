@@ -156,18 +156,20 @@ export async function abrirPortalMemoria({ variaveis = {}, assets = false, entra
   const responder = async (request) =>
     (await arquivoEstatico(request)) || (await worker.fetch(request, ambiente, contexto));
   const cookies = new Map();
+  // a hospedagem só atende por https
+  const endereco = `${ambiente.AMBIENTE === "producao" ? "https" : "http"}://localhost`;
   async function chamar(
     caminho,
     { method = "GET", corpo, formulario, arquivo, jar = cookies, esperado = 200 } = {},
   ) {
     const headers = {
-      origin: "http://localhost",
+      origin: endereco,
       cookie: [...jar].map(([chave, valor]) => `${chave}=${valor}`).join("; "),
     };
     if (corpo) headers["content-type"] = "application/json";
     if (formulario) headers["content-type"] = "application/x-www-form-urlencoded";
     const resposta = await responder(
-      new Request(`http://localhost${caminho}`, {
+      new Request(`${endereco}${caminho}`, {
         method,
         headers,
         body:

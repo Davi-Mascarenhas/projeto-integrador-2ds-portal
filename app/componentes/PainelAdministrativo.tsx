@@ -839,9 +839,11 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
           )}
         </nav>
         {/* saída do painel */}
-        <a className="sair-painel" href="/api/logout">
-          Sair do painel
-        </a>
+        <form action="/api/logout" method="post">
+          <button type="submit" className="sair-painel">
+            Sair do painel
+          </button>
+        </form>
       </aside>
 
       {/* confirma o descarte sem usar uma janela do navegador */}

@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { abrirPortalMemoria, migrar } from "./apoio/portal-memoria.mjs";
-import { entrarNoTeste } from "./apoio/aprovacoes.mjs";
+import { autorizar, cadastrarTitulares, entrarNoTeste } from "./apoio/aprovacoes.mjs";
 import { comRelogio } from "./apoio/relogio.mjs";
 import { ambienteDaRequisicao } from "../worker/ambiente.ts";
 import { segredoSessao } from "../app/lib/senhas-painel.ts";
@@ -84,7 +84,8 @@ test("sair revoga o acesso no servidor sem desconectar outra entrada nem apagar 
   const { chamar, cookies, senhaAdmin, sqlite } = await iniciar(t);
   const antigo = new Map(cookies);
   const outra = await entrarNoTeste(chamar, "admin", senhaAdmin, true);
-  const saida = await chamar("/api/logout", { esperado: 303 });
+  const saida = await chamar("/api/logout", { method: "POST", esperado: 303 });
+  assert.equal(saida.headers.get("location"), "http://localhost/");
   assert.match(saida.headers.get("set-cookie"), /max-age=0/i);
   await chamar("/api/acessos", { jar: antigo, esperado: 401 });
   await chamar("/api/acessos", { jar: outra });
@@ -92,6 +93,313 @@ test("sair revoga o acesso no servidor sem desconectar outra entrada nem apagar 
   assert.equal(linhas.length, 2);
   assert.ok(linhas[0].encerrada_em);
   assert.equal(linhas[1].encerrada_em, null);
+
+  // outra aba com o mesmo acesso e quem já saiu também terminam na página inicial
+  for (const jar of [antigo, new Map(), new Map([["gecep_sessao", "cookie.incompleto"]])]) {
+    const repetida = await chamar("/api/logout", { jar, method: "POST", esperado: 303 });
+    assert.equal(repetida.headers.get("location"), "http://localhost/");
+    assert.match(repetida.headers.get("set-cookie"), /gecep_sessao=;.*max-age=0/i);
+  }
+  await chamar("/api/acessos", { jar: outra });
+  assert.deepEqual(
+    sqlite.prepare("SELECT encerrada_em FROM entradas_painel ORDER BY id").all(),
+    linhas,
+  );
+});
+
+test("abrir o endereço de saída não encerra a sessão e oferece o botão para sair", async (t) => {
+  const { responder, chamar, cookies } = await iniciar(t);
+  const cookie = "gecep_sessao=" + cookies.get("gecep_sessao");
+  for (const method of ["GET", "HEAD"]) {
+    const resposta = await responder(
+      new Request("http://localhost/api/logout", { method, headers: { cookie } }),
+    );
+    assert.equal(resposta.status, 405);
+    assert.equal(resposta.headers.get("allow"), "POST");
+    assert.equal(resposta.headers.get("set-cookie"), null);
+    assert.match(resposta.headers.get("cache-control"), /no-store/);
+    const texto = await resposta.text();
+    // quem deixou o painel antigo aberto ainda consegue sair por esta página
+    if (method === "GET") {
+      assert.match(resposta.headers.get("content-type"), /^text\/html/);
+      assert.match(texto, /<form method="post" action="\/api\/logout">/);
+      assert.match(texto, /<button[^>]*>Sair do painel<\/button>/);
+      const politica = resposta.headers.get("content-security-policy");
+      assert.match(politica, /script-src 'self' 'nonce-/);
+      assert.match(politica, /form-action 'self'/);
+    } else assert.equal(texto, "");
+    await chamar("/api/acessos");
+  }
+});
+
+test("o botão de sair do painel envia um formulário mesmo sem javascript", async (t) => {
+  const { chamar } = await iniciar(t);
+  const pagina = await (await chamar("/painel")).text();
+  assert.match(
+    pagina,
+    /<form action="\/api\/logout" method="post"><button type="submit" class="sair-painel">Sair do painel<\/button><\/form>/,
+  );
+  assert.doesNotMatch(pagina, /href="\/api\/logout"/);
+});
+
+// simula a queda do banco só nas consultas escolhidas
+function derrubarBanco(t, { d1 }, escolher = () => true) {
+  const { prepare, batch } = d1;
+  t.mock.method(console, "error", () => {});
+  const falhar = async () => {
+    throw new Error("D1_ERROR: indisponível");
+  };
+  const comando = { bind: () => comando, first: falhar, all: falhar, run: falhar };
+  d1.prepare = (sql) => (escolher(sql) ? comando : prepare(sql));
+  if (escolher("")) d1.batch = falhar;
+  return () => {
+    Object.assign(d1, { prepare, batch });
+    console.error.mock.restore();
+  };
+}
+const leituraDaSessao = (sql) => /JOIN entradas_painel/.test(sql);
+
+test("com o banco fora o painel avisa que está indisponível e mantém a sessão", async (t) => {
+  const portal = await iniciar(t);
+  const { responder, chamar, cookies, sqlite } = portal;
+  const entrada = "gecep_sessao=" + cookies.get("gecep_sessao");
+  const pedir = (method, caminho, cookie = entrada, accept = "*/*") =>
+    responder(
+      new Request("http://localhost" + caminho, {
+        method,
+        headers: { cookie, accept, "content-type": "application/json" },
+        body: ["GET", "HEAD"].includes(method) ? undefined : "{}",
+      }),
+    );
+  const leituras = [
+    "/api/acessos",
+    "/api/arquivos",
+    "/api/calendario?todos=1",
+    "/api/cargos",
+    "/api/conteudo?tipo=noticias&todos=1",
+    "/api/documentos-oficiais?todos=1",
+    "/api/equipe-presencas",
+    "/api/eventos?todos=1",
+    "/api/historico-acessos",
+    "/api/interclasses?todos=1",
+    "/api/mapa?todos=1",
+    "/api/mensagens",
+    "/api/paginas",
+    "/api/representantes?todos=1",
+    "/api/reunioes?todos=1",
+    "/api/senha-geral",
+  ].map((caminho) => ["GET", caminho]);
+  const escritas = [
+    ["POST", "/api/acessos"],
+    ["POST", "/api/arquivos"],
+    ["PUT", "/api/arquivos/teste"],
+    ["DELETE", "/api/arquivos/teste"],
+    ["PUT", "/api/calendario"],
+    ["PUT", "/api/cargos"],
+    ["POST", "/api/conteudo"],
+    ["PUT", "/api/conteudo"],
+    ["DELETE", "/api/conteudo?id=1"],
+    ["PUT", "/api/documentos-oficiais"],
+    ["POST", "/api/equipe/proximo-ano"],
+    ["POST", "/api/eventos"],
+    ["POST", "/api/interclasses"],
+    ["PUT", "/api/mapa"],
+    ["PUT", "/api/mensagens"],
+    ["PUT", "/api/modulos"],
+    ["POST", "/api/representantes"],
+    ["POST", "/api/reunioes"],
+    ["POST", "/api/senha-geral"],
+    ["POST", "/api/logout"],
+  ];
+  const mudancas = () => sqlite.prepare("SELECT total_changes() AS total").get().total;
+  const antes = mudancas();
+  for (const escolher of [leituraDaSessao, () => true]) {
+    const religar = derrubarBanco(t, portal, escolher);
+    for (const [method, caminho] of [...leituras, ...escritas]) {
+      const resposta = await pedir(method, caminho);
+      assert.equal(resposta.status, 503, `${method} ${caminho}`);
+      assert.equal(resposta.headers.get("set-cookie"), null);
+      assert.equal(resposta.headers.get("retry-after"), "60");
+      assert.match(resposta.headers.get("cache-control"), /no-store/);
+      const { erro } = await resposta.json();
+      assert.match(erro, /Não foi possível conferir seu acesso agora/);
+    }
+    for (const [method, caminho] of [["GET", "/painel"], ["HEAD", "/painel"], ["POST", "/api/logout"]]) {
+      const resposta = await pedir(method, caminho, entrada, "text/html");
+      assert.equal(resposta.status, 503, `${method} ${caminho}`);
+      assert.equal(resposta.headers.get("location"), null);
+      assert.equal(resposta.headers.get("set-cookie"), null);
+      assert.match(resposta.headers.get("content-type"), /^text\/html/);
+      assert.match(resposta.headers.get("content-security-policy"), /script-src 'self' 'nonce-/);
+      const texto = await resposta.text();
+      if (method === "HEAD") assert.equal(texto, "");
+      else assert.match(texto, /Você continua conectado/);
+      if (method === "POST") assert.match(texto, /action="\/api\/logout"/);
+    }
+    // os links do portal pedem só os dados da página e também precisam do aviso
+    const porLink = await responder(
+      new Request("http://localhost/painel?_rsc=teste", {
+        headers: { cookie: entrada, accept: "text/x-component", rsc: "1" },
+      }),
+    );
+    assert.equal(porLink.status, 503);
+    assert.match(porLink.headers.get("content-type"), /^text\/html/);
+    // sem uma sessão assinada a falha não muda a recusa nem abre o painel
+    for (const cookie of ["", entrada.slice(0, -3) + "AAA", "gecep_sessao=cookie.incompleto"]) {
+      for (const [method, caminho] of [["GET", "/api/acessos"], ["POST", "/api/acessos"]])
+        assert.equal((await pedir(method, caminho, cookie)).status, 401);
+      const painel = await pedir("GET", "/painel", cookie, "text/html");
+      assert.equal(painel.status, 307);
+      assert.match(painel.headers.get("location"), /\/login/);
+    }
+    religar();
+    await chamar("/api/acessos");
+    await chamar("/painel");
+  }
+  assert.equal(mudancas(), antes);
+});
+
+test("o painel lê a sessão uma vez por pedido, também quando aberto por um link", async (t) => {
+  const portal = await iniciar(t);
+  const { responder, cookies } = portal;
+  const cookie = "gecep_sessao=" + cookies.get("gecep_sessao");
+  for (const headers of [{ accept: "text/html" }, { accept: "text/x-component", rsc: "1" }]) {
+    let leituras = 0;
+    // a página já começou a ser enviada e não pode depender de uma segunda leitura
+    const religar = derrubarBanco(t, portal, (sql) => leituraDaSessao(sql) && ++leituras > 1);
+    const resposta = await responder(
+      new Request("http://localhost/painel?_rsc", { headers: { cookie, ...headers } }),
+    );
+    const texto = await resposta.text();
+    religar();
+    assert.equal(leituras, 1);
+    assert.equal(resposta.status, 200);
+    assert.ok(resposta.headers.get("content-type").startsWith(headers.accept));
+    assert.match(texto, /Administração principal/);
+    // o pedido seguinte volta a conferir no banco
+    const depois = derrubarBanco(t, portal, leituraDaSessao);
+    const falha = await responder(
+      new Request("http://localhost/painel?_rsc", { headers: { cookie, ...headers } }),
+    );
+    depois();
+    assert.equal(falha.status, 503);
+  }
+});
+
+test("remover o próprio acesso apaga o cookie com as mesmas proteções da saída", async (t) => {
+  const { chamar, cookies, senhaAdmin } = await iniciar(t, { AMBIENTE: "producao" });
+  const titulares = await cadastrarTitulares(chamar, cookies, senhaAdmin);
+  const novo = { confirmado: true, cargo: "geral", login: "segundogeral", nome: "Segundo acesso" };
+  const pedidoCriacao = await autorizar(chamar, titulares, cookies, "POST", {
+    ...novo,
+    senhaAtual: senhaAdmin,
+  });
+  const criado = await (
+    await chamar("/api/acessos", {
+      method: "POST",
+      esperado: 201,
+      corpo: { ...novo, senhaAtual: senhaAdmin, pedidoId: pedidoCriacao },
+    })
+  ).json();
+  const jar = await entrarNoTeste(chamar, novo.login, criado.senha, true);
+  const remocao = { confirmado: true, id: criado.id, senhaAtual: criado.senha };
+  const pedidoId = await autorizar(chamar, titulares, jar, "DELETE", remocao);
+  const antigo = new Map(jar);
+  const resposta = await chamar("/api/acessos", {
+    jar,
+    method: "DELETE",
+    corpo: { ...remocao, pedidoId },
+  });
+  assert.equal((await resposta.json()).sair, true);
+  const saida = await chamar("/api/logout", { method: "POST", esperado: 303 });
+  const doCookie = (item) =>
+    item.headers.getSetCookie().filter((valor) => valor.startsWith("gecep_sessao="));
+  assert.match(doCookie(resposta)[0], /; Secure/i);
+  assert.deepEqual(doCookie(resposta), doCookie(saida));
+  await chamar("/api/acessos", { jar: antigo, esperado: 401 });
+});
+
+test("uma falha em qualquer conferência da sessão impede a alteração", async (t) => {
+  const portal = await iniciar(t);
+  const { chamar, sqlite } = portal;
+  const total = () => sqlite.prepare("SELECT COUNT(*) AS total FROM conteudos").get().total;
+  const antes = total();
+  const corpo = {
+    tipo: "canais",
+    publicado: false,
+    dados: { titulo: "Canal do teste", descricao: "Contato", link: "https://example.org/canal" },
+  };
+  let conferencias = 0;
+  // o histórico a rota e a permissão conferem a sessão uma vez cada
+  for (const falha of [1, 2, 3]) {
+    conferencias = 0;
+    const religar = derrubarBanco(
+      t,
+      portal,
+      (sql) => leituraDaSessao(sql) && ++conferencias === falha,
+    );
+    await chamar("/api/conteudo", { method: "POST", corpo, esperado: 503 });
+    religar();
+    assert.equal(conferencias, falha);
+    assert.equal(total(), antes);
+  }
+  await chamar("/api/conteudo", { method: "POST", corpo, esperado: 201 });
+  assert.equal(total(), antes + 1);
+});
+
+test("a saída que o banco não gravou mantém o cookie e pode ser repetida", async (t) => {
+  const portal = await iniciar(t);
+  const { chamar, cookies } = portal;
+  const antigo = new Map(cookies);
+  const religar = derrubarBanco(t, portal, (sql) => /UPDATE entradas_painel/.test(sql));
+  const falha = await chamar("/api/logout", { method: "POST", esperado: 503 });
+  assert.equal(falha.headers.get("set-cookie"), null);
+  religar();
+  await chamar("/api/acessos");
+  await chamar("/api/logout", { method: "POST", esperado: 303 });
+  await chamar("/api/acessos", { jar: antigo, esperado: 401 });
+});
+
+test("em produção todo pedido sem https muda de endereço antes de chegar ao portal", async (t) => {
+  const { responder, d1 } = await abrirPortalMemoria({
+    variaveis: { AMBIENTE: "producao" },
+    entrar: false,
+  });
+  const consultas = t.mock.method(d1, "prepare");
+  for (const [method, caminho] of [
+    ["POST", "/api/login"],
+    ["POST", "/api/logout"],
+    ["GET", "/login?returnTo=%2Fpainel&erro=1"],
+    ["HEAD", "/painel"],
+    ["GET", "/logo-gecep.webp"],
+    ["GET", "/_vinext/image?url=%2Flogo-gecep.webp&w=640&q=75"],
+    ["GET", "//outro.test/entrar"],
+    ["GET", "/%2F%2Foutro.test/%5Coutro.test?url=https://outro.test"],
+  ]) {
+    const pedido = new Request("http://portal.exemplo" + caminho, {
+      method,
+      headers: { "x-forwarded-host": "outro.test", "x-forwarded-proto": "https" },
+      body: method === "POST" ? "login=admin&senha=segredo" : undefined,
+    });
+    const resposta = await responder(pedido);
+    assert.equal(resposta.status, 308, caminho);
+    assert.equal(resposta.headers.get("location"), "https://portal.exemplo" + caminho);
+    assert.equal(resposta.headers.get("set-cookie"), null);
+    assert.equal(pedido.bodyUsed, false);
+  }
+  assert.equal(consultas.mock.callCount(), 0);
+  // a porta do endereço comum não atende conexões seguras
+  const comPorta = await responder(new Request("http://portal.exemplo:8080/login"));
+  assert.equal(comPorta.headers.get("location"), "https://portal.exemplo/login");
+  const seguro = await responder(new Request("https://portal.exemplo/login"));
+  assert.equal(seguro.status, 503);
+});
+
+test("no computador o portal continua abrindo por http", async (t) => {
+  const { chamar } = await iniciar(t, { AMBIENTE: "local" });
+  await chamar("/login");
+  await chamar("/painel");
+  await chamar("/api/logout", { method: "POST", esperado: 303 });
 });
 
 test("pedidos de fora não alteram dados nem encerram a sessão", async (t) => {
@@ -103,7 +411,7 @@ test("pedidos de fora não alteram dados nem encerram a sessão", async (t) => {
     { "sec-fetch-site": "same-site" },
   ]) {
     for (const [caminho, method] of [
-      ["logout", "GET"],
+      ["logout", "POST"],
       ["mensagens", "POST"],
       ["acessos", "PUT"],
     ]) {
@@ -216,13 +524,15 @@ test("a hospedagem espera a última migração sem criar tabelas e abre na visit
       const resposta = await chamar(caminho, { esperado: 503 });
       assert.match(resposta.headers.get("content-type"), /^text\/html/);
       assert.match(resposta.headers.get("cache-control"), /no-store/);
-      assert.match(await resposta.text(), /O portal está em preparação/);
+      const texto = await resposta.text();
+      assert.match(texto, /<title>Portal em preparação \| GECEP<\/title>/);
+      assert.match(texto, /<h1>O portal está em preparação<\/h1>/);
       politicas.push(politicaSemCodigo(resposta));
     }
     const semJavascript = await responder(
-      new Request("http://localhost/api/login", {
+      new Request("https://localhost/api/login", {
         method: "POST",
-        headers: { origin: "http://localhost", accept: "text/html,application/xhtml+xml" },
+        headers: { origin: "https://localhost", accept: "text/html,application/xhtml+xml" },
         body: new URLSearchParams(formulario),
       }),
     );
@@ -233,7 +543,7 @@ test("a hospedagem espera a última migração sem criar tabelas e abre na visit
     assert.match(api.headers.get("cache-control"), /no-store/);
     assert.match((await api.json()).erro, /O portal está em preparação/);
     await chamar("/api/login", { method: "POST", formulario, esperado: 503 });
-    const cabecalho = await responder(new Request("http://localhost/", { method: "HEAD" }));
+    const cabecalho = await responder(new Request("https://localhost/", { method: "HEAD" }));
     assert.equal(cabecalho.status, 503);
     assert.match(cabecalho.headers.get("cache-control"), /no-store/);
     assert.equal(await cabecalho.text(), "");

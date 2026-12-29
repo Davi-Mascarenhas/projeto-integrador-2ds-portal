@@ -1,6 +1,8 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import {
+  ConfiguracaoPainelInvalida,
   segredoSessao,
   garantirAcessos,
   confirmarSenhaDoAcesso,
@@ -30,6 +32,22 @@ export type UsuarioPainel = {
   provisoria: boolean;
 };
 
+// vale por um único pedido e guarda a queda do banco ou a sessão já conferida
+export const conferenciaDaSessao = new AsyncLocalStorage<{
+  falha?: SessaoIndisponivel;
+  usuario?: UsuarioPainel | null;
+}>();
+
+// separa a queda do banco de uma sessão que já não vale
+export class SessaoIndisponivel extends Error {
+  constructor(causa: unknown) {
+    super("O banco não respondeu durante a conferência da sessão.", { cause: causa });
+    this.name = "SessaoIndisponivel";
+    const conferencia = conferenciaDaSessao.getStore();
+    if (conferencia) conferencia.falha = this;
+  }
+}
+
 // verifica se existe uma sessão válida
 export async function obterUsuarioPainel(): Promise<UsuarioPainel | null> {
   // lê o token guardado no cookie
@@ -39,20 +57,44 @@ export async function obterUsuarioPainel(): Promise<UsuarioPainel | null> {
   return obterUsuarioPeloToken(token);
 }
 
+// confere antes de abrir o painel, porque a página começa a ser enviada antes da leitura
+export async function conferirSessaoDoPedido(request: Request) {
+  const cookie = request.headers
+    .get("cookie")
+    ?.split(";")
+    .map((parte) => parte.trim())
+    .find((parte) => parte.startsWith(`${NOME_COOKIE_SESSAO}=`));
+  if (!cookie) return null;
+  let token: string;
+  try {
+    token = decodeURIComponent(cookie.slice(NOME_COOKIE_SESSAO.length + 1));
+  } catch {
+    // a própria página recusa um cookie quebrado
+    return null;
+  }
+  return obterUsuarioPeloToken(token);
+}
+
 // permite conferir a mesma sessão no servidor e nas páginas
 export async function obterUsuarioPeloToken(token: string): Promise<UsuarioPainel | null> {
+  let conteudo: string | false;
   try {
-    const conteudo = await tokenValido(token);
-    if (!conteudo) return null;
-    const [tipo, validade, id, versao, entrada] = conteudo.split(":");
-    if (
-      tipo !== "cargo" ||
-      !validade ||
-      !/^\d+$/.test(id || "") ||
-      !/^\d+$/.test(versao || "") ||
-      !/^\d+$/.test(entrada || "")
-    )
-      return null;
+    conteudo = await tokenValido(token);
+  } catch {
+    // cookies incompletos ou adulterados são tratados como sessão ausente
+    return null;
+  }
+  if (!conteudo) return null;
+  const [tipo, validade, id, versao, entrada] = conteudo.split(":");
+  if (
+    tipo !== "cargo" ||
+    !validade ||
+    !/^\d+$/.test(id || "") ||
+    !/^\d+$/.test(versao || "") ||
+    !/^\d+$/.test(entrada || "")
+  )
+    return null;
+  try {
     await garantirAcessos();
     // confere a conta e a entrada em uma consulta sem carregar a senha
     const acesso = await getD1()
@@ -74,15 +116,17 @@ export async function obterUsuarioPeloToken(token: string): Promise<UsuarioPaine
       entradaId: Number(entrada),
       permissoes: await obterPermissoesCargo(acesso.cargo),
     };
-  } catch {
-    // cookies incompletos ou adulterados são tratados como sessão ausente
-    return null;
+  } catch (erro) {
+    if (erro instanceof ConfiguracaoPainelInvalida) return null;
+    // sem o banco não dá para aceitar nem encerrar a sessão
+    throw new SessaoIndisponivel(erro);
   }
 }
 
 // exige uma sessão válida antes de abrir o painel
 export async function exigirUsuarioPainel(retorno = "/painel") {
-  const usuario = await obterUsuarioPainel();
+  // a página já começou a ser enviada e por isso usa a leitura feita no início do pedido
+  const usuario = conferenciaDaSessao.getStore()?.usuario ?? (await obterUsuarioPainel());
   if (usuario) return usuario;
   redirect(`/login?returnTo=${encodeURIComponent(caminhoSeguro(retorno))}`);
 }

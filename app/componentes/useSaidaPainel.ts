@@ -23,6 +23,7 @@ export function useSaidaPainel(mudou: boolean) {
       removendo = true;
       saindo = true;
       document.removeEventListener("click", protegerLink, true);
+      document.removeEventListener("submit", protegerSaida, true);
       window.removeEventListener("popstate", protegerVolta, true);
       if (window.history.state?.protecaoGecep === marca && window.location.href === endereco) {
         window.addEventListener(
@@ -69,6 +70,22 @@ export function useSaidaPainel(mudou: boolean) {
       removerProtecao(() => window.location.assign(destino.href));
     }
 
+    // confirma também o botão de sair, que envia um formulário
+    async function protegerSaida(evento: SubmitEvent) {
+      const formulario = evento.target;
+      if (
+        saindo ||
+        !(formulario instanceof HTMLFormElement) ||
+        formulario.getAttribute("action") !== "/api/logout"
+      )
+        return;
+      evento.preventDefault();
+      evento.stopImmediatePropagation();
+      if (!(await confirmarSaida(true))) return;
+      autorizarNavegacaoPainel();
+      removerProtecao(() => formulario.submit());
+    }
+
     // mantém o formulário no lugar ao cancelar o botão voltar do navegador
     async function protegerVolta(evento: PopStateEvent) {
       if (saindo) return;
@@ -80,9 +97,11 @@ export function useSaidaPainel(mudou: boolean) {
       window.history.go(-2);
     }
     document.addEventListener("click", protegerLink, true);
+    document.addEventListener("submit", protegerSaida, true);
     window.addEventListener("popstate", protegerVolta, true);
     return () => {
       document.removeEventListener("click", protegerLink, true);
+      document.removeEventListener("submit", protegerSaida, true);
       window.removeEventListener("popstate", protegerVolta, true);
       if (!saindo) removerProtecao();
     };

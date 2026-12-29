@@ -272,7 +272,13 @@ async function alterar(request: Request) {
         },
       );
     if (id === usuario.acessoId && request.method === "DELETE")
-      respostaFinal.cookies.set(NOME_COOKIE_SESSAO, "", { path: "/", maxAge: 0 });
+      respostaFinal.cookies.set(NOME_COOKIE_SESSAO, "", {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: new URL(request.url).protocol === "https:",
+        path: "/",
+        maxAge: 0,
+      });
     return respostaFinal;
   } catch (erro) {
     if (erro instanceof ErroJsonInvalido)
