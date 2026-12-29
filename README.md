@@ -1,83 +1,146 @@
 # Portal do GECEP
 
-Site do Grêmio Estudantil do Colégio Estadual do Paraná para informar, organizar atividades e receber a participação dos estudantes.
+Site do Grêmio Estudantil do Colégio Estadual do Paraná (GECEP). O portal reúne em um só lugar o que os estudantes precisam consultar e dá à gestão do grêmio um painel para publicar tudo sem mexer no código.
+
+![Página inicial do portal, com o menu principal, a apresentação do grêmio e os atalhos para eventos, transparência, sugestões, notícias e documentos](docs/imagens/portal-inicio.webp)
+
+## O que o portal oferece
+
+**Para os estudantes e a comunidade**
+
+- Notícias, projetos, eventos e agenda do grêmio, com consulta aos anos anteriores
+- Calendário escolar anual e semestral, com calculadora de faltas
+- Interclasses com chaves, jogos e resultados
+- Reuniões, atas, documentos, Estatuto e prestação de contas
+- Equipe do grêmio, representantes de turma, mapa das salas e cantina
+- Envio de sugestões com protocolo, com a opção de preservar a identidade
+- Contato e texto maior pelo botão **A+**
+
+**Para a gestão**
+
+- Painel com rascunho, publicação e arquivo
+- Acessos separados por cargo, conferidos também no servidor
+- Biblioteca de arquivos, mensagens recebidas e histórico das alterações
+- Troca da senha geral com a aprovação de três titulares
+
+## Como ele é
+
+As capturas usam cadastros inventados.
+
+| Chave de um interclasse | Transparência |
+|---|---|
+| ![Chave de um campeonato de futsal, com quartas de final, semifinais e final ligadas por linhas](docs/imagens/interclasse-chave.webp) | ![Portal da transparência com saldo, total de entradas, total de saídas e data da última atualização](docs/imagens/transparencia.webp) |
+
+| Painel da gestão | Calendário no celular |
+|---|---|
+| ![Painel de notícias, com o menu lateral, as abas de destaques, ativas, rascunhos e arquivadas e os botões de editar e arquivar](docs/imagens/painel-noticias.webp) | <img src="docs/imagens/celular-calendario.webp" width="260" alt="Calendário escolar de outubro de 2026 na tela de um celular, com dias de aula, feriado e recesso em cores diferentes"> |
+
+## Tecnologias
+
+- [React 19](https://react.dev/) e [Next.js 16](https://nextjs.org/), executados com [vinext](https://www.npmjs.com/package/vinext) e [Vite 8](https://vite.dev/)
+- TypeScript e Tailwind CSS 4
+- [Cloudflare Workers](https://developers.cloudflare.com/workers/) para o servidor, D1 para o banco e R2 para os arquivos
+- Drizzle para a estrutura do banco e as migrações
+- Testes com o executor do Node.js, Playwright e axe
 
 ## Como rodar
 
-1. Instale o Node.js indicado em `.nvmrc` (26.15.1; as linhas LTS 22.19+ e 24 também são aceitas em `package.json`) e execute `npm ci` na pasta do projeto
-2. Se o arquivo `.dev.vars` ainda não existir, copie `.dev.vars.example` para esse nome e configure `ADMIN_LOGIN`, `ADMIN_PASSWORD` e `SESSION_SECRET`. Para gerar a chave de sessão, execute `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"`
-3. Execute `npm run dev` e abra o endereço informado no terminal, normalmente `http://127.0.0.1:5173`
+Você precisa do Git e do Node.js indicado em `.nvmrc` (26.15.1). As linhas 22, a partir da 22.19, e 24 também são aceitas. Não é preciso ter conta na Cloudflare.
 
-O banco D1 e os arquivos R2 funcionam localmente em `.wrangler/state`. As tabelas e os dados iniciais são preparados pelo portal. Preserve essa pasta para manter os cadastros e arquivos locais.
+1. Baixe o projeto e instale as dependências:
 
-Para executar a versão compilada, use `npm run build` e depois `npm run start`. O endereço padrão é `http://127.0.0.1:3000`.
+```bash
+git clone https://github.com/Davi-Mascarenhas/projeto-integrador-2ds-portal.git
+cd projeto-integrador-2ds-portal
+npm ci
+```
 
-## Antes de publicar
+2. Copie `.dev.vars.example` para um arquivo chamado `.dev.vars`:
 
-O projeto usa Cloudflare Workers, D1 e R2, com ambientes separados para `homologacao` e `producao`. Guarde o arquivo `.dev.vars` e a pasta `.wrangler` apenas no computador de desenvolvimento. Para o passo a passo completo (conta, homologação, domínio, `Always Use HTTPS`, medições, cópias e licenças), consulte [docs/publicacao.md](docs/publicacao.md), [docs/recuperacao.md](docs/recuperacao.md) e [docs/licencas.md](docs/licencas.md).
+```bash
+cp .dev.vars.example .dev.vars
+```
 
-1. Execute `npm run verificar` para conferir o código, a compilação, os testes automáticos, o servidor local, a prévia compilada, as telas e as dependências. Os testes usam dados descartáveis. Na primeira vez, instale o navegador dos testes com `npx playwright install chromium`.
-2. Execute `npm run deploy:verificar` para conferir o pacote e simular a publicação sem enviar arquivos. A simulação funciona antes da contratação. A publicação e a migração remota exigem o identificador do banco real. Para voltar à prévia local depois, rode `npm run build`.
-3. Na conta do colégio, crie o banco D1 `portal-gecep` e o bucket privado R2 `portal-gecep-arquivos`. Informe o `database_id` do banco em `env.producao.d1_databases` no `wrangler.jsonc`. Confira se o identificador do limite de login está livre nessa conta.
-4. Configure os [segredos do Worker](https://developers.cloudflare.com/workers/configuration/secrets/) em produção. Use `ADMIN_LOGIN` em minúsculas, `ADMIN_PASSWORD` com 12 a 200 caracteres e uma nova `SESSION_SECRET` aleatória. Trocar a chave encerra as sessões. A senha inicial só cria o primeiro acesso em um banco novo.
-5. Com o Wrangler autenticado na conta correta, aplique `npm run db:migrate:remote` antes de `npm run deploy`. Se o banco já tiver dados, faça backup antes da migração. Confira o domínio HTTPS, os logins, as publicações e os PDFs antes de divulgar o endereço.
+3. Gere uma chave aleatória:
 
-O banco e os arquivos locais ficam fora da publicação. Uma base nova de produção começa sem integrantes de exemplo e sem lançamentos financeiros de demonstração. Nunca copie as credenciais locais para a hospedagem.
+```bash
+node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"
+```
 
-### Conferência da gestão
+4. Abra `.dev.vars` e preencha os três campos:
+   - `ADMIN_LOGIN`: login do acesso geral, só com letras minúsculas
+   - `ADMIN_PASSWORD`: primeira senha, de 12 a 200 caracteres, sem espaços nem underline
+   - `SESSION_SECRET`: a chave gerada no passo anterior
+5. Inicie o portal:
 
-- Transfira apenas os dados revisados. Confira os integrantes de 2027, as autorizações de uso das fotos, o Estatuto vigente, o Regimento e os dois calendários escolares antes da abertura
-- Cadastre os três titulares da aprovação de senha no painel. Cada um deve ativar a própria conta
-- Confira em uma janela sem login se arquivos privados, contatos internos e rascunhos continuam restritos
-- Mantenha uma cópia protegida do banco e outra dos arquivos. Teste a restauração em ambiente separado, inclusive a abertura dos anexos
-- Confira login, saída, sugestões, envio de imagens e leitura de documentos pelo endereço definitivo. Acompanhe erros e consumo no painel da hospedagem
+```bash
+npm run dev
+```
 
-A hospedagem guarda a versão já preparada em `cargas_iniciais`. Ao criar uma nova migração, atualize `ultimaMigracao` em `db/inicializar.ts` e execute os testes. Se só a carga inicial mudar, altere o final de `versaoPreparada`. Enquanto a última migração não for aplicada, o portal publicado mostra um aviso de preparação e não altera o banco.
+6. Abra o endereço mostrado no terminal, normalmente `http://127.0.0.1:5173`. O painel fica em `/painel`. Marque **Acesso geral** para entrar com o login e a senha que você definiu
 
-## Funções do site
+O portal cria as tabelas e os dados iniciais no primeiro acesso. O banco e os arquivos locais ficam em `.wrangler/state`; preserve essa pasta para não perder os cadastros. `ADMIN_PASSWORD` só cria a primeira senha: depois, as senhas são trocadas no painel.
 
-- **Início:** apresentação do grêmio, atalhos, notícias em destaque e próximos eventos
-- **O GECEP e gestão:** história, objetivos, organização e integrantes do grêmio
-- **CRT e representantes:** explicação da representação estudantil e consulta dos representantes de turma
-- **Notícias:** publicações com foto, descrição da imagem, crédito, fonte e texto completo, com busca e arquivo por ano
-- **Projetos:** apresentação das iniciativas estudantis e seus estados de andamento
-- **Calendário:** agenda com links para notícias, projetos, eventos e jogos existentes, calendário escolar anual ou semestral e calculadora de faltas em aulas
-- **Cantina:** merenda por semana, data e turno e cardápios da APMF, GECEP e robótica
-- **Eventos:** consulta de atividades, datas e programações publicadas, com Projetos no submenu
-- **Interclasses:** campeonatos, participantes, fases, chaves, partidas, placares e resultados
-- **Reuniões e atas:** pautas, registros, presenças, votações e documentos publicados pela gestão
-- **Turmas:** cadastro e busca de turmas, vínculo opcional com salas por turno, dias da semana e horário, com confirmação de conflitos, arquivo anual e exclusão de rascunhos
-- **Mapa do colégio:** pesquisa de salas, espaços, turmas e atividades com filtros de turno e tipo
-- **Transparência:** receitas, despesas, categorias e comprovantes, com totais separados por ano e consulta do histórico
-- **Estatuto e documentos:** acesso à última versão das normas e aos arquivos publicados do grêmio
-- **Sugestões:** envio de ideias, demandas, propostas e relatos com protocolo, apenas em `/sugestoes`
-- **Contato:** atalhos para atendimento presencial, Instagram, canal do WhatsApp e sugestões; os três destinos externos são editáveis no painel
-- **Gerenciamento de cargos:** no submenu Administração, o acesso geral escolhe quais menus cada cargo pode consultar ou editar, sempre revisando e confirmando a própria senha. A restauração mostra os acessos padrão antes de confirmar. Administração, presidente e vice-presidente têm acessos protegidos; a seção Administração nunca é concedida a outros cargos
-- **Acessibilidade:** A+ amplia levemente os textos em um único nível; A restaura o tamanho normal
-- **Painel da gestão:** cadastro, edição e publicação de conteúdos, administração de mensagens, eventos, interclasses, reuniões, representantes, mapa e envio de arquivos
+> O repositório é público. Nunca envie `.dev.vars`, `.wrangler`, cópias do banco ou dados de estudantes.
 
-## Uso básico
+## Comandos principais
 
-Acesse `/painel` e informe o login e a senha do seu cargo. Para o painel completo, marque **Acesso geral** e use uma senha geral. O login do acesso geral principal vem de `ADMIN_LOGIN` (inicialmente `admin`) e só muda na configuração do servidor. Na primeira entrada, `ADMIN_PASSWORD` cria a senha desse acesso; depois, os outros logins e todas as senhas são administrados no banco pelo menu **Registro de senhas**. Esse menu permite até duas senhas por cargo e três gerais, sempre com revisão e confirmação da senha de quem está conectado. Trocar ou revogar uma senha encerra suas sessões anteriores, e a última senha geral não pode ser revogada. A senha inicial não volta a funcionar depois de trocada no painel. Cadastre ou edite os itens nas áreas do painel e use a opção de publicação para disponibilizá-los aos estudantes. Logins aceitam apenas letras minúsculas, incluindo acentos. Senhas novas têm de 12 a 200 caracteres e aceitam números, pontos e símbolos, sem espaços nem underline. Rascunhos e informações internas ficam na área administrativa. Para cadastrar um representante, publique primeiro uma turma ativa no menu **Turmas**. O nível, a série e o turno do representante são preenchidos a partir dessa turma. Cadastre as salas em **Mapa e ensalamento** e escolha a sala no cadastro da turma. Também é possível vincular uma turma já publicada ao cadastrar uma sala; os dois vínculos são opcionais. Arquivar uma turma libera a sala e preserva o histórico. Só turmas que nunca foram publicadas podem ser excluídas.
+| Comando | Para que serve |
+|---|---|
+| `npm run dev` | Abre o portal para desenvolvimento |
+| `npm run build` | Compila o portal |
+| `npm run start` | Abre a versão compilada em `http://127.0.0.1:3000` |
+| `npm run lint` | Confere o estilo e os erros comuns do código |
+| `npm run typecheck` | Confere os tipos |
+| `npm test` | Compila e roda os testes automáticos |
+| `npm run verificar` | Roda todas as conferências |
+| `npm run db:copiar` | Faz uma cópia do banco local |
+| `npm run db:migrate:local` | Guarda uma cópia e aplica as migrações no banco local |
+| `npm run deploy:verificar` | Simula a publicação sem enviar nada |
 
-Nos formulários, a opção de preservar identidade pede confirmação e desativa nome, turma e contato. Esses dados não acompanham o envio anônimo, e a gestão não poderá responder diretamente. Evite incluir dados pessoais no texto da mensagem.
+Os comandos para restaurar o banco, criar migrações e publicar estão nos guias do fim desta página.
 
-Sugestões têm o limite de três envios por hora em cada navegador. No login, cinco erros exigem uma espera de 15 minutos. Mais cinco erros bloqueiam o navegador por 24 horas. Uma entrada correta reinicia esse contador. Em produção há também uma proteção de 12 tentativas por minuto para o mesmo login.
+## Estrutura de pastas
 
-Para trocar a senha geral, cada titular de **Presidente**, **Vice-presidente** e **Primeiro-secretário** precisa ativar sua senha pessoal. Entregue a senha provisória em mãos e só ao próprio titular. Ela serve apenas para entrar e criar a senha pessoal; o restante do painel abre depois disso. Em **Senha do administrador**, o administrador solicita a troca e os três titulares aprovam separadamente. Quem fez o pedido pode definir a nova senha após os três votos, dentro de sete dias. Uma recusa encerra o pedido.
+| Pasta | O que tem |
+|---|---|
+| `app/` | Páginas, componentes, estilos, regras e rotas da API |
+| `db/` | Estrutura do banco, preparo inicial e virada do ano |
+| `drizzle/` | Migrações do banco |
+| `worker/` | Entrada do servidor e proteções de cada pedido |
+| `scripts/` | Comandos de cópia, restauração, migração e testes |
+| `tests/` | Testes automáticos e testes de tela |
+| `public/` | Imagens e ícones do site |
+| `docs/` | Guias do projeto |
 
-O ano inicial acompanha o calendário. Use o seletor de ano para consultar o histórico ou preparar 2027 e os próximos períodos. Eventos, reuniões e interclasses também aceitam datas e edições futuras. Informe as datas de início e fim dos mandatos; representantes encerrados ou futuros não aparecem como atuais. Na virada do ano, as turmas antigas vão para o histórico. Cadastre as novas no ano corrente.
+## Testes
 
-Em **Calendário → Agenda do GECEP**, publique datas com título, descrição, modalidade e página relacionada. Há também um atalho em Notícias. Em **Calendário escolar e faltas**, abra o ano e a modalidade, selecione dias ou um intervalo, aplique a marcação e salve. Os calendários de 2026 já estão cadastrados; anos novos começam vazios. Conselhos podem ocorrer com ou sem aulas. A calculadora usa 6 aulas por dia e tem um botão discreto para alterar essa quantidade; seus resultados são estimativas e não substituem a frequência oficial.
+Os testes usam bancos descartáveis e não tocam nos seus cadastros.
 
-Use **Cantina** para cadastrar pratos e produtos por setor, período e turno. Em **Páginas e módulos**, ligue ou desligue Calendário, Cantina e seus quatro setores. Desligar preserva os registros e bloqueia a consulta pública, inclusive pelo endereço direto. Os novos menus também participam do gerenciamento de permissões por cargo.
+| Comando | O que confere |
+|---|---|
+| `npm test` | Regras, banco, permissões e páginas compiladas |
+| `npm run test:local` | Portal aberto no servidor de desenvolvimento |
+| `npm run test:start` | Portal aberto na versão compilada |
+| `npm run test:telas` | Páginas e painel em um navegador, com acessibilidade |
 
-No painel, **Documentos → Arquivos** guarda PDFs, imagens, documentos, planilhas e apresentações privados até serem vinculados a uma publicação. Use **Escolher da biblioteca** nos editores ou continue enviando arquivos diretamente. Em **Estatuto e Regimento**, apenas PDFs são aceitos; **Salvar versão** atualiza os links e o leitor do Estatuto. A aba **Publicações** mantém o catálogo público.
+Antes do primeiro teste de tela, instale o navegador com `npx playwright install chromium`. O `npm run verificar` reúne tudo isso, mais o lint, os tipos e a busca por falhas conhecidas nas dependências. O GitHub repete as conferências nos envios para `main` e nos pedidos de alteração.
 
-Notícias podem ter um botão para uma página publicada do portal e outro para um site externo, com confirmação de saída. Os filtros anuais começam recolhidos em **Ano: ano atual**; clique para consultar outro período.
+## Publicação
 
-O painel de Notícias abre nos destaques em vigor. As abas Ativas, Rascunhos e Arquivadas têm busca, ano e paginação. Novos destaques pedem uma data final. Salvar registro pede confirmação para publicar. Salvar em rascunho guarda uma versão ainda não publicada. Só o rascunho pode ser excluído. Após a publicação, use Arquivar para retirar a notícia do portal e preservar o histórico.
+O portal foi preparado para a Cloudflare, com um ambiente de homologação e outro de produção. A publicação depende da conta do colégio, do plano pago, do domínio e das autorizações de imagem, e o funcionamento na hospedagem ainda precisa ser conferido. O passo a passo está em [docs/publicacao.md](docs/publicacao.md).
 
-As permissões seguem as atribuições do Estatuto de outubro de 2026 e são conferidas no servidor. Use **Área responsável** nas notícias, projetos, eventos, reuniões e documentos para direcionar a edição à diretoria certa. A opção **Colégio e comunidade escolar** identifica assuntos do CEP que afetam os estudantes, mesmo quando não são ações diretas do grêmio. Comunicação acompanha as publicações de todas as áreas. Tesouraria edita as contas; Conselho Fiscal consulta sem alterar os lançamentos. Apoios e representantes têm consulta às publicações. As duas vagas do Conselho Fiscal por turno podem identificar o efetivo e o suplente. Senhas são mostradas uma única vez ao criar ou trocar; não ficam disponíveis para consulta posterior.
+## Guias
 
-No acesso geral, o grupo **Administração** reúne **Gerenciamento de cargos**, **Registro de senhas**, **Histórico de acessos** e **Senha do administrador**. O histórico registra cada login correto, com nome, cargo, data e horário do Paraná. Abra uma entrada para consultar as alterações concluídas naquela sessão, com frases como “Representante cadastrado”. As ações são registradas no servidor, sem guardar senhas ou os formulários completos. Consultas e tentativas recusadas não aparecem como alterações realizadas. Os registros começam com a ativação do recurso; é necessário entrar novamente para iniciar uma sessão com histórico.
+- [Guia da gestão](docs/guia-da-gestao.md): como usar o painel e o que conferir em janeiro
+- [Arquitetura](docs/arquitetura.md): como o código e o banco se organizam e como criar uma migração
+- [Publicação](docs/publicacao.md): da conta na Cloudflare à conferência do site
+- [Cópia e recuperação](docs/recuperacao.md): cópias, restauração, registros e alertas
+- [Conteúdo inicial](docs/conteudo-inicial.md): o que a gestão precisa aprovar antes da abertura
+- [Licenças e imagens](docs/licencas.md): dependências, mídias e autorizações pendentes
+
+## Origem e licença
+
+O portal nasceu como um projeto integrador, feito para o GECEP.
+
+O código usa a [licença MIT](LICENSE). Ela não dá direito de uso do brasão do colégio, do logotipo do grêmio nem das fotografias. A situação de cada imagem está em [docs/licencas.md](docs/licencas.md#origem-das-mídias-e-autorizações-pendentes).

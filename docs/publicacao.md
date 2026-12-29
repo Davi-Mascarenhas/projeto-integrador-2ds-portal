@@ -4,6 +4,23 @@ Este guia foi escrito para quem nunca publicou o Portal do GECEP na Cloudflare. 
 
 > **Importante:** execute os comandos na pasta raiz do projeto, sempre depois de conferir que está autenticado na conta do colégio. Nunca copie `.dev.vars` nem a pasta `.wrangler` para a hospedagem.
 
+## Roteiro completo
+
+Siga nesta ordem. Cada passo leva à parte que o explica.
+
+1. Reúna as decisões e as autorizações do colégio ([parte 1](#1-o-que-o-colégio-precisa-definir-antes-de-abrir-ao-público))
+2. Prepare o computador e rode as conferências ([parte 2](#2-preparar-o-computador-e-conferir-o-código))
+3. Prepare a conta do colégio e ative o plano pago ([parte 3](#3-conta-na-cloudflare-e-plano-pago))
+4. Publique em homologação e faça as medições ([partes 4](#4-publicar-primeiro-em-homologação-homologacao) e [5](#5-roteiro-de-medição-em-homologação))
+5. Crie o banco, o espaço de arquivos e os segredos de produção ([6.1](#61-criar-banco-e-armazenamento-de-produção) e [6.2](#62-configurar-os-segredos-de-produção))
+6. Escolha entre começar com um banco novo ou levar o do computador ([6.4](#64-escolher-o-banco-e-fazer-cópia-antes-de-migrar))
+7. Aplique as migrações e publique ([6.5](#65-validar-migrar-e-publicar))
+8. Ligue o domínio, informe `ENDERECO_PORTAL` e publique de novo ([6.6](#66-ligar-o-domínio-e-publicar-de-novo))
+9. Faça todas as conferências, com os alertas e a primeira cópia ([parte 7](#7-conferir-depois-de-publicar))
+10. Só então divulgue o endereço
+
+> **O que ainda não foi testado:** o portal foi conferido no computador e na simulação de publicação. Os alertas, os registros, o limite de login (`LIMITE_LOGIN`) e os limites de CPU e memória **ainda não foram testados na hospedagem**. O mesmo vale para o domínio, a cópia do banco publicado e a restauração. Trate os passos 4 e 9 como obrigatórios.
+
 ## 1. O que o colégio precisa definir antes de abrir ao público
 
 Antes de divulgar o portal, a gestão e a direção do colégio precisam decidir quatro pontos:
@@ -167,6 +184,7 @@ npx wrangler secret put ADMIN_PASSWORD --env producao
 npx wrangler secret put SESSION_SECRET --env producao
 ```
 
+- Na primeira vez, se o Wrangler avisar que o Worker ainda não existe e perguntar se deve criá-lo, confirme.
 - Nunca reutilize os valores de `.dev.vars` nem os de `homologacao`.
 - `ADMIN_PASSWORD` só é usada para criar o primeiro acesso em um banco vazio; depois de trocada no painel, a senha inicial não volta a valer.
 - Trocar `SESSION_SECRET` encerra todas as sessões abertas, mas mantém válidas todas as senhas salvas no banco.
@@ -185,13 +203,22 @@ No `wrangler.jsonc`, `env.producao` vem com `"workers_dev": false` e `"preview_u
 
   **Por que isso é obrigatório:** os arquivos estáticos da pasta `public/` (como imagens, logos e ícones) são entregues pela borda da Cloudflare antes de o código do Worker executar o redirecionamento `308` de HTTP para HTTPS. Sem **Always Use HTTPS** ligado no domínio, páginas dinâmicas redirecionam para HTTPS, mas uma imagem pedida por `http://` continuaria respondendo sem criptografia.
 
-### 6.4 Fazer cópia antes de migrar (quando já existem dados)
+### 6.4 Escolher o banco e fazer cópia antes de migrar
+
+Na primeira publicação, escolha um dos caminhos:
+
+- **Começar com um banco novo:** siga direto para a parte 6.5. O portal carrega só o [conteúdo inicial](./conteudo-inicial.md). A Equipe e a Transparência começam vazias, sem integrantes de exemplo nem lançamentos de demonstração.
+- **Levar o banco do computador:** leve apenas dados revisados.
+  1. Peça que cada pessoa com conta antiga entre uma vez no portal local. A entrada atualiza a senha; sem isso, ela não consegue entrar no site publicado.
+  2. Siga [Antes de levar o banco do computador para a hospedagem](./recuperacao.md#antes-de-levar-o-banco-do-computador-para-a-hospedagem).
+  3. Com o banco de produção ainda vazio, **antes de aplicar as migrações**, execute `npm run db:restaurar -- "copias/NOME-DO-ARQUIVO.sql" --remoto`.
+  4. As fotos e os PDFs enviados no computador não vão junto com o banco. A cópia local deles (`.wrangler/state/v3/r2`) tem outro formato e este guia não tem um comando para enviá-la ao R2. Depois de publicar, envie os arquivos de novo pelo painel e escolha-os em cada publicação.
 
 Se o banco de produção já tiver dados de uma publicação anterior, faça uma cópia do banco e dos arquivos **antes** de aplicar qualquer migração. O passo a passo completo está em [docs/recuperacao.md](./recuperacao.md) (`npm run db:copiar -- --remoto` e cópia do R2 com `rclone`).
 
 ### 6.5 Validar, migrar e publicar
 
-Execute sempre nesta ordem:
+Execute sempre nesta ordem. Com um banco novo, `npm run db:migrate:remote` aplica todas as migrações da pasta `drizzle/`, da `0000` até a mais recente:
 
 ```bash
 npm run verificar
@@ -202,6 +229,13 @@ npm run deploy
 
 - Aplique `npm run db:migrate:remote` **antes** de `npm run deploy`. Em produção, o código nunca cria nem altera tabelas sozinho: enquanto faltar alguma migração no D1, o site responde `503` com o aviso "O portal está em preparação".
 - Depois de publicar, rode `npm run build` se quiser voltar a testar localmente na mesma pasta.
+
+### 6.6 Ligar o domínio e publicar de novo
+
+1. Com o Worker `portal-gecep` já criado, ligue o domínio oficial como mostra o item 2 da [parte 1](#1-o-que-o-colégio-precisa-definir-antes-de-abrir-ao-público).
+2. Ative **Always Use HTTPS** e preencha `ENDERECO_PORTAL`, conforme a [parte 6.3](#63-domínio-workers_dev-preview_urls-e-always-use-https).
+3. Execute `npm run deploy:verificar` e `npm run deploy`. A mudança em `ENDERECO_PORTAL` só vale depois dessa nova publicação.
+4. Abra o domínio e confirme que ele continua ligado ao portal.
 
 ## 7. Conferir depois de publicar
 
@@ -222,7 +256,10 @@ curl -sS -I "http://SEU-DOMINIO/brasao-cep-v1.png" | grep -iE "^(HTTP/|location:
 4. **Painel, login e saída:** entre em `/painel` com o acesso geral, crie e exclua um rascunho de teste, teste o envio de uma imagem e de um PDF, confirme que um arquivo privado responde `401` sem login e use o botão **Sair do painel**.
 5. **Contas da gestão e troca de senha geral:** cadastre os três titulares exigidos para aprovação de senha (**Presidente**, **Vice-presidente** e **Primeiro-secretário**), entregue as senhas provisórias em mãos e peça que cada pessoa ative a própria conta.
 6. **Envio de sugestões:** envie uma mensagem de teste em `/sugestoes`, confira o protocolo e marque a mensagem como arquivada no painel.
-7. **Alertas e registros:** crie na conta da Cloudflare os alertas de erros `5xx`, limites, falhas de login e consumo descritos em [docs/recuperacao.md](./recuperacao.md) e confira nos **Logs** que os eventos chegam sem dados pessoais.
+7. **Alertas e registros:** crie na conta da Cloudflare os alertas de erros `5xx`, limites, falhas de login e consumo descritos em [docs/recuperacao.md](./recuperacao.md) e confira nos **Logs** que os eventos chegam sem dados pessoais. Erre uma senha de propósito e procure o registro `login_recusado`. Para testar um alerta, reduza por um momento o volume que o dispara e confirme que o aviso chega às duas pessoas responsáveis.
+8. **Primeira cópia e ensaio de restauração:** faça uma cópia do banco publicado e outra dos arquivos. Depois restaure o banco em um banco vazio de teste, em outra pasta, como explica [Ensaiar a restauração](./recuperacao.md#ensaiar-a-restauração). Confira também a abertura de uma foto e de um PDF da cópia dos arquivos. Não considere o portal pronto antes desse ensaio.
+9. **Conteúdo e acesso restrito:** em uma janela sem login, confirme que rascunhos, arquivos privados e contatos internos não aparecem. Confira a equipe do ano, os dois calendários escolares, o Regimento e se o Estatuto publicado é o que está em vigor. Se não for, envie o PDF certo em **Documentos → Estatuto e Regimento**.
+10. **Primeiros dias:** acompanhe os erros e o consumo no painel da Cloudflare e entregue à equipe o [guia da gestão](./guia-da-gestao.md).
 
 ## 8. Voltar atrás (rollback e recuperação)
 
