@@ -1,7 +1,7 @@
 "use client";
 
 // mantém as edições separadas pelo ano local
-import { anoDoPortal } from "../conteudo/periodos";
+import { anoDoPortal, anoEmDiante, arquivadoNoPainel } from "../conteudo/periodos";
 
 // explica as opções de marcar sem alterar seu funcionamento
 import CheckboxComAjuda, { descricaoCheckbox } from "./CheckboxComAjuda";
@@ -260,6 +260,9 @@ const situacoes = [
 ] as const;
 const nomesEtapas = ["Campeonato", "Turmas", "Chaves e jogos", "Revisar e publicar"];
 
+// só a edição de um ano que já passou vai para o arquivo
+const campeonatoArquivado = (item: Campeonato) => !item.ativo || arquivadoNoPainel(item.ano);
+
 export default function PainelInterclasses({
   aoMudarEstadoSujo,
 }: { aoMudarEstadoSujo?: AoMudarEstadoSujo } = {}) {
@@ -299,7 +302,7 @@ export default function PainelInterclasses({
   const [busca, setBusca] = useState("");
   const [filtroSituacao, setFiltroSituacao] = useState("");
   const [filtroModalidade, setFiltroModalidade] = useState("");
-  const [filtroAno, setFiltroAno] = useState(String(anoDoPortal()));
+  const [filtroAno, setFiltroAno] = useState(anoEmDiante);
   // começa mostrando apenas as edições ativas
   const [filtroArquivo, setFiltroArquivo] = useState("ativos");
 
@@ -349,19 +352,23 @@ export default function PainelInterclasses({
     () => Array.from(new Set(itens.map((item) => item.modalidade).filter(Boolean))).sort(),
     [itens],
   );
+  const temProximoAno = anos[0] > anoDoPortal();
   const filtrados = useMemo(() => {
     const termo = normalizarBusca(busca);
     return itens.filter(
       (item) =>
         (filtroArquivo === "todos" ||
-          (item.ativo && item.ano === anoDoPortal()) === (filtroArquivo === "ativos")) &&
+          campeonatoArquivado(item) === (filtroArquivo === "arquivados")) &&
         (!termo ||
           normalizarBusca(
             `${item.nome} ${item.edicao} ${item.modalidade} ${item.categoria}`,
           ).includes(termo)) &&
         (!filtroSituacao || item.situacao === filtroSituacao) &&
         (!filtroModalidade || item.modalidade === filtroModalidade) &&
-        (!filtroAno || String(item.ano) === filtroAno),
+        (!filtroAno ||
+          (filtroAno === anoEmDiante
+            ? Number(item.ano) >= anoDoPortal()
+            : String(item.ano) === filtroAno)),
     );
   }, [busca, filtroAno, filtroModalidade, filtroSituacao, filtroArquivo, itens]);
   const participantes = idEditando === null ? participantesLocais : (detalhes?.participantes ?? []);
@@ -1815,7 +1822,7 @@ export default function PainelInterclasses({
                 value={filtroArquivo}
                 onChange={(e) => {
                   setFiltroArquivo(e.target.value);
-                  setFiltroAno(e.target.value === "arquivados" ? "" : String(anoDoPortal()));
+                  setFiltroAno(e.target.value === "arquivados" ? "" : anoEmDiante);
                 }}
               >
                 <option value="ativos">Ativos</option>
@@ -1848,8 +1855,14 @@ export default function PainelInterclasses({
             </label>
             <label>
               <span>Ano</span>
-              <select value={filtroAno} onChange={(e) => setFiltroAno(e.target.value)}>
+              <select
+                value={
+                  filtroAno === anoEmDiante && !temProximoAno ? String(anoDoPortal()) : filtroAno
+                }
+                onChange={(e) => setFiltroAno(e.target.value)}
+              >
                 <option value="">Todos</option>
+                {temProximoAno && <option value={anoEmDiante}>{anoDoPortal()} em diante</option>}
                 {anos.map((ano) => (
                   <option key={ano}>{ano}</option>
                 ))}
@@ -1880,17 +1893,19 @@ export default function PainelInterclasses({
                 <div className="pev-cartao__estados">
                   <span
                     className={classeStatus(
-                      !item.ativo || item.ano !== anoDoPortal()
+                      campeonatoArquivado(item)
                         ? "arquivado"
                         : item.publicado
                           ? "publicado"
                           : "rascunho",
                     )}
                   >
-                    {!item.ativo || item.ano !== anoDoPortal()
+                    {campeonatoArquivado(item)
                       ? "Arquivado"
                       : item.publicado
-                        ? "Publicado"
+                        ? Number(item.ano) > anoDoPortal()
+                          ? `Agendado para ${item.ano}`
+                          : "Publicado"
                         : item.jaPublicado
                           ? "Fora do público"
                           : "Rascunho"}

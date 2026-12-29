@@ -1,5 +1,7 @@
 "use client";
 
+import Link from "next/link";
+
 export function EstadoCarregando({
   texto = "Carregando informações publicadas…",
 }: {
@@ -36,6 +38,41 @@ export function EstadoVazio({ titulo, texto }: { titulo: string; texto: string }
     <div className="estado-consulta estado-vazio">
       <strong>{titulo}</strong>
       <p>{texto}</p>
+    </div>
+  );
+}
+
+// avisa que o ano começou sem publicações e leva ao último que tem
+export function EstadoAnoNovo({
+  titulo,
+  botao,
+  destino,
+  escolher,
+  seletor = "",
+}: {
+  titulo: string;
+  botao: string;
+  destino?: string;
+  escolher?: () => void;
+  seletor?: string;
+}) {
+  function abrirAno() {
+    escolher?.();
+    // o botão some com a troca e o foco segue para o seletor de ano
+    document.getElementById(seletor)?.closest("details")?.querySelector("summary")?.focus();
+  }
+  return (
+    <div className="estado-consulta estado-vazio estado-ano-novo">
+      <strong>{titulo}</strong>
+      {destino ? (
+        <Link prefetch={false} className="botao-secundario" href={destino}>
+          {botao}
+        </Link>
+      ) : (
+        <button type="button" className="botao-secundario" onClick={abrirAno}>
+          {botao}
+        </button>
+      )}
     </div>
   );
 }

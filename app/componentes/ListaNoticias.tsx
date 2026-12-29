@@ -2,10 +2,10 @@
 
 import { useState } from "react";
 import CartaoNoticia from "./CartaoNoticia";
-import { EstadoCarregando, EstadoErro } from "./EstadoConsultaPublica";
+import { EstadoAnoNovo, EstadoCarregando, EstadoErro } from "./EstadoConsultaPublica";
 import { useConteudoPublico } from "../conteudo/useConteudoPublico";
 import SeletorAno from "./SeletorAno";
-import { anoInicial } from "../conteudo/periodos";
+import { anoAnteriorPublicado, anoDoPortal, anoInicial } from "../conteudo/periodos";
 import { filtrarNoticias, noticiasNaAbertura } from "../conteudo/noticias-publicas";
 import type { NoticiaGecep } from "../conteudo/tipos";
 
@@ -13,13 +13,17 @@ import type { NoticiaGecep } from "../conteudo/tipos";
 export default function ListaNoticias({
   iniciais,
   buscaInicial = "",
+  anoEscolhido,
+  ultimoAno = null,
 }: {
   iniciais: NoticiaGecep[] | null;
   buscaInicial?: string;
+  anoEscolhido?: string;
+  ultimoAno?: number | null;
 }) {
   // começa com a busca que veio do cabeçalho
   const [busca, setBusca] = useState(buscaInicial);
-  const [ano, setAno] = useState(() => anoInicial());
+  const [ano, setAno] = useState(() => anoInicial(anoEscolhido));
   // usa as notícias publicadas que vieram com a página
   const {
     dados: noticiasPublicadas,
@@ -41,6 +45,13 @@ export default function ListaNoticias({
   const completa =
     (!carregando && !erro) ||
     (abertura.completa && ano === abertura.ano && busca === abertura.busca);
+  // a lista incompleta ainda não mostra todos os anos
+  const anterior =
+    ano === String(anoDoPortal()) &&
+    anoAnteriorPublicado(
+      carregando ? [] : noticiasPublicadas.map((noticia) => Number(noticia.data.slice(0, 4))),
+      ultimoAno,
+    );
 
   return (
     <>
@@ -85,9 +96,19 @@ export default function ListaNoticias({
         ))}
       </div>
       {/* aviso de busca sem resultado */}
-      {filtradas.length === 0 && !erro && completa && (
-        <p className="sem-resultados">Nenhuma notícia corresponde a essa busca.</p>
-      )}
+      {filtradas.length === 0 &&
+        !erro &&
+        completa &&
+        (anterior ? (
+          <EstadoAnoNovo
+            titulo={`As notícias de ${ano} ainda não foram publicadas`}
+            botao={`Ver notícias de ${anterior}`}
+            escolher={() => setAno(String(anterior))}
+            seletor="ano-noticias"
+          />
+        ) : (
+          <p className="sem-resultados">Nenhuma notícia corresponde a essa busca.</p>
+        ))}
     </>
   );
 }

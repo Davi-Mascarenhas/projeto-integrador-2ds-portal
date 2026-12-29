@@ -9,6 +9,7 @@ import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
 import { getPlatformProxy } from "wrangler";
 import { migrar } from "./apoio/portal-memoria.mjs";
+import { anoVigente } from "./apoio/relogio.mjs";
 import {
   conferirEstrutura,
   lerEstrutura,
@@ -54,7 +55,7 @@ test("a prévia atualiza um banco antigo e mantém os dados e os mandatos", asyn
     banco.exec(`DROP TABLE d1_migrations;
       INSERT INTO mensagens (nome, turma, assunto, titulo, mensagem) VALUES ('Teste', '2DS', 'Teste', 'Preservar', 'Texto');
       INSERT INTO turmas_atividades (nome, nome_normalizado, turno, tipo, ano)
-        VALUES ('Turma antiga', 'turmaantiga', 'manha', 'aula_regular', CAST(strftime('%Y', 'now', '-3 hours') AS INTEGER));
+        VALUES ('Turma antiga', 'turmaantiga', 'manha', 'aula_regular', ${anoVigente()});
       INSERT INTO representantes (turma_atividade_id, nome, nome_normalizado, nivel_ensino, serie, turma, turma_normalizada, turno, funcao, ano)
         SELECT id, 'Mandato antigo', 'mandatoantigo', 'medio', '2', nome, nome_normalizado, turno, 'titular', ano FROM turmas_atividades`);
     await bancoDaPrevia(banco);

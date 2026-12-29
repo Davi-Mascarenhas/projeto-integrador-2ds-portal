@@ -5,7 +5,7 @@ import { gestaoAgendada, tiposDaGestao } from "./gestao-anual";
 import { escolherDestaques, filtrarNoticias, noticiasNaAbertura } from "./noticias-publicas";
 import { ordenarConteudosMaisRecentes } from "./ordenacao";
 import { destinoDaCentralRemovida } from "./paginas";
-import { anoDoPortal, pertenceAoAno } from "./periodos";
+import { anoDoPortal, pertenceAoAno, situacaoDoAno } from "./periodos";
 import type { DadosPorTipo, NoticiaGecep, RegistroBase, TipoConteudo } from "./tipos";
 
 // define o formato de uma linha de conteúdo do banco
@@ -137,8 +137,7 @@ export function formatarLinha(linha: LinhaConteudo) {
     ano,
     arquivadoAno:
       (tiposComAno.includes(linha.tipo) || linha.tipo === "movimentos") &&
-      ano !== anoDoPortal() &&
-      !agendado,
+      situacaoDoAno(ano) === "arquivado",
     agendado,
     titulo: linha.titulo,
     dados,
@@ -196,6 +195,19 @@ function separarCampos<T extends RegistroBase>(item: T, campos: readonly (keyof 
   ) as T;
 }
 
+// o rascunho e o que está preparado para o próximo ano ficam de fora
+export async function ultimoAnoPublicado(tipo: TipoConteudo): Promise<number | null> {
+  await garantirBanco();
+  const coluna = `CAST(${colunaDoAno(tipo)} AS INTEGER)`;
+  const linha = await getD1()
+    .prepare(
+      `SELECT MAX(${coluna}) AS ano FROM conteudos WHERE tipo = ? AND publicado = 1 AND ${coluna} BETWEEN 1900 AND ?`,
+    )
+    .bind(tipo, anoDoPortal())
+    .first<{ ano: number | null }>();
+  return linha?.ano ?? null;
+}
+
 // null avisa à página que a leitura falhou
 async function lerSemInterromper<T>(leitura: () => Promise<T>) {
   try {
@@ -211,6 +223,17 @@ export function lerConteudoInicial<T extends "canais" | "chapas" | "membros" | "
   tipo: T,
 ) {
   return lerSemInterromper(() => listarConteudoPublico(tipo));
+}
+
+// só procura outro ano quando a página abriria vazia
+export async function lerUltimoAno(
+  listas: Partial<Record<TipoConteudo, RegistroBase[] | null>>,
+): Promise<number | null> {
+  if (Object.values(listas).some((lista) => !lista || lista.length)) return null;
+  const anos = await lerSemInterromper(() =>
+    Promise.all((Object.keys(listas) as TipoConteudo[]).map(ultimoAnoPublicado)),
+  );
+  return Math.max(0, ...(anos ?? []).map(Number)) || null;
 }
 
 // o estatuto e o regimento aparecem em todos os anos
@@ -240,12 +263,11 @@ export function lerDestaquesIniciais() {
 }
 
 // começa pelas mais recentes e deixa o restante para o navegador completar
-export function lerNoticiasIniciais(busca = "") {
+export function lerNoticiasIniciais(busca = "", ano = String(anoDoPortal())) {
   return lerSemInterromper(async () => {
-    const ano = anoDoPortal();
     const noticias = filtrarNoticias(
-      await listarConteudoPublico("noticias", ano),
-      String(ano),
+      await listarConteudoPublico("noticias", ano === "todos" ? ano : Number(ano)),
+      ano,
       busca,
     );
     return prepararCartoes(noticias.slice(0, noticiasNaAbertura));

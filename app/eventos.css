@@ -102,6 +102,10 @@
   font-weight: 700;
 }
 
+.estado-ano-novo .botao-secundario {
+  margin-top: 16px;
+}
+
 .listas-central-eventos {
   display: grid;
   gap: 54px;

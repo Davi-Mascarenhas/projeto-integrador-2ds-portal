@@ -101,30 +101,15 @@ export async function listarEventos(
     adicionarIgual(filtros, "e.area_responsavel", parametros.get("areaResponsavel"));
   const situacaoRecebida = textoFiltro(parametros.get("situacao"), 40);
   const situacao = situacaoRecebida === "acontecendo_agora" ? "em_andamento" : situacaoRecebida;
-  if (!todos) {
-    filtros.sql.push("e.publicado = 1", "e.ativo = 1", "e.arquivado_em IS NULL");
-    if (situacao === "arquivado")
-      filtros.sql.push(`substr(e.data_inicial, 1, 4) < '${anoDoPortal()}'`);
-  }
+  if (!todos) filtros.sql.push("e.publicado = 1", "e.ativo = 1", "e.arquivado_em IS NULL");
   if (situacao && situacao !== "arquivado") adicionarIgual(filtros, "e.situacao", situacao);
-  if (situacao === "arquivado" && todos)
-    filtros.sql.push(
-      `(e.arquivado_em IS NOT NULL OR substr(e.data_inicial, 1, 4) <> '${anoDoPortal()}')`,
-    );
+  filtrarPeriodo(filtros, parametros, todos, {
+    arquivado: "e.arquivado_em",
+    inicio: "substr(e.data_inicial, 1, 4)",
+    fim: "substr(COALESCE(NULLIF(e.data_final, ''), e.data_inicial), 1, 4)",
+  });
   adicionarIgualSePresente(filtros, "e.categoria", parametros.get("categoria"), 100);
   adicionarIgualSePresente(filtros, "e.turno", parametros.get("turno"), 20);
-  adicionarIgualSePresente(
-    filtros,
-    "substr(e.data_inicial, 1, 4)",
-    parametros.has("ano")
-      ? parametros.get("ano") === "todos"
-        ? ""
-        : parametros.get("ano")
-      : todos
-        ? ""
-        : String(anoDoPortal()),
-    4,
-  );
   adicionarIgualSePresente(
     filtros,
     "substr(e.data_inicial, 6, 2)",
@@ -1012,6 +997,35 @@ function adicionarIgualSePresente(
   if (recebido) adicionarIgual(filtros, coluna, recebido);
 }
 
+// resolve juntos o ano e o arquivo para um filtro não anular o outro
+function filtrarPeriodo(
+  filtros: Filtros,
+  parametros: URLSearchParams,
+  todos: boolean,
+  { arquivado, inicio, fim = inicio }: { arquivado: string; inicio: string; fim?: string },
+) {
+  const atual = anoDoPortal();
+  const arquivo = textoFiltro(parametros.get("situacao"), 40) === "arquivado";
+  if (arquivo) {
+    const passou = `${fim} < '${atual}'`;
+    filtros.sql.push(todos ? `(${arquivado} IS NOT NULL OR ${passou})` : passou);
+  }
+  const pedido = parametros.get("ano");
+  if (pedido === null) {
+    // a consulta pública começa no ano atual e segue pelos próximos
+    if (!todos && !arquivo) filtros.sql.push(`${fim} >= '${atual}'`);
+    return;
+  }
+  if (pedido === "seguintes") {
+    filtros.sql.push(`${inicio} > '${atual}'`);
+    return;
+  }
+  const ano = pedido === "todos" ? "" : textoFiltro(pedido, 4);
+  if (!ano) return;
+  filtros.sql.push(`? BETWEEN ${inicio} AND ${fim}`);
+  filtros.valores.push(ano);
+}
+
 function adicionarLike(filtros: Filtros, coluna: string, valor: string) {
   filtros.sql.push(`${coluna} LIKE ? ESCAPE '\\'`);
   filtros.valores.push(`%${escaparLike(valor)}%`);
@@ -1212,26 +1226,13 @@ export async function listarCampeonatos(
   const filtros: Filtros = { sql: [], valores: [] };
   const situacaoRecebida = textoFiltro(parametros.get("situacao"), 40);
   const situacao = situacaoRecebida === "acontecendo_agora" ? "em_andamento" : situacaoRecebida;
-  if (!todos) {
-    filtros.sql.push("c.publicado = 1", "c.ativo = 1", "c.arquivado_em IS NULL");
-    if (situacao === "arquivado") filtros.sql.push(`c.ano < '${anoDoPortal()}'`);
-  }
-  if (situacao === "arquivado" && todos)
-    filtros.sql.push(`(c.arquivado_em IS NOT NULL OR c.ano <> ${anoDoPortal()})`);
-  else if (situacao && situacao !== "arquivado")
+  if (!todos) filtros.sql.push("c.publicado = 1", "c.ativo = 1", "c.arquivado_em IS NULL");
+  if (situacao && situacao !== "arquivado")
     adicionarIgual(filtros, "c.situacao", situacao === "agendado" ? "proximo" : situacao);
-  adicionarIgualSePresente(
-    filtros,
-    "CAST(c.ano AS TEXT)",
-    parametros.has("ano")
-      ? parametros.get("ano") === "todos"
-        ? ""
-        : parametros.get("ano")
-      : todos
-        ? ""
-        : String(anoDoPortal()),
-    4,
-  );
+  filtrarPeriodo(filtros, parametros, todos, {
+    arquivado: "c.arquivado_em",
+    inicio: "CAST(c.ano AS TEXT)",
+  });
   adicionarIgualSePresente(filtros, "c.modalidade", parametros.get("modalidade"), 100);
   adicionarIgualSePresente(filtros, "c.categoria", parametros.get("categoria"), 100);
   adicionarIgualSePresente(filtros, "c.turno", parametros.get("turno"), 20);
@@ -2795,25 +2796,12 @@ export async function listarReunioes(
   if (todos && parametros.get("areaResponsavel"))
     adicionarIgual(filtros, "r.area_responsavel", parametros.get("areaResponsavel"));
   const situacao = textoFiltro(parametros.get("situacao"), 40);
-  if (!todos) {
-    filtros.sql.push("r.publicado = 1", "r.ativo = 1", "r.arquivado_em IS NULL");
-    if (situacao === "arquivado") filtros.sql.push(`substr(r.data, 1, 4) < '${anoDoPortal()}'`);
-  }
-  if (situacao === "arquivado" && todos)
-    filtros.sql.push(`(r.arquivado_em IS NOT NULL OR substr(r.data, 1, 4) <> '${anoDoPortal()}')`);
-  else if (situacao && situacao !== "arquivado") adicionarIgual(filtros, "r.situacao", situacao);
-  adicionarIgualSePresente(
-    filtros,
-    "substr(r.data, 1, 4)",
-    parametros.has("ano")
-      ? parametros.get("ano") === "todos"
-        ? ""
-        : parametros.get("ano")
-      : todos
-        ? ""
-        : String(anoDoPortal()),
-    4,
-  );
+  if (!todos) filtros.sql.push("r.publicado = 1", "r.ativo = 1", "r.arquivado_em IS NULL");
+  if (situacao && situacao !== "arquivado") adicionarIgual(filtros, "r.situacao", situacao);
+  filtrarPeriodo(filtros, parametros, todos, {
+    arquivado: "r.arquivado_em",
+    inicio: "substr(r.data, 1, 4)",
+  });
   adicionarIgualSePresente(
     filtros,
     "substr(r.data, 6, 2)",
@@ -3396,7 +3384,7 @@ export async function obterCentralEventos(): Promise<CentralEventos> {
     FROM partidas p INNER JOIN fases_campeonato f ON f.id = p.fase_id
     INNER JOIN campeonatos c ON c.id = p.campeonato_id
     WHERE p.publicado = 1 AND p.ativo = 1 AND f.publicado = 1 AND f.ativo = 1
-      AND c.publicado = 1 AND c.ativo = 1 AND c.chave_publicada = 1 AND c.ano = ${anoDoPortal()}
+      AND c.publicado = 1 AND c.ativo = 1 AND c.chave_publicada = 1 AND c.ano >= ${anoDoPortal()}
       AND p.situacao IN ('agendada', 'data_a_definir', 'adiada')
     ORDER BY CASE WHEN p.data = '' THEN 1 ELSE 0 END, p.data, p.horario, p.id LIMIT 8`,
     )

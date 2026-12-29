@@ -2,14 +2,20 @@
 
 import { useEffect, useRef, useState } from "react";
 import SeletorAno from "./SeletorAno";
-import { anoDoPortal } from "../conteudo/periodos";
+import { anoAnteriorPublicado, anoDoPortal } from "../conteudo/periodos";
 import { anoDoRegistro } from "../conteudo/ciclos";
 import type { ProjetoGecep } from "../conteudo/tipos";
 import { useConteudoPublico } from "../conteudo/useConteudoPublico";
-import { EstadoCarregando, EstadoErro } from "./EstadoConsultaPublica";
+import { EstadoAnoNovo, EstadoCarregando, EstadoErro } from "./EstadoConsultaPublica";
 
 // mostra a grade de projetos
-export default function GradeProjetos({ iniciais }: { iniciais: ProjetoGecep[] | null }) {
+export default function GradeProjetos({
+  iniciais,
+  ultimoAno = null,
+}: {
+  iniciais: ProjetoGecep[] | null;
+  ultimoAno?: number | null;
+}) {
   // usa os projetos publicados que vieram com a página
   const { dados, carregando, erro, recarregar } = useConteudoPublico("projetos", iniciais);
 
@@ -46,6 +52,11 @@ export default function GradeProjetos({ iniciais }: { iniciais: ProjetoGecep[] |
 
   // os outros anos chegam depois da abertura da página
   const aguardandoAno = carregando && ano !== String(anoDoPortal());
+  const anosPublicados = dados.map((item) =>
+    anoDoRegistro(item as unknown as Record<string, unknown>, item.criadoEm),
+  );
+  const anterior =
+    ano === String(anoDoPortal()) && anoAnteriorPublicado(anosPublicados, ultimoAno);
 
   // mantém todos os anos disponíveis mesmo quando o ano atual está vazio
   return (
@@ -53,10 +64,7 @@ export default function GradeProjetos({ iniciais }: { iniciais: ProjetoGecep[] |
       <SeletorAno
         id="ano-projetos-publicos"
         ano={ano}
-        datas={dados.map(
-          (item) =>
-            `${anoDoRegistro(item as unknown as Record<string, unknown>, item.criadoEm)}-01-01`,
-        )}
+        datas={anosPublicados.map((valor) => `${valor}-01-01`)}
         alterar={setAno}
       />
       {erro &&
@@ -65,9 +73,19 @@ export default function GradeProjetos({ iniciais }: { iniciais: ProjetoGecep[] |
         ) : (
           <EstadoErro mensagem={erro} tentarNovamente={recarregar} />
         ))}
-      {!exibidos.length && !erro && !aguardandoAno && (
-        <p className="sem-resultados">Nenhum projeto publicado neste ano.</p>
-      )}
+      {!exibidos.length &&
+        !erro &&
+        !aguardandoAno &&
+        (anterior ? (
+          <EstadoAnoNovo
+            titulo={`Os projetos de ${ano} ainda não foram publicados`}
+            botao={`Ver projetos de ${anterior}`}
+            escolher={() => setAno(String(anterior))}
+            seletor="ano-projetos-publicos"
+          />
+        ) : (
+          <p className="sem-resultados">Nenhum projeto publicado neste ano.</p>
+        ))}
       <div className="grade-projetos">
         {/* cartões dos projetos */}
         {exibidos.map((projeto, indice) => (

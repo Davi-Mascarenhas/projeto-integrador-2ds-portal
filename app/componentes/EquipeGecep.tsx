@@ -5,8 +5,8 @@ import { useId, useLayoutEffect, useRef, useState } from "react";
 import SeletorAno from "./SeletorAno";
 import FotoEquipe from "./FotoEquipe";
 import BannerChapa from "./BannerChapa";
-import { EstadoCarregando, EstadoErro } from "./EstadoConsultaPublica";
-import { anoDoPortal } from "../conteudo/periodos";
+import { EstadoAnoNovo, EstadoCarregando, EstadoErro } from "./EstadoConsultaPublica";
+import { anoAnteriorPublicado, anoDoPortal } from "../conteudo/periodos";
 import { anoDoRegistro } from "../conteudo/ciclos";
 import { useConteudoPublico } from "../conteudo/useConteudoPublico";
 // mostra a vaga e o turno que acompanham cada integrante publicado
@@ -39,9 +39,11 @@ type FichaAberta = {
 export default function EquipeGecep({
   membrosIniciais,
   chapasIniciais,
+  ultimoAno = null,
 }: {
   membrosIniciais: MembroGecep[] | null;
   chapasIniciais: ChapaGecep[] | null;
+  ultimoAno?: number | null;
 }) {
   const membros = useConteudoPublico("membros", membrosIniciais);
   const dados = membros.dados;
@@ -77,15 +79,22 @@ export default function EquipeGecep({
   const falhas = [membros, consultaChapas].filter((consulta) => consulta.erro);
   // os outros anos chegam depois da abertura da página
   const aguardandoAno = membros.carregando && ano !== String(anoDoPortal());
+  const anosPublicados = [...publicados, ...chapas].map((item) =>
+    anoDoRegistro(item, item.criadoEm),
+  );
+  const anterior =
+    ano === String(anoDoPortal()) &&
+    !falhas.length &&
+    !integrantes.length &&
+    !chapasDoAno.length &&
+    anoAnteriorPublicado(anosPublicados, ultimoAno);
 
   return (
     <>
       <SeletorAno
         id="ano-equipe-publica"
         ano={ano}
-        datas={[...publicados, ...chapas].map(
-          (item) => `${anoDoRegistro(item, item.criadoEm)}-01-01`,
-        )}
+        datas={anosPublicados.map((valor) => `${valor}-01-01`)}
         alterar={setAno}
       />
       {falhas.length > 0 &&
@@ -102,6 +111,13 @@ export default function EquipeGecep({
       ))}
       {aguardandoAno && !membros.erro ? (
         <p role="status">Carregando integrantes…</p>
+      ) : anterior ? (
+        <EstadoAnoNovo
+          titulo={`A gestão de ${ano} ainda não foi publicada`}
+          botao={`Ver gestão de ${anterior}`}
+          escolher={() => setAno(String(anterior))}
+          seletor="ano-equipe-publica"
+        />
       ) : (
         (!membros.erro || integrantes.length > 0) &&
         gruposEquipe.map((grupo) => {

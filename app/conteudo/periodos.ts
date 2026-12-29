@@ -15,6 +15,60 @@ export function dataSqlDoPortal(data = new Date()) {
   return `'${dataDoPortal(data)}'`;
 }
 
+// só o ano que já passou vai para o arquivo
+export function situacaoDoAno(ano: number, atual = anoDoPortal()) {
+  return ano < atual ? "arquivado" : ano > atual ? "futuro" : "atual";
+}
+
+// o que começa em dezembro e termina em janeiro continua atual até o fim
+export function situacaoDoPeriodo(inicio: string, fim = "", atual = anoDoPortal()) {
+  if (!inicio) return "atual";
+  if (situacaoDoAno(Number((fim || inicio).slice(0, 4)), atual) === "arquivado")
+    return "arquivado";
+  return situacaoDoAno(Number(inicio.slice(0, 4)), atual) === "futuro" ? "futuro" : "atual";
+}
+
+// no painel o que não tem data também fica no arquivo para poder ser encontrado
+export function arquivadoNoPainel(inicio: string | number | null, fim = "") {
+  return !inicio || situacaoDoPeriodo(String(inicio), fim) === "arquivado";
+}
+
+// mostra para qual ano ficou o que ainda está por vir
+export function seloAgendado(situacao = "", inicio: string | number | null = "") {
+  const data = String(inicio ?? "");
+  const futuro = situacoesFuturas.includes(situacao) && situacaoDoPeriodo(data) === "futuro";
+  return futuro ? `Agendado para ${data.slice(0, 4)}` : "";
+}
+
+// junta o ano atual e os seguintes nos filtros
+export const anoEmDiante = "em-diante";
+export const situacoesFuturas = ["proximo", "agendada"];
+
+// acompanha a situação escolhida sem trocar um ano que a pessoa informou
+export function anoDaSituacao(situacao: string, ano: string, anterior = "") {
+  const atual = String(anoDoPortal());
+  const automatico = ano === anoEmDiante || (!ano && anterior === "arquivado");
+  const escolhido = automatico ? atual : ano;
+  if (situacao === "arquivado") return Number(escolhido) >= Number(atual) ? "" : escolhido;
+  return situacoesFuturas.includes(situacao) && escolhido === atual ? anoEmDiante : escolhido;
+}
+
+// sem o ano a consulta começa no atual e segue pelos próximos
+export function anoDaConsulta(ano: string) {
+  return ano === anoEmDiante ? "" : ano || "todos";
+}
+
+// procura o último ano com publicações quando o atual ainda está vazio
+export function anoAnteriorPublicado(
+  anos: number[],
+  informado: number | null = null,
+  atual = anoDoPortal(),
+) {
+  const publicados = anos.filter((ano) => ano <= atual);
+  const ultimo = publicados.length ? Math.max(...publicados) : informado;
+  return ultimo !== null && ultimo < atual ? ultimo : null;
+}
+
 // aceita todos os anos ou um ano válido informado no endereço
 export function anoInicial(valor?: string) {
   return valor === "todos" || /^(19|20|21)\d{2}$/.test(valor || "")

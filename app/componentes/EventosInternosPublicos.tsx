@@ -1,7 +1,13 @@
 "use client";
 
 import ImagemPortal from "./ImagemPortal";
-import { anoDoPortal } from "../conteudo/periodos";
+import {
+  anoDaConsulta,
+  anoDaSituacao,
+  anoDoPortal,
+  seloAgendado,
+  situacaoDoPeriodo,
+} from "../conteudo/periodos";
 
 import Link from "next/link";
 import { Children, useMemo, useState } from "react";
@@ -28,6 +34,7 @@ import {
 } from "../eventos/modelo-publico";
 import { useConsultaPublica } from "../eventos/useConsultaPublica";
 import CabecalhoPagina from "./CabecalhoPagina";
+import FiltroAno from "./FiltroAno";
 import {
   BlocoTexto,
   GaleriaPublica,
@@ -42,9 +49,20 @@ import {
   PaginacaoPublica,
 } from "./EstadoConsultaPublica";
 
-function SeloSituacao({ situacao }: { situacao?: string }) {
-  const rotulo = situacao === "em_andamento" ? "Acontecendo agora" : rotuloSituacao(situacao);
+function SeloSituacao({ situacao, inicio }: { situacao?: string; inicio?: string | number }) {
+  const rotulo =
+    seloAgendado(situacao, inicio) ||
+    (situacao === "em_andamento" ? "Acontecendo agora" : rotuloSituacao(situacao));
   return <span className={`selo-situacao situacao-${classeSituacao(situacao)}`}>{rotulo}</span>;
+}
+
+// um evento de outro ano não aparece como se fosse deste
+function SeloEvento({ evento }: { evento: EventoPublico }) {
+  const inicio = evento.dataInicial || evento.dataInicio || "";
+  const periodo = situacaoDoPeriodo(inicio, evento.dataFinal || evento.dataFim);
+  const aberto = ["proximo", "em_andamento"].includes(evento.situacao || "");
+  const arquivado = evento.arquivado || (aberto && periodo === "arquivado");
+  return <SeloSituacao situacao={arquivado ? "arquivado" : evento.situacao} inicio={inicio} />;
 }
 
 function dataDoEvento(evento: EventoPublico) {
@@ -64,7 +82,7 @@ export function CartaoEventoInterno({ evento }: { evento: EventoPublico }) {
       {imagem && <ImagemPortal className="capa-cartao-evento" src={imagem} alt="" />}
       <div className="conteudo-cartao-evento">
         <div className="linha-selos-evento">
-          <SeloSituacao situacao={evento.arquivado ? "arquivado" : evento.situacao} />
+          <SeloEvento evento={evento} />
           {temTexto(evento.categoria) && (
             <span className="categoria-publica">{evento.categoria}</span>
           )}
@@ -103,7 +121,7 @@ function CartaoInterclasseResumo({ campeonato }: { campeonato: InterclassePublic
   const campeao = textoParticipante(campeonato.campeao);
   return (
     <Link className="cartao-resumo-central" href={destino}>
-      <SeloSituacao situacao={campeonato.situacao} />
+      <SeloSituacao situacao={campeonato.situacao} inicio={campeonato.ano} />
       <h3>{campeonato.nome || "Interclasse com nome ainda não publicado"}</h3>
       <p>
         {[
@@ -152,7 +170,7 @@ function CartaoReuniaoResumo({ reuniao }: { reuniao: ReuniaoPublica }) {
     : "/eventos/reunioes";
   return (
     <Link className="cartao-resumo-central" href={destino}>
-      <SeloSituacao situacao={reuniao.situacao} />
+      <SeloSituacao situacao={reuniao.situacao} inicio={reuniao.data} />
       <h3>{reuniao.titulo || "Reunião com título ainda não publicado"}</h3>
       {temTexto(reuniao.tipo) && <p>{reuniao.tipo}</p>}
       {(formatarData(reuniao.data) || reuniao.horario) && (
@@ -364,7 +382,9 @@ export function ListaEventosInternos({
     situacao: filtrosIniciais.situacao || "",
     ano:
       filtrosIniciais.ano ||
-      String(filtrosIniciais.situacao === "arquivado" ? anoDoPortal() - 1 : anoDoPortal()),
+      (filtrosIniciais.situacao === "arquivado"
+        ? String(anoDoPortal() - 1)
+        : anoDaSituacao(filtrosIniciais.situacao || "", String(anoDoPortal()))),
     mes: filtrosIniciais.mes || "",
     categoria: filtrosIniciais.categoria || "",
     turno: filtrosIniciais.turno || "",
@@ -388,7 +408,9 @@ export function ListaEventosInternos({
     Object.entries(filtros).forEach(([chave, valor]) => {
       if (valor) parametros.set(chave, valor);
     });
-    if (!filtros.ano) parametros.set("ano", "todos");
+    const ano = anoDaConsulta(filtros.ano);
+    if (ano) parametros.set("ano", ano);
+    else parametros.delete("ano");
     const consulta = parametros.toString();
     return `/api/eventos${consulta ? `?${consulta}` : ""}`;
   }, [filtros, pagina]);
@@ -400,7 +422,11 @@ export function ListaEventosInternos({
   const eventosProximos = proximos.dados ? extrairItens(proximos.dados) : [];
   const eventosRecentes = recentes.dados ? extrairItens(recentes.dados) : [];
   function alterar(campo: keyof FiltrosEvento, valor: string) {
-    setFiltros((atuais) => ({ ...atuais, [campo]: valor }));
+    setFiltros((atuais) => ({
+      ...atuais,
+      [campo]: valor,
+      ...(campo === "situacao" && { ano: anoDaSituacao(valor, atuais.ano, atuais.situacao) }),
+    }));
     setPagina(1);
   }
   function limpar() {
@@ -501,18 +527,12 @@ export function ListaEventosInternos({
                   <option value="arquivado">Arquivados</option>
                 </select>
               </label>
-              <label>
-                <span>Ano</span>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min="2000"
-                  max="2200"
-                  value={filtros.ano}
-                  onChange={(evento) => alterar("ano", evento.target.value)}
-                  placeholder="Todos"
-                />
-              </label>
+              <FiltroAno
+                recurso="eventos"
+                situacao={filtros.situacao}
+                ano={filtros.ano}
+                alterar={(ano) => alterar("ano", ano)}
+              />
               <label>
                 <span>Mês</span>
                 <select
@@ -666,7 +686,7 @@ export function DetalheEventoInterno({ slug }: { slug: string }) {
         <VoltarPara href="/eventos/internos">Voltar para eventos internos</VoltarPara>
         <div className="topo-detalhe-evento">
           <div>
-            <SeloSituacao situacao={evento.arquivado ? "arquivado" : evento.situacao} />
+            <SeloEvento evento={evento} />
             {temTexto(evento.categoria) && (
               <span className="categoria-publica">{evento.categoria}</span>
             )}

@@ -3,7 +3,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import AgendaInicio from "./componentes/AgendaInicio";
 import NoticiasInicio from "./componentes/NoticiasInicio";
-import { lerDestaquesIniciais } from "./conteudo/consulta-publica";
+import { lerDestaquesIniciais, lerUltimoAno } from "./conteudo/consulta-publica";
 
 // define os dados da tela inicial
 export const metadata: Metadata = {
@@ -86,6 +86,7 @@ export const dynamic = "force-dynamic";
 // monta a tela inicial
 export default async function Home() {
   const noticias = await lerDestaquesIniciais();
+  const ultimoAno = await lerUltimoAno({ noticias });
 
   return (
     <main id="conteudo">
@@ -190,7 +191,7 @@ export default async function Home() {
       </section>
 
       {/* notícias em destaque */}
-      <NoticiasInicio iniciais={noticias} />
+      <NoticiasInicio iniciais={noticias} ultimoAno={ultimoAno} />
 
       {/* agenda resumida */}
       <AgendaInicio />

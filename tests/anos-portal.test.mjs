@@ -3,7 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
 import { comRelogio } from "./apoio/relogio.mjs";
-import { anoDoPortal, dataDoPortal } from "../app/conteudo/periodos.ts";
+import * as periodos from "../app/conteudo/periodos.ts";
 import { arquivarCiclosEscolares } from "../db/ciclos-anuais.ts";
 import { calendarioInicial2026 } from "../app/servicos/calendarios-2026.ts";
 import {
@@ -12,6 +12,13 @@ import {
   preverAusencias,
   validarCalendario,
 } from "../app/servicos/calendario.ts";
+
+const { anoDoPortal, dataDoPortal } = periodos;
+const dezembro = "2026-12-27T12:00:00-03:00";
+const fimDoAno = "2026-12-31T23:59:00-03:00";
+const anoNovo = "2027-01-01T00:01:00-03:00";
+const janeiro = "2027-01-02T12:00:00-03:00";
+const marco = "2027-03-15T12:00:00-03:00";
 
 test("turmas de outros anos não ocupam salas e arquivar encerra os representantes ligados", async () => {
   const portal = await abrirPortalMemoria();
@@ -469,4 +476,403 @@ test("a consulta diária preserva mandatos encerrados e atualiza o arquivo à me
     sqlite.prepare("SELECT ativo FROM turmas_atividades WHERE id = ?").get(turma.id).ativo,
     0,
   );
+});
+
+// consulta como visitante e publica como gestão no mesmo banco
+async function abrirVirada(t) {
+  const portal = await comRelogio(dezembro, () => abrirPortalMemoria());
+  t.after(() => portal.fechar());
+  const { chamar, senhaAdmin } = portal;
+  const visitante = () => ({ jar: new Map() });
+  return {
+    ...portal,
+    // a sessão de dezembro já terminou quando o relógio avança
+    entrar: () =>
+      chamar("/api/login", {
+        method: "POST",
+        esperado: 303,
+        formulario: { login: "admin", senha: senhaAdmin, geral: "1" },
+      }),
+    html: async (caminho) => (await chamar(caminho, visitante())).text(),
+    json: async (caminho) => (await chamar(caminho, visitante())).json(),
+    titulos: async (caminho) =>
+      (await (await chamar(caminho, visitante())).json()).itens.map(
+        (item) => item.titulo || item.nome,
+      ),
+    async criar(caminho, corpo) {
+      const resposta = await chamar(caminho, { method: "POST", esperado: 201, corpo });
+      return (await resposta.json()).item;
+    },
+    integrante: (nome, ano, publicado = true) => ({
+      tipo: "membros",
+      publicado,
+      senhaProximaGestao: senhaAdmin,
+      dados: { nome, ano, cargoChave: "apoio", vaga: "apoio" },
+    }),
+  };
+}
+
+const projetoDe = (titulo, ano, publicado = true) => ({
+  tipo: "projetos",
+  publicado,
+  dados: { titulo, ano, categoria: "Teste", estado: "Planejado", texto: "Descrição fictícia" },
+});
+const noticiaDe = (titulo, data, publicado = true) => ({
+  tipo: "noticias",
+  publicado,
+  dados: { titulo, data, categoria: "Comunicado", resumo: "Resumo fictício" },
+});
+
+test("só o ano que já passou conta como arquivado", () => {
+  const { situacaoDoAno, situacaoDoPeriodo } = periodos;
+  assert.equal(situacaoDoAno(2025, 2026), "arquivado");
+  assert.equal(situacaoDoAno(2026, 2026), "atual");
+  assert.equal(situacaoDoAno(2027, 2026), "futuro");
+  // o que atravessa a virada continua atual nos dois anos
+  assert.equal(situacaoDoPeriodo("2026-12-28", "2027-01-05", 2026), "atual");
+  assert.equal(situacaoDoPeriodo("2026-12-28", "2027-01-05", 2027), "atual");
+  assert.equal(situacaoDoPeriodo("2026-12-28", "2027-01-05", 2028), "arquivado");
+  assert.equal(situacaoDoPeriodo("2027-02-10", "", 2026), "futuro");
+  assert.equal(situacaoDoPeriodo("", "", 2026), "atual");
+  const { anoAnteriorPublicado } = periodos;
+  assert.equal(anoAnteriorPublicado([2024, 2026, 2028], null, 2027), 2026);
+  assert.equal(anoAnteriorPublicado([2026, 2027], 2026, 2027), null);
+  assert.equal(anoAnteriorPublicado([], 2025, 2027), 2025);
+  assert.equal(anoAnteriorPublicado([], null, 2027), null);
+});
+
+test("o filtro público só segue pelos próximos anos quando a pessoa não escolhe um", async () => {
+  const { anoDaConsulta, anoDaSituacao, anoEmDiante } = periodos;
+  await comRelogio(dezembro, async () => {
+    for (const situacao of ["proximo", "agendada"]) {
+      assert.equal(anoDaSituacao(situacao, "2026"), anoEmDiante);
+      for (const ano of ["2025", "2027", ""]) assert.equal(anoDaSituacao(situacao, ano), ano);
+      // trocar de situação desfaz a escolha automática
+      assert.equal(anoDaSituacao("encerrado", anoEmDiante, situacao), "2026");
+    }
+    assert.equal(anoDaSituacao("arquivado", "2026"), "");
+    assert.equal(anoDaSituacao("arquivado", anoEmDiante, "proximo"), "");
+    assert.equal(anoDaSituacao("arquivado", "2025"), "2025");
+    assert.equal(anoDaSituacao("encerrado", "", "arquivado"), "2026");
+    assert.equal(anoDaSituacao("proximo", "", "arquivado"), anoEmDiante);
+    assert.equal(anoDaConsulta(anoEmDiante), "");
+    assert.equal(anoDaConsulta("2026"), "2026");
+    assert.equal(anoDaConsulta(""), "todos");
+  });
+});
+
+test("o selo dos próximos anos mostra para quando está agendado", async () => {
+  const { seloAgendado } = periodos;
+  await comRelogio(dezembro, async () => {
+    assert.equal(seloAgendado("proximo", "2027-02-10"), "Agendado para 2027");
+    assert.equal(seloAgendado("agendada", "2027-03-05"), "Agendado para 2027");
+    assert.equal(seloAgendado("proximo", 2027), "Agendado para 2027");
+    for (const [situacao, data] of [
+      ["proximo", "2026-12-30"],
+      ["cancelado", "2027-02-10"],
+      ["proximo", ""],
+      ["proximo", null],
+    ])
+      assert.equal(seloAgendado(situacao, data), "");
+  });
+});
+
+test("a central trata o interclasse do próximo ano como o do ano atual", async (t) => {
+  const { criar, json, chamar } = await abrirVirada(t);
+  await comRelogio(dezembro, async () => {
+    const itens = {};
+    for (const ano of [2026, 2027])
+      itens[ano] = await criar("/api/interclasses", {
+        dados: { nome: `Copa de ${ano}`, ano, modalidade: "Futsal", publicado: true, ativo: true },
+      });
+    for (const situacao of ["proximo", "em_andamento", "adiado", "encerrado", "cancelado"]) {
+      for (const { id } of Object.values(itens))
+        await chamar("/api/interclasses", { method: "PUT", corpo: { id, dados: { situacao } } });
+      const central = await json("/api/eventos?central=1");
+      const nomes = central.interclassesEmAndamento.map((item) => item.nome).sort();
+      const esperado = situacao === "em_andamento" ? ["Copa de 2026", "Copa de 2027"] : [];
+      assert.deepEqual(nomes, esperado, situacao);
+    }
+  });
+});
+
+test("registros sem data ou sem ano continuam no arquivo do painel", async (t) => {
+  const { criar, chamar, titulos } = await abrirVirada(t);
+  const { arquivadoNoPainel } = periodos;
+  await comRelogio(dezembro, async () => {
+    assert.equal(arquivadoNoPainel(""), true);
+    assert.equal(arquivadoNoPainel(null), true);
+    assert.equal(arquivadoNoPainel(2025), true);
+    assert.equal(arquivadoNoPainel("2026-12-28", "2027-01-05"), false);
+    assert.equal(arquivadoNoPainel("2027-02-10"), false);
+    const comum = { titulo: "Sem data", publicado: true, ativo: true };
+    await criar("/api/eventos", { dados: comum });
+    await criar("/api/reunioes", { dados: { ...comum, tipo: "interna_gecep" } });
+    for (const recurso of ["eventos", "reunioes"]) {
+      const painel = await (await chamar(`/api/${recurso}?todos=1&situacao=arquivado`)).json();
+      assert.equal(painel.itens.length, 1, recurso);
+      assert.deepEqual(await titulos(`/api/${recurso}?situacao=arquivado&ano=todos`), ["Sem data"]);
+      assert.deepEqual(await titulos(`/api/${recurso}`), []);
+    }
+  });
+});
+
+test("o que é publicado em dezembro para o ano seguinte aparece em próximos", async (t) => {
+  const { criar, chamar, json, titulos } = await abrirVirada(t);
+  await comRelogio(dezembro, async () => {
+    const futuro = { publicado: true, ativo: true };
+    await criar("/api/eventos", {
+      dados: { ...futuro, titulo: "Volta às aulas", dataInicial: "2027-02-10" },
+    });
+    await criar("/api/eventos", {
+      dados: { titulo: "Evento em rascunho", dataInicial: "2027-02-11" },
+    });
+    await criar("/api/reunioes", {
+      dados: {
+        ...futuro,
+        titulo: "Primeira reunião",
+        tipo: "interna_gecep",
+        data: "2027-03-05",
+        situacao: "agendada",
+      },
+    });
+    await criar("/api/interclasses", {
+      dados: { ...futuro, nome: "Copa de verão", modalidade: "Futsal", ano: 2027 },
+    });
+    const central = await json("/api/eventos?central=1");
+    assert.deepEqual(
+      central.proximosEventos.map((item) => item.titulo),
+      ["Volta às aulas"],
+    );
+    for (const [recurso, situacao, titulo] of [
+      ["eventos", "proximo", "Volta às aulas"],
+      ["reunioes", "agendada", "Primeira reunião"],
+      ["interclasses", "proximo", "Copa de verão"],
+    ]) {
+      assert.deepEqual(await titulos(`/api/${recurso}`), [titulo]);
+      assert.deepEqual(await titulos(`/api/${recurso}?situacao=${situacao}`), [titulo]);
+      assert.deepEqual(await titulos(`/api/${recurso}?ano=2026`), []);
+      assert.deepEqual(await titulos(`/api/${recurso}?situacao=${situacao}&ano=2026`), []);
+      assert.deepEqual(await titulos(`/api/${recurso}?ano=2027`), [titulo]);
+      assert.deepEqual(await titulos(`/api/${recurso}?ano=seguintes`), [titulo]);
+      assert.deepEqual(await titulos(`/api/${recurso}?situacao=arquivado`), []);
+      const arquivo = await chamar(`/api/${recurso}?todos=1&situacao=arquivado`);
+      assert.deepEqual((await arquivo.json()).itens, [], recurso);
+    }
+    const projeto = await criar("/api/conteudo", projetoDe("Projeto de 2027", 2027));
+    assert.equal(projeto.arquivadoAno, false);
+  });
+});
+
+test("o arquivo sem ano reúne os anos anteriores e deixa de fora o que saiu do ar", async (t) => {
+  const { criar, chamar, entrar, titulos } = await abrirVirada(t);
+  const recursos = [
+    ["eventos", (titulo) => ({ titulo, dataInicial: "2026-10-10" })],
+    ["reunioes", (titulo) => ({ titulo, tipo: "interna_gecep", data: "2026-10-10" })],
+    ["interclasses", (nome) => ({ nome, modalidade: "Futsal", ano: 2026 })],
+  ];
+  await comRelogio(dezembro, async () => {
+    for (const [recurso, dados] of recursos) {
+      for (const titulo of ["Continua no ar", "Saiu do ar"]) {
+        const item = await criar(`/api/${recurso}`, {
+          dados: { ...dados(titulo), publicado: true, ativo: true },
+        });
+        if (titulo === "Saiu do ar")
+          await chamar(`/api/${recurso}?id=${item.id}&acao=arquivar`, { method: "DELETE" });
+      }
+      assert.deepEqual(await titulos(`/api/${recurso}?situacao=arquivado`), []);
+    }
+  });
+  for (const instante of [anoNovo, janeiro, marco])
+    await comRelogio(instante, async () => {
+      await entrar();
+      for (const [recurso] of recursos) {
+        assert.deepEqual(await titulos(`/api/${recurso}`), [], recurso);
+        for (const filtro of ["", "&ano=2026", "&ano=todos"])
+          assert.deepEqual(
+            await titulos(`/api/${recurso}?situacao=arquivado${filtro}`),
+            ["Continua no ar"],
+            `${recurso} ${filtro}`,
+          );
+        for (const ano of ["2025", "2027", "2028", "abcd", "0000"])
+          assert.deepEqual(await titulos(`/api/${recurso}?situacao=arquivado&ano=${ano}`), []);
+        const painel = await (await chamar(`/api/${recurso}?todos=1&situacao=arquivado`)).json();
+        assert.equal(painel.itens.length, 2, recurso);
+      }
+    });
+});
+
+test("o evento que atravessa a virada só vai para o arquivo no ano seguinte ao término", async (t) => {
+  const { criar, json, titulos } = await abrirVirada(t);
+  await comRelogio(dezembro, () =>
+    criar("/api/eventos", {
+      dados: {
+        titulo: "Acampamento de férias",
+        dataInicial: "2026-12-28",
+        dataFinal: "2027-01-05",
+        situacao: "em_andamento",
+        publicado: true,
+        ativo: true,
+      },
+    }),
+  );
+  const titulo = ["Acampamento de férias"];
+  for (const instante of [dezembro, fimDoAno, anoNovo, janeiro, marco])
+    await comRelogio(instante, async () => {
+      const { acontecendoAgora } = await json("/api/eventos?central=1");
+      assert.deepEqual(
+        acontecendoAgora.map((item) => item.titulo),
+        titulo,
+        instante,
+      );
+      for (const ano of [2026, 2027])
+        assert.deepEqual(await titulos(`/api/eventos?ano=${ano}`), titulo);
+      assert.deepEqual(await titulos("/api/eventos?situacao=arquivado"), []);
+    });
+  await comRelogio("2028-01-01T00:01:00-03:00", async () => {
+    assert.deepEqual(await titulos("/api/eventos"), []);
+    assert.deepEqual(await titulos("/api/eventos?situacao=arquivado"), titulo);
+  });
+});
+
+test("sem conteúdo do ano novo as páginas avisam e levam ao último ano publicado", async (t) => {
+  const { criar, html, json, chamar, entrar, integrante, sqlite } = await abrirVirada(t);
+  await comRelogio(dezembro, async () => {
+    await criar("/api/conteudo", integrante("Pessoa de 2026", 2026));
+    await criar("/api/conteudo", projetoDe("Projeto de 2026", 2026));
+    await criar("/api/conteudo", noticiaDe("Notícia de 2026", "2026-12-20"));
+    // nada disso pode chegar ao público antes de ser publicado
+    await criar("/api/conteudo", integrante("Rascunho da gestão", 2027, false));
+    await criar("/api/conteudo", projetoDe("Rascunho de projeto", 2027, false));
+    await criar("/api/conteudo", noticiaDe("Rascunho de notícia", "2027-01-01", false));
+  });
+  const avisos = [
+    ["/gestao", "A gestão de 2027 ainda não foi publicada", "Ver gestão de 2026"],
+    ["/projetos", "Os projetos de 2027 ainda não foram publicados", "Ver projetos de 2026"],
+    ["/noticias", "As notícias de 2027 ainda não foram publicadas", "Ver notícias de 2026"],
+    ["/", "As notícias de 2027 ainda não foram publicadas", "Ver notícias de 2026"],
+  ];
+  for (const instante of [dezembro, fimDoAno])
+    await comRelogio(instante, async () => {
+      for (const [rota] of avisos)
+        assert.doesNotMatch(await html(rota), /ainda não f(oi|oram) publicad|Rascunho d/, rota);
+      assert.match(await html("/gestao"), /Pessoa de 2026/);
+    });
+  for (const instante of [anoNovo, janeiro, marco])
+    await comRelogio(instante, async () => {
+      for (const [rota, aviso, botao] of avisos) {
+        const pagina = await html(rota);
+        assert.ok(pagina.includes(aviso), `${rota} em ${instante}`);
+        assert.ok(pagina.includes(botao), `${rota} em ${instante}`);
+        // o ano anterior só aparece depois da escolha
+        assert.doesNotMatch(pagina, /(Pessoa|Projeto|Notícia) de 2026|Rascunho d/, rota);
+      }
+      const { itens } = await json("/api/conteudo?tipo=membros&ano=todos");
+      assert.deepEqual(
+        itens.map((item) => item.titulo),
+        ["Pessoa de 2026"],
+      );
+      assert.equal(itens[0].arquivadoAno, true);
+      assert.match(await html("/"), /href="\/noticias\?ano=2026"/);
+    });
+  await comRelogio(janeiro, async () => {
+    await entrar();
+    // publicar o que estava guardado tira o aviso na visita seguinte
+    for (const titulo of ["Rascunho da gestão", "Rascunho de projeto", "Rascunho de notícia"]) {
+      const linha = sqlite.prepare("SELECT * FROM conteudos WHERE titulo = ?").get(titulo);
+      const dados = JSON.parse(linha.dados_json);
+      delete dados.anoGestaoAutorizado;
+      await chamar("/api/conteudo", {
+        method: "PUT",
+        corpo: { id: linha.id, tipo: linha.tipo, publicado: true, dados },
+      });
+    }
+    for (const [rota] of avisos)
+      assert.doesNotMatch(await html(rota), /ainda não f(oi|oram) publicad/, rota);
+    assert.match(await html("/gestao"), /Rascunho da gestão/);
+    assert.doesNotMatch(await html("/gestao"), /Pessoa de 2026/);
+    // sem destaque a tela inicial volta ao texto de sempre
+    assert.match(await html("/"), /Nenhuma notícia em destaque no momento/);
+    const { itens } = await json("/api/conteudo?tipo=membros&ano=2026");
+    assert.ok(itens.some((item) => item.titulo === "Pessoa de 2026"));
+  });
+});
+
+test("o ano escolhido no endereço das notícias continua abrindo", async (t) => {
+  const { criar, html } = await abrirVirada(t);
+  await comRelogio(dezembro, async () => {
+    await criar("/api/conteudo", noticiaDe("Notícia de 2026", "2026-12-20"));
+    await criar("/api/conteudo", noticiaDe("Rascunho de notícia", "2027-01-01", false));
+  });
+  for (const instante of [dezembro, janeiro, marco])
+    await comRelogio(instante, async () => {
+      assert.match(await html("/noticias?ano=2026"), /Notícia de 2026/);
+      assert.match(await html("/noticias?ano=todos"), /Notícia de 2026/);
+      for (const ano of ["2019", "2027", "2028"])
+        assert.ok(!/(Notícia|Rascunho) de /.test(await html(`/noticias?ano=${ano}`)), ano);
+      // um ano inválido abre o atual
+      const atual = new RegExp(`Ano: <strong>${anoDoPortal()}<`);
+      for (const ano of ["", "abc", "99999", "2026&ano=2027"])
+        assert.ok(atual.test(await html(`/noticias?ano=${ano}`)), ano);
+    });
+});
+
+test("a virada não apaga registros e guarda turmas e representantes no painel", async (t) => {
+  const { criar, chamar, entrar, json, sqlite } = await abrirVirada(t);
+  const turma = await comRelogio(dezembro, async () => {
+    const item = await criar("/api/mapa", {
+      entidade: "turmas",
+      dados: {
+        nome: "3Z fictícia",
+        ano: 2026,
+        serie: "3",
+        turma: "Z",
+        nivelEnsino: "medio",
+        tipo: "aula_regular",
+        turno: "manha",
+        ativo: true,
+        publicado: true,
+      },
+    });
+    await criar("/api/representantes", {
+      dados: {
+        nome: "Pessoa fictícia",
+        turmaAtividadeId: item.id,
+        turma: item.nome,
+        nivelEnsino: "medio",
+        serie: "3",
+        turno: "manha",
+        funcao: "titular",
+        ativo: true,
+        publicado: true,
+      },
+    });
+    return item;
+  });
+  const tabelas = sqlite
+    .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%'")
+    .all()
+    .map(({ name }) => name);
+  const contar = () =>
+    Object.fromEntries(
+      tabelas.map((nome) => [
+        nome,
+        sqlite.prepare(`SELECT COUNT(*) total FROM "${nome}"`).get().total,
+      ]),
+    );
+  await comRelogio(fimDoAno, () => json("/api/mapa"));
+  const antes = contar();
+  for (const instante of [anoNovo, janeiro, marco])
+    await comRelogio(instante, async () => {
+      const { turmas } = await json("/api/mapa");
+      assert.ok(!turmas.some((item) => item.id === turma.id));
+      assert.deepEqual(contar(), antes);
+    });
+  await comRelogio(marco, async () => {
+    await entrar();
+    const painel = await (await chamar("/api/mapa?todos=1&secao=turmas&ano=2026")).json();
+    assert.ok(painel.turmas.some((item) => item.id === turma.id));
+    const mandatos = await chamar("/api/representantes?todos=1&arquivado=1&ano=2026");
+    assert.ok((await mandatos.json()).itens.some((item) => item.turmaAtividadeId === turma.id));
+  });
 });

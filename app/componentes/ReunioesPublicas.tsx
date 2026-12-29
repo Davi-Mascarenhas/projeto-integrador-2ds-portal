@@ -1,6 +1,6 @@
 "use client";
 
-import { anoDoPortal } from "../conteudo/periodos";
+import { anoDaConsulta, anoDaSituacao, anoDoPortal, seloAgendado } from "../conteudo/periodos";
 
 import Link from "next/link";
 import { Children, useMemo, useState } from "react";
@@ -24,6 +24,7 @@ import {
 } from "../eventos/modelo-publico";
 import { useConsultaPublica } from "../eventos/useConsultaPublica";
 import CabecalhoPagina from "./CabecalhoPagina";
+import FiltroAno from "./FiltroAno";
 import { BlocoTexto, ListaDefinicoes, ListaDocumentos, VoltarPara } from "./ElementosEventos";
 import {
   EstadoCarregando,
@@ -92,7 +93,7 @@ function CartaoReuniao({ reuniao }: { reuniao: ReuniaoPublica }) {
     <Link className="cartao-reuniao" href={`/eventos/reunioes/${encodeURIComponent(reuniao.slug)}`}>
       <div>
         <span className={`selo-situacao situacao-${classeSituacao(reuniao.situacao)}`}>
-          {rotuloSituacao(reuniao.situacao)}
+          {seloAgendado(reuniao.situacao, reuniao.data) || rotuloSituacao(reuniao.situacao)}
         </span>
         <small>{rotuloTipo(reuniao.tipo)}</small>
       </div>
@@ -188,7 +189,9 @@ export function ListaReunioes({
     busca: filtrosIniciais.busca || "",
     ano:
       filtrosIniciais.ano ||
-      String(filtrosIniciais.situacao === "arquivado" ? anoDoPortal() - 1 : anoDoPortal()),
+      (filtrosIniciais.situacao === "arquivado"
+        ? String(anoDoPortal() - 1)
+        : anoDaSituacao(filtrosIniciais.situacao || "", String(anoDoPortal()))),
     mes: filtrosIniciais.mes || "",
     tipo: filtrosIniciais.tipo || "",
     situacao: filtrosIniciais.situacao || "",
@@ -213,7 +216,9 @@ export function ListaReunioes({
     Object.entries(filtros).forEach(([chave, valor]) => {
       if (valor) parametros.set(chave, valor);
     });
-    if (!filtros.ano) parametros.set("ano", "todos");
+    const ano = anoDaConsulta(filtros.ano);
+    if (ano) parametros.set("ano", ano);
+    else parametros.delete("ano");
     const consulta = parametros.toString();
     return `/api/reunioes${consulta ? `?${consulta}` : ""}`;
   }, [filtros, pagina]);
@@ -224,7 +229,11 @@ export function ListaReunioes({
   const reunioesProximas = proximas.dados?.itens || [];
   const reunioesInternas = internas.dados?.itens || [];
   function alterar(campo: keyof FiltrosReuniao, valor: string) {
-    setFiltros((atuais) => ({ ...atuais, [campo]: valor }));
+    setFiltros((atuais) => ({
+      ...atuais,
+      [campo]: valor,
+      ...(campo === "situacao" && { ano: anoDaSituacao(valor, atuais.ano, atuais.situacao) }),
+    }));
     setPagina(1);
   }
   function limpar() {
@@ -319,18 +328,12 @@ export function ListaReunioes({
                   placeholder="Título ou conteúdo publicado"
                 />
               </label>
-              <label>
-                <span>Ano</span>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min="2000"
-                  max="2200"
-                  value={filtros.ano}
-                  onChange={(evento) => alterar("ano", evento.target.value)}
-                  placeholder="Todos"
-                />
-              </label>
+              <FiltroAno
+                recurso="reunioes"
+                situacao={filtros.situacao}
+                ano={filtros.ano}
+                alterar={(ano) => alterar("ano", ano)}
+              />
               <label>
                 <span>Mês</span>
                 <select
@@ -794,7 +797,7 @@ export function DetalheReuniaoPublica({
         <VoltarPara href="/eventos/reunioes">Voltar para reuniões e atas</VoltarPara>
         <div className="destaques-campeonato">
           <span className={`selo-situacao situacao-${classeSituacao(reuniao.situacao)}`}>
-            {rotuloSituacao(reuniao.situacao)}
+            {seloAgendado(reuniao.situacao, reuniao.data) || rotuloSituacao(reuniao.situacao)}
           </span>
           <span>
             <small>Tipo</small>

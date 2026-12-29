@@ -1,6 +1,11 @@
 "use client";
 
-import { anoDoPortal } from "../conteudo/periodos";
+import {
+  anoDoPortal,
+  anoEmDiante,
+  arquivadoNoPainel,
+  situacaoDoPeriodo,
+} from "../conteudo/periodos";
 
 // identifica a diretoria responsável por cada publicação
 import AreaResponsavel from "./AreaResponsavel";
@@ -113,6 +118,19 @@ const situacoesEvento = [
   ["cancelado", "Cancelado"],
 ] as const;
 
+// o ano que já passou vai para o arquivo e o que ainda vem continua publicado
+function publicacaoDoEvento(item: EventoInterno) {
+  if (item.arquivado || arquivadoNoPainel(item.dataInicial, item.dataFinal))
+    return { estado: "arquivado", rotulo: "Arquivado" };
+  if (!item.publicado) return { estado: "rascunho", rotulo: "Rascunho" };
+  const futuro = situacaoDoPeriodo(item.dataInicial) === "futuro";
+  const rotulo = futuro ? `Agendado para ${item.dataInicial.slice(0, 4)}` : "Publicado";
+  return { estado: "publicado", rotulo };
+}
+
+const anosDoEvento = (item: EventoInterno) =>
+  [item.dataInicial, item.dataFinal || item.dataInicial].map((data) => data.slice(0, 4));
+
 export default function PainelEventosInternos({
   cargo = "geral",
   aoMudarEstadoSujo,
@@ -130,7 +148,7 @@ export default function PainelEventosInternos({
   const [busca, setBusca] = useState("");
   const [filtroSituacao, setFiltroSituacao] = useState("");
   const [filtroPublicacao, setFiltroPublicacao] = useState("");
-  const [filtroAno, setFiltroAno] = useState(String(anoDoPortal()));
+  const [filtroAno, setFiltroAno] = useState(anoEmDiante);
   const [eventoSituacao, setEventoSituacao] = useState<EventoInterno | null>(null);
   const [situacaoNova, setSituacaoNova] = useState("");
   const janelaSituacao = useRef<HTMLDialogElement>(null);
@@ -168,30 +186,29 @@ export default function PainelEventosInternos({
       Array.from(
         new Set([
           String(anoDoPortal()),
-          ...itens.map((item) => item.dataInicial.slice(0, 4)).filter(Boolean),
+          ...itens.flatMap(anosDoEvento).filter(Boolean),
         ]),
       )
         .sort()
         .reverse(),
     [itens],
   );
+  const temProximoAno = Number(anos[0]) > anoDoPortal();
   const filtrados = useMemo(() => {
     const termo = normalizarBusca(busca);
     return itens.filter((item) => {
+      const [inicio, fim] = anosDoEvento(item);
       const texto = normalizarBusca(
         [item.titulo, item.subtitulo, item.categoria, item.local, item.publicoDestinado].join(" "),
       );
-      const publicacao =
-        item.arquivado || item.dataInicial.slice(0, 4) !== String(anoDoPortal())
-          ? "arquivado"
-          : item.publicado
-            ? "publicado"
-            : "rascunho";
       return (
         (!termo || texto.includes(termo)) &&
         (!filtroSituacao || item.situacao === filtroSituacao) &&
-        (!filtroPublicacao || publicacao === filtroPublicacao) &&
-        (!filtroAno || item.dataInicial.startsWith(filtroAno))
+        (!filtroPublicacao || publicacaoDoEvento(item).estado === filtroPublicacao) &&
+        (!filtroAno ||
+          (filtroAno === anoEmDiante
+            ? fim >= String(anoDoPortal())
+            : inicio <= filtroAno && filtroAno <= fim))
       );
     });
   }, [busca, filtroAno, filtroPublicacao, filtroSituacao, itens]);
@@ -767,8 +784,14 @@ export default function PainelEventosInternos({
             </label>
             <label>
               <span>Ano</span>
-              <select value={filtroAno} onChange={(e) => setFiltroAno(e.target.value)}>
+              <select
+                value={
+                  filtroAno === anoEmDiante && !temProximoAno ? String(anoDoPortal()) : filtroAno
+                }
+                onChange={(e) => setFiltroAno(e.target.value)}
+              >
                 <option value="">Todos</option>
+                {temProximoAno && <option value={anoEmDiante}>{anoDoPortal()} em diante</option>}
                 {anos.map((ano) => (
                   <option key={ano}>{ano}</option>
                 ))}
@@ -795,20 +818,8 @@ export default function PainelEventosInternos({
             {filtrados.map((item) => (
               <article className="pev-cartao" key={item.id}>
                 <div className="pev-cartao__estados">
-                  <span
-                    className={classeStatus(
-                      item.arquivado || item.dataInicial.slice(0, 4) !== String(anoDoPortal())
-                        ? "arquivado"
-                        : item.publicado
-                          ? "publicado"
-                          : "rascunho",
-                    )}
-                  >
-                    {item.arquivado || item.dataInicial.slice(0, 4) !== String(anoDoPortal())
-                      ? "Arquivado"
-                      : item.publicado
-                        ? "Publicado"
-                        : "Rascunho"}
+                  <span className={classeStatus(publicacaoDoEvento(item).estado)}>
+                    {publicacaoDoEvento(item).rotulo}
                   </span>
                   <span className={classeStatus(item.situacao)}>
                     {situacoesEvento.find(([chave]) => chave === item.situacao)?.[1] ||

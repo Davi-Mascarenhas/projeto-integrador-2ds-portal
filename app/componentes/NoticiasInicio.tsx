@@ -3,16 +3,27 @@
 import Link from "next/link";
 import { useConteudoPublico } from "../conteudo/useConteudoPublico";
 import CartaoNoticia from "./CartaoNoticia";
-import { EstadoCarregando, EstadoErro } from "./EstadoConsultaPublica";
+import { EstadoAnoNovo, EstadoCarregando, EstadoErro } from "./EstadoConsultaPublica";
 import { escolherDestaques } from "../conteudo/noticias-publicas";
+import { anoAnteriorPublicado, anoDoPortal } from "../conteudo/periodos";
 import type { NoticiaGecep } from "../conteudo/tipos";
 
 // mostra as notícias na tela inicial
-export default function NoticiasInicio({ iniciais }: { iniciais: NoticiaGecep[] | null }) {
+export default function NoticiasInicio({
+  iniciais,
+  ultimoAno = null,
+}: {
+  iniciais: NoticiaGecep[] | null;
+  ultimoAno?: number | null;
+}) {
   // só busca de novo depois de uma falha
   const { dados, carregando, erro, recarregar } = useConteudoPublico("noticias", iniciais, false);
   // o servidor já escolheu os destaques que vieram com a página
   const exibidas = dados === iniciais ? dados : escolherDestaques(dados);
+  const anterior = anoAnteriorPublicado(
+    dados.map((noticia) => Number(noticia.data.slice(0, 4))),
+    ultimoAno,
+  );
 
   return (
     <section className="limite secao-inicial-noticias">
@@ -38,7 +49,16 @@ export default function NoticiasInicio({ iniciais }: { iniciais: NoticiaGecep[] 
           ))}
         </div>
       ) : (
-        !erro && <p className="sem-resultados">Nenhuma notícia em destaque no momento.</p>
+        !erro &&
+        (anterior ? (
+          <EstadoAnoNovo
+            titulo={`As notícias de ${anoDoPortal()} ainda não foram publicadas`}
+            botao={`Ver notícias de ${anterior}`}
+            destino={`/noticias?ano=${anterior}`}
+          />
+        ) : (
+          <p className="sem-resultados">Nenhuma notícia em destaque no momento.</p>
+        ))
       )}
     </section>
   );

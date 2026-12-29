@@ -1,7 +1,8 @@
 import type { Metadata } from "next";
 import CabecalhoPagina from "../componentes/CabecalhoPagina";
 import ListaNoticias from "../componentes/ListaNoticias";
-import { lerNoticiasIniciais } from "../conteudo/consulta-publica";
+import { lerNoticiasIniciais, lerUltimoAno } from "../conteudo/consulta-publica";
+import { anoInicial } from "../conteudo/periodos";
 
 // define os dados da página de notícias
 export const metadata: Metadata = {
@@ -16,11 +17,12 @@ export const dynamic = "force-dynamic";
 export default async function PaginaNoticias({
   searchParams,
 }: {
-  searchParams: Promise<{ busca?: string }>;
+  searchParams: Promise<{ busca?: string; ano?: string }>;
 }) {
-  // recebe o texto de busca enviado pela url
+  // recebe o texto de busca e o ano enviados pela url
   const parametros = await searchParams;
-  const iniciais = await lerNoticiasIniciais(parametros.busca);
+  const iniciais = await lerNoticiasIniciais(parametros.busca, anoInicial(parametros.ano));
+  const ultimoAno = await lerUltimoAno({ noticias: iniciais });
 
   return (
     <main id="conteudo">
@@ -31,7 +33,12 @@ export default async function PaginaNoticias({
       />
       {/* lista filtrada de notícias */}
       <section className="limite pagina-conteudo">
-        <ListaNoticias iniciais={iniciais} buscaInicial={parametros.busca} />
+        <ListaNoticias
+          iniciais={iniciais}
+          buscaInicial={parametros.busca}
+          anoEscolhido={parametros.ano}
+          ultimoAno={ultimoAno}
+        />
       </section>
     </main>
   );

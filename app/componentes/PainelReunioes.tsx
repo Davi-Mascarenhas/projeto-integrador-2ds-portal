@@ -1,6 +1,11 @@
 "use client";
 
-import { anoDoPortal } from "../conteudo/periodos";
+import {
+  anoDoPortal,
+  anoEmDiante,
+  arquivadoNoPainel,
+  situacaoDoPeriodo,
+} from "../conteudo/periodos";
 
 // identifica a diretoria responsável por cada publicação
 import AreaResponsavel from "./AreaResponsavel";
@@ -245,6 +250,16 @@ const situacoesPresenca = [
   ["nao_se_aplica", "Não se aplica"],
 ] as const;
 
+// o ano que já passou vai para o arquivo e o que ainda vem continua publicado
+function publicacaoDaReuniao(item: Reuniao) {
+  if (item.arquivado || arquivadoNoPainel(item.data))
+    return { estado: "arquivado", rotulo: "Arquivada" };
+  if (!item.publicado) return { estado: "rascunho", rotulo: "Rascunho" };
+  const futuro = situacaoDoPeriodo(item.data) === "futuro";
+  const rotulo = futuro ? `Agendada para ${item.data.slice(0, 4)}` : "Publicada";
+  return { estado: "publicado", rotulo };
+}
+
 export default function PainelReunioes({
   cargo = "geral",
   aoMudarEstadoSujo,
@@ -270,7 +285,7 @@ export default function PainelReunioes({
   const [busca, setBusca] = useState("");
   const [filtroTipo, setFiltroTipo] = useState("");
   const [filtroSituacao, setFiltroSituacao] = useState("");
-  const [filtroAno, setFiltroAno] = useState(String(anoDoPortal()));
+  const [filtroAno, setFiltroAno] = useState(anoEmDiante);
   // deixa o histórico separado das reuniões atuais
   const [filtroArquivo, setFiltroArquivo] = useState("ativas");
   const [buscaPresenca, setBuscaPresenca] = useState("");
@@ -320,6 +335,7 @@ export default function PainelReunioes({
         .reverse(),
     [itens],
   );
+  const temProximoAno = Number(anos[0]) > anoDoPortal();
   const filtrados = useMemo(() => {
     const termo = normalizarBusca(busca);
     return itens.filter(
@@ -327,11 +343,14 @@ export default function PainelReunioes({
         (!termo ||
           normalizarBusca(`${item.titulo} ${item.local} ${item.resumo}`).includes(termo)) &&
         (filtroArquivo === "todas" ||
-          (item.arquivado || item.data.slice(0, 4) !== String(anoDoPortal())) ===
+          (publicacaoDaReuniao(item).estado === "arquivado") ===
             (filtroArquivo === "arquivadas")) &&
         (!filtroTipo || item.tipo === filtroTipo) &&
         (!filtroSituacao || item.situacao === filtroSituacao) &&
-        (!filtroAno || item.data.startsWith(filtroAno)),
+        (!filtroAno ||
+          (filtroAno === anoEmDiante
+            ? item.data.slice(0, 4) >= String(anoDoPortal())
+            : item.data.startsWith(filtroAno))),
     );
   }, [busca, filtroAno, filtroSituacao, filtroTipo, filtroArquivo, itens]);
 
@@ -1095,7 +1114,7 @@ export default function PainelReunioes({
                 value={filtroArquivo}
                 onChange={(evento) => {
                   setFiltroArquivo(evento.target.value);
-                  setFiltroAno(evento.target.value === "arquivadas" ? "" : String(anoDoPortal()));
+                  setFiltroAno(evento.target.value === "arquivadas" ? "" : anoEmDiante);
                 }}
               >
                 <option value="ativas">Ativas</option>
@@ -1124,8 +1143,14 @@ export default function PainelReunioes({
             </label>
             <label>
               <span>Ano</span>
-              <select value={filtroAno} onChange={(e) => setFiltroAno(e.target.value)}>
+              <select
+                value={
+                  filtroAno === anoEmDiante && !temProximoAno ? String(anoDoPortal()) : filtroAno
+                }
+                onChange={(e) => setFiltroAno(e.target.value)}
+              >
                 <option value="">Todos</option>
+                {temProximoAno && <option value={anoEmDiante}>{anoDoPortal()} em diante</option>}
                 {anos.map((ano) => (
                   <option key={ano}>{ano}</option>
                 ))}
@@ -1152,20 +1177,8 @@ export default function PainelReunioes({
             {filtrados.map((item) => (
               <article className="pev-cartao" key={item.id}>
                 <div className="pev-cartao__estados">
-                  <span
-                    className={classeStatus(
-                      item.arquivado || item.data.slice(0, 4) !== String(anoDoPortal())
-                        ? "arquivado"
-                        : item.publicado
-                          ? "publicado"
-                          : "rascunho",
-                    )}
-                  >
-                    {item.arquivado || item.data.slice(0, 4) !== String(anoDoPortal())
-                      ? "Arquivada"
-                      : item.publicado
-                        ? "Publicada"
-                        : "Rascunho"}
+                  <span className={classeStatus(publicacaoDaReuniao(item).estado)}>
+                    {publicacaoDaReuniao(item).rotulo}
                   </span>
                   <span className={classeStatus(item.situacao)}>
                     {statusLegivel(item.situacao)}

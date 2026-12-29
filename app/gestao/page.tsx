@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import CabecalhoPagina from "../componentes/CabecalhoPagina";
 import EquipeGecep from "../componentes/EquipeGecep";
-import { lerConteudoInicial } from "../conteudo/consulta-publica";
+import { lerConteudoInicial, lerUltimoAno } from "../conteudo/consulta-publica";
 
 // define os dados da página da gestão
 export const metadata: Metadata = {
@@ -35,6 +35,7 @@ export default async function PaginaGestao() {
     lerConteudoInicial("membros"),
     lerConteudoInicial("chapas"),
   ]);
+  const ultimoAno = await lerUltimoAno({ membros, chapas });
 
   return (
     <main id="conteudo">
@@ -56,7 +57,7 @@ export default async function PaginaGestao() {
             </p>
           </div>
         </div>
-        <EquipeGecep membrosIniciais={membros} chapasIniciais={chapas} />
+        <EquipeGecep membrosIniciais={membros} chapasIniciais={chapas} ultimoAno={ultimoAno} />
 
         <div className="cabecalho-secao cabecalho-com-margem">
           <div>

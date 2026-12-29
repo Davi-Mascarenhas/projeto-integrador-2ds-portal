@@ -1,7 +1,7 @@
 "use client";
 
 import ImagemPortal from "./ImagemPortal";
-import { anoDoPortal } from "../conteudo/periodos";
+import { anoDaConsulta, anoDaSituacao, anoDoPortal, seloAgendado } from "../conteudo/periodos";
 
 import Link from "next/link";
 import { Children, useEffect, useMemo, useRef, useState } from "react";
@@ -30,6 +30,7 @@ import ChaveInterativa from "./ChaveInterativa";
 import { identificadorLocal } from "./identificador-local";
 import { simboloEsporte } from "../eventos/interclasse-utilitarios";
 import CabecalhoPagina from "./CabecalhoPagina";
+import FiltroAno from "./FiltroAno";
 import {
   BlocoTexto,
   GaleriaPublica,
@@ -85,6 +86,8 @@ function temPlacar(jogo: JogoPublico) {
 function resumoSituacao(campeonato: InterclassePublico) {
   const situacao = campeonato.situacao;
   const campeao = textoParticipante(campeonato.campeao);
+  const agendado = seloAgendado(situacao, campeonato.ano);
+  if (agendado) return agendado;
   if (situacao === "em_andamento" && temTexto(campeonato.faseAtual))
     return `Em andamento — ${campeonato.faseAtual}`;
   if (situacao === "proximo" && temTexto(campeonato.dataInicial || campeonato.dataInicio))
@@ -108,6 +111,7 @@ function CartaoInterclasse({ campeonato }: { campeonato: InterclassePublico }) {
     ? `/eventos/interclasses/${encodeURIComponent(campeonato.slug)}`
     : "";
   const proxima = campeonato.proximaPartida || campeonato.proximoJogo;
+  const inicio = formatarData(campeonato.dataInicial || campeonato.dataInicio);
   const conteudo = (
     <>
       {imagem && <ImagemPortal className="capa-cartao-evento" src={imagem} alt="" />}
@@ -129,6 +133,10 @@ function CartaoInterclasse({ campeonato }: { campeonato: InterclassePublico }) {
             campeonato.modalidade,
             campeonato.categoria,
             rotuloTurno(campeonato.turno),
+            // o selo do próximo ano ocupa o lugar da previsão
+            seloAgendado(campeonato.situacao, campeonato.ano) &&
+              inicio &&
+              `Previsão de início: ${inicio}`,
           ]
             .filter(temTexto)
             .join(" · ")}
@@ -276,7 +284,9 @@ export function ListaInterclasses({
     situacao: filtrosIniciais.situacao || "",
     ano:
       filtrosIniciais.ano ||
-      String(filtrosIniciais.situacao === "arquivado" ? anoDoPortal() - 1 : anoDoPortal()),
+      (filtrosIniciais.situacao === "arquivado"
+        ? String(anoDoPortal() - 1)
+        : anoDaSituacao(filtrosIniciais.situacao || "", String(anoDoPortal()))),
     modalidade: filtrosIniciais.modalidade || "",
     categoria: filtrosIniciais.categoria || "",
     turno: filtrosIniciais.turno || "",
@@ -301,7 +311,9 @@ export function ListaInterclasses({
     Object.entries(filtros).forEach(([chave, valor]) => {
       if (valor) parametros.set(chave, valor);
     });
-    if (!filtros.ano) parametros.set("ano", "todos");
+    const ano = anoDaConsulta(filtros.ano);
+    if (ano) parametros.set("ano", ano);
+    else parametros.delete("ano");
     const consulta = parametros.toString();
     return `/api/interclasses${consulta ? `?${consulta}` : ""}`;
   }, [filtros, pagina]);
@@ -323,7 +335,11 @@ export function ListaInterclasses({
     )
     .slice(0, 3);
   function alterar(campo: keyof FiltrosInterclasse, valor: string) {
-    setFiltros((atuais) => ({ ...atuais, [campo]: valor }));
+    setFiltros((atuais) => ({
+      ...atuais,
+      [campo]: valor,
+      ...(campo === "situacao" && { ano: anoDaSituacao(valor, atuais.ano, atuais.situacao) }),
+    }));
     setPagina(1);
   }
   function limpar() {
@@ -491,18 +507,12 @@ export function ListaInterclasses({
                   <option value="cancelado">Cancelados</option>
                 </select>
               </label>
-              <label>
-                <span>Ano</span>
-                <input
-                  type="number"
-                  inputMode="numeric"
-                  min="2000"
-                  max="2200"
-                  value={filtros.ano}
-                  onChange={(evento) => alterar("ano", evento.target.value)}
-                  placeholder="Todos"
-                />
-              </label>
+              <FiltroAno
+                recurso="interclasses"
+                situacao={filtros.situacao}
+                ano={filtros.ano}
+                alterar={(ano) => alterar("ano", ano)}
+              />
               <label>
                 <span>Modalidade</span>
                 <input

@@ -8,7 +8,7 @@ import type { TipoConteudo } from "../conteudo/tipos";
 import type { RecursoPainel } from "../lib/cargos";
 import { apresentacaoMembro } from "../lib/equipe";
 import { anoDoRegistro } from "../conteudo/ciclos";
-import { anoDoPortal } from "../conteudo/periodos";
+import { anoDoPortal, situacaoDoAno } from "../conteudo/periodos";
 import ArquivoMovimentos from "./ArquivoMovimentos";
 import "./painel-consulta.css";
 
@@ -146,7 +146,9 @@ export default function PainelConsulta({
                 ...item,
                 arquivadoAno:
                   item.arquivadoAno ??
-                  anoDoRegistro(dadosRegistro(item), String(item.criadoEm || "")) !== anoDoPortal(),
+                  situacaoDoAno(
+                    anoDoRegistro(dadosRegistro(item), String(item.criadoEm || "")),
+                  ) === "arquivado",
               }
             : item,
         ),
