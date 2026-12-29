@@ -3,6 +3,9 @@
 import ImagemPortal from "./ImagemPortal";
 import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
+import { anoDoPortal } from "../conteudo/periodos";
+import { useConsultaPublica } from "../eventos/useConsultaPublica";
+import { SeletorAnoConsulta } from "./SeletorAno";
 import { rotuloDiasDeAula } from "../mapa/dias-de-aula";
 import {
   buscarLocaisEspeciaisComoAtividade,
@@ -46,8 +49,7 @@ type ResultadoLocal = {
 
 // identifica a origem de um resultado
 type ResultadoBuscaPrincipal =
-  | { origem: "turma"; resultado: ResultadoTurma }
-  | { origem: "local"; resultado: ResultadoLocal };
+  { origem: "turma"; resultado: ResultadoTurma } | { origem: "local"; resultado: ResultadoLocal };
 
 // define uma opção de atividade
 type OpcaoTipo = { valor: string; nome: string; ordem: number };
@@ -130,13 +132,57 @@ export default function MapaColegioInterativo({ turmaInicial }: { turmaInicial?:
       </div>
 
       {/* busca por turma e atividade */}
-      <BuscaTurma
-        key={turmaInicial ?? "busca"}
-        dados={dados}
-        turmaInicial={dados.turmas.find((turma) => turma.id === turmaInicial)}
-      />
+      <TurmasPorAno key={turmaInicial ?? "busca"} dados={dados} turmaInicial={turmaInicial} />
       {/* busca por sala e local */}
       <BuscaLocal dados={dados} />
+    </section>
+  );
+}
+
+// troca o ano das turmas sem mexer na consulta das salas
+function TurmasPorAno({ dados, turmaInicial }: { dados: DadosMapa; turmaInicial?: number }) {
+  const [ano, setAno] = useState(String(anoDoPortal()));
+  const anterior = ano !== String(anoDoPortal());
+  const consulta = useConsultaPublica<DadosMapa>(`/api/mapa?ano=${ano}`, anterior);
+  const doAno = dadosMapaValidos(consulta.dados) ? consulta.dados : null;
+
+  return (
+    <section className="cartao-busca-mapa" aria-labelledby="titulo-busca-turma">
+      {/* título da busca por turma */}
+      <header className="cabecalho-busca-mapa">
+        <span aria-hidden="true">01</span>
+        <div>
+          <h2 id="titulo-busca-turma">Onde fica minha turma ou atividade?</h2>
+          <p>
+            Selecione os filtros na ordem e depois informe o nome usado para a turma ou atividade.
+          </p>
+        </div>
+      </header>
+      <SeletorAnoConsulta
+        id="ano-turmas-mapa"
+        ano={ano}
+        consulta="/api/mapa?anos=1"
+        alterar={setAno}
+      />
+      {!anterior ? (
+        <BuscaTurma
+          dados={dados}
+          turmaInicial={dados.turmas.find((turma) => turma.id === turmaInicial)}
+        />
+      ) : doAno ? (
+        <BuscaTurma key={ano} dados={doAno} anterior />
+      ) : consulta.carregando ? (
+        <EstadoMapa tipo="carregando" titulo={`Carregando as turmas de ${ano}`}>
+          Aguarde enquanto consultamos o ensalamento publicado.
+        </EstadoMapa>
+      ) : (
+        <EstadoMapa tipo="erro" titulo="Erro ao carregar" alerta>
+          {consulta.erro || "Os dados do mapa estão em um formato inválido."}
+          <button type="button" onClick={consulta.recarregar}>
+            Tentar novamente
+          </button>
+        </EstadoMapa>
+      )}
     </section>
   );
 }
@@ -145,9 +191,11 @@ export default function MapaColegioInterativo({ turmaInicial }: { turmaInicial?:
 function BuscaTurma({
   dados,
   turmaInicial,
+  anterior = false,
 }: {
   dados: DadosMapa;
   turmaInicial?: TurmaAtividadeMapa;
+  anterior?: boolean;
 }) {
   // guarda os filtros e resultados
   const [turno, setTurno] = useState<Turno>(turmaInicial?.turno || "");
@@ -172,17 +220,22 @@ function BuscaTurma({
   }, [turmaInicial]);
 
   // monta os tipos permitidos para o turno
-  const opcoesTipo = useMemo(() => tiposParaTurno(dados, turno), [dados, turno]);
+  const opcoesTipo = useMemo(
+    () => tiposParaTurno(dados, turno, !anterior),
+    [anterior, dados, turno],
+  );
   // monta as turmas permitidas pelos filtros
   const turmasDisponiveis = useMemo(
     () => (turno && tipo ? turmasCompativeis(dados, turno, tipo) : []),
     [dados, tipo, turno],
   );
-  // separa os locais que também são atividades
+  // separa os locais que também são atividades e que só valem para o ano atual
   const locaisEspeciais = useMemo(
     () =>
-      valoresEquivalentes(tipo, "outro") ? dados.locais.filter(localPesquisavelComoAtividade) : [],
-    [dados.locais, tipo],
+      !anterior && valoresEquivalentes(tipo, "outro")
+        ? dados.locais.filter(localPesquisavelComoAtividade)
+        : [],
+    [anterior, dados.locais, tipo],
   );
 
   // limpa os resultados da busca
@@ -221,7 +274,7 @@ function BuscaTurma({
       .map((resultado) => ({ origem: "turma", resultado }));
     // procura locais especiais quando o tipo é outro
     const resultadosLocais: ResultadoBuscaPrincipal[] = valoresEquivalentes(tipo, "outro")
-      ? buscarLocaisEspeciaisComoAtividade(dados.locais, busca).map((local) => ({
+      ? buscarLocaisEspeciaisComoAtividade(locaisEspeciais, busca).map((local) => ({
           origem: "local",
           resultado: montarResultadoLocal(dados, local, "", ""),
         }))
@@ -233,18 +286,7 @@ function BuscaTurma({
   }
 
   return (
-    <section className="cartao-busca-mapa" aria-labelledby="titulo-busca-turma">
-      {/* título da busca por turma */}
-      <header className="cabecalho-busca-mapa">
-        <span aria-hidden="true">01</span>
-        <div>
-          <h2 id="titulo-busca-turma">Onde fica minha turma ou atividade?</h2>
-          <p>
-            Selecione os filtros na ordem e depois informe o nome usado para a turma ou atividade.
-          </p>
-        </div>
-      </header>
-
+    <>
       {/* filtros da busca por turma */}
       <form className="formulario-busca-mapa" onSubmit={pesquisar} noValidate>
         <div className="grade-filtros-mapa grade-filtros-turma">
@@ -286,7 +328,9 @@ function BuscaTurma({
             <small>
               {turno && !opcoesTipo.length
                 ? "Nenhum tipo publicado para este turno."
-                : "Os tipos seguem o turno; “Outro” também reúne espaços especiais sem turno informado."}
+                : anterior
+                  ? "Os tipos seguem o turno."
+                  : "Os tipos seguem o turno; “Outro” também reúne espaços especiais sem turno informado."}
             </small>
           </label>
 
@@ -303,7 +347,7 @@ function BuscaTurma({
               list="opcoes-turmas-mapa"
               placeholder={
                 tipo
-                  ? valoresEquivalentes(tipo, "outro")
+                  ? valoresEquivalentes(tipo, "outro") && !anterior
                     ? "Ex.: Reforço, DANCEP ou Laboratório"
                     : "Ex.: 3º J"
                   : "Escolha primeiro o tipo"
@@ -321,8 +365,8 @@ function BuscaTurma({
               ))}
             </datalist>
             <small>
-              A busca ignora acentos, espaços e os sinais º e °. Em “Outro”, também estão os espaços
-              especiais.
+              A busca ignora acentos, espaços e os sinais º e °.
+              {!anterior && " Em “Outro”, também estão os espaços especiais."}
             </small>
           </label>
         </div>
@@ -358,6 +402,7 @@ function BuscaTurma({
                   <CartaoResultadoTurma
                     resultado={item.resultado}
                     categorias={dados.categorias}
+                    anterior={anterior}
                     key={`turma-${item.resultado.turma.id}-${item.resultado.ensalamento?.id ?? `sem-sala-${indice}`}`}
                   />
                 ) : (
@@ -372,7 +417,7 @@ function BuscaTurma({
           </>
         )}
       </div>
-    </section>
+    </>
   );
 }
 
@@ -524,9 +569,11 @@ function BuscaLocal({ dados }: { dados: DadosMapa }) {
 function CartaoResultadoTurma({
   resultado,
   categorias,
+  anterior = false,
 }: {
   resultado: ResultadoTurma;
   categorias: CategoriaMapa[];
+  anterior?: boolean;
 }) {
   // separa os dados do resultado
   const { turma, ensalamento, local } = resultado;
@@ -591,6 +638,7 @@ function CartaoResultadoTurma({
 
       {/* dados complementares */}
       <dl className="detalhes-mapa detalhes-complementares-mapa">
+        {anterior && <DetalheMapa rotulo="Ano" valor={String(turma.ano)} />}
         <DetalheMapa rotulo="Curso" valor={turma.curso} />
         <DetalheMapa rotulo="Série ou ano" valor={turma.serie} />
         {turma.turnoParcial && (
@@ -624,15 +672,20 @@ function CartaoResultadoTurma({
         </figure>
       )}
 
-      <Link
-        className="botao-secundario"
-        href={`/representantes?${filtrosRepresentantes}#resultado-representantes`}
-      >
-        Ver representantes da turma ›
-      </Link>
-      <p className="atualizacao-mapa">
-        Última atualização: {valorOuInformacao(formatarData(atualizadoEm))}
-      </p>
+      {/* o link e a data de atualização só fazem sentido no ano atual */}
+      {!anterior && (
+        <>
+          <Link
+            className="botao-secundario"
+            href={`/representantes?${filtrosRepresentantes}#resultado-representantes`}
+          >
+            Ver representantes da turma ›
+          </Link>
+          <p className="atualizacao-mapa">
+            Última atualização: {valorOuInformacao(formatarData(atualizadoEm))}
+          </p>
+        </>
+      )}
     </article>
   );
 }
@@ -823,10 +876,10 @@ function ResumoResultados({
 function dadosMapaValidos(dados: DadosMapa | null): dados is DadosMapa {
   return Boolean(
     dados &&
-      Array.isArray(dados.categorias) &&
-      Array.isArray(dados.locais) &&
-      Array.isArray(dados.turmas) &&
-      Array.isArray(dados.ensalamentos),
+    Array.isArray(dados.categorias) &&
+    Array.isArray(dados.locais) &&
+    Array.isArray(dados.turmas) &&
+    Array.isArray(dados.ensalamentos),
   );
 }
 
@@ -874,7 +927,7 @@ function opcoesDeTipo(dados: DadosMapa): OpcaoTipo[] {
 }
 
 // filtra os tipos usados em um turno
-function tiposParaTurno(dados: DadosMapa, turno: Turno) {
+function tiposParaTurno(dados: DadosMapa, turno: Turno, comLocais: boolean) {
   if (!turno) return [];
   const usados = new Set<string>();
   for (const turma of dados.turmas) {
@@ -883,7 +936,8 @@ function tiposParaTurno(dados: DadosMapa, turno: Turno) {
   for (const ensalamento of dados.ensalamentos) {
     if (ensalamento.turno === turno) usados.add(normalizarTermoMapa(ensalamento.tipo));
   }
-  if (dados.locais.some(localPesquisavelComoAtividade)) usados.add(normalizarTermoMapa("outro"));
+  if (comLocais && dados.locais.some(localPesquisavelComoAtividade))
+    usados.add(normalizarTermoMapa("outro"));
   return opcoesDeTipo(dados).filter((item) => usados.has(normalizarTermoMapa(item.valor)));
 }
 

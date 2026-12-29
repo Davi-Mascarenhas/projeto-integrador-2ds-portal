@@ -362,7 +362,7 @@ test("destituição fecha a vaga anterior e mantém o histórico da turma", asyn
 });
 
 // troca o relógio do portal e confere as permissões depois da virada
-test("lançamentos e comprovantes de exercícios encerrados saem da consulta pública", async () => {
+test("lançamentos e comprovantes de exercícios encerrados seguem abertos só para consulta", async () => {
   const portal = await abrirPortalMemoria();
   const { chamar, senhaAdmin } = portal;
   const DataOriginal = globalThis.Date;
@@ -412,13 +412,18 @@ test("lançamentos e comprovantes de exercícios encerrados saem da consulta pú
       }
     };
     const rota = "/api/conteudo?tipo=movimentos";
-    for (const consulta of [rota, `${rota}&ano=todos`, `${rota}&ano=${ano}`]) {
+    for (const [consulta, aparece] of [
+      [rota, false],
+      [`${rota}&ano=todos`, false],
+      [`${rota}&ano=${ano}`, true],
+    ]) {
       assert.equal(
         (await json(chamar(consulta, publico))).itens.some((registro) => registro.id === item.id),
-        false,
+        aparece,
+        consulta,
       );
     }
-    await chamar(arquivo.url, { ...publico, esperado: 401 });
+    await chamar(arquivo.url, publico);
     await chamar(`${rota}&todos=1&ano=${ano}`, { ...publico, esperado: 401 });
     const jar = new Map();
     await chamar("/api/login", {

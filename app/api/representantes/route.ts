@@ -1,4 +1,6 @@
+import { anosComRegistros } from "../../conteudo/consulta-publica";
 import {
+  alterarConsultaRepresentante,
   arquivarRepresentante,
   excluirRascunhoRepresentante,
   atualizarRepresentante,
@@ -7,6 +9,7 @@ import {
   diagnosticoRepresentantes,
   listarRepresentantes,
 } from "../../eventos/banco";
+import { exigirAdministradorApi } from "../../lib/autorizacao";
 import { dadosDoCorpo, ErroEventos } from "../../eventos/validacao";
 import { prepararEscrita, prepararLeitura, responderErroEventos } from "../eventos/apoio";
 
@@ -14,6 +17,11 @@ export async function GET(request: Request) {
   try {
     const { parametros, todos, bloqueio } = await prepararLeitura(request);
     if (bloqueio) return bloqueio;
+    if (!todos && parametros.get("anos") === "1")
+      return Response.json(
+        { anos: await anosComRegistros("representantes") },
+        { headers: { "cache-control": "no-store" } },
+      );
     if (parametros.get("diagnostico") === "1") {
       if (!todos) throw new ErroEventos("O diagnóstico exige a visão administrativa.", 401);
       return Response.json(await diagnosticoRepresentantes(), {
@@ -44,6 +52,11 @@ export async function PUT(request: Request) {
   if (bloqueio) return bloqueio;
   try {
     const { corpo } = comando;
+    if (corpo.acao === "consulta_publica") {
+      const { resposta } = await exigirAdministradorApi("geral");
+      if (resposta) return resposta;
+      return Response.json({ item: await alterarConsultaRepresentante(corpo.id, corpo.visivel) });
+    }
     if (corpo.acao === "destituir") {
       if (corpo.confirmado !== true)
         throw new ErroEventos("Confirme o encerramento do mandato antes de salvar.");

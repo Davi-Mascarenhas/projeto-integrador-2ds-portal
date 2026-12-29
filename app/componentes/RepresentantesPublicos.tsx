@@ -2,10 +2,12 @@
 
 import { Fragment, useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
-import type { ListaPaginada, RepresentantePublico } from "../eventos/tipos";
+import { anoDoPortal } from "../conteudo/periodos";
+import type { ListaPaginada, RepresentanteAnterior, RepresentantePublico } from "../eventos/tipos";
 import { formatarData, normalizarBusca, temTexto } from "../eventos/modelo-publico";
 import { useConsultaPublica } from "../eventos/useConsultaPublica";
 import CabecalhoPagina from "./CabecalhoPagina";
+import { SeletorAnoConsulta } from "./SeletorAno";
 import { EstadoCarregando, EstadoErro, EstadoVazio } from "./EstadoConsultaPublica";
 import {
   enderecoContatoRepresentante,
@@ -42,7 +44,10 @@ function rotuloNivel(valor: string) {
   );
 }
 
-function periodoMandato(representante: RepresentantePublico) {
+// os anos anteriores chegam sem o número que abre os detalhes
+type RepresentanteListado = RepresentanteAnterior & Partial<Pick<RepresentantePublico, "id">>;
+
+function periodoMandato(representante: RepresentanteAnterior) {
   const inicio = formatarData(representante.inicioMandato);
   const fim = formatarData(representante.fimMandato);
   if (inicio && fim) return `${inicio} a ${fim}`;
@@ -83,6 +88,8 @@ export function PaginaRepresentantes({
   const [buscou, setBuscou] = useState(Boolean(filtrosIniciais.turmaId));
   const [detalhe, setDetalhe] = useState<{ id: number; origem: "cartao" | "tabela" } | null>(null);
   const [pagina, setPagina] = useState(1);
+  const [ano, setAno] = useState(String(anoDoPortal()));
+  const anterior = ano !== String(anoDoPortal());
   const [mostrarTabela, setMostrarTabela] = useState(abrirTabelaInicial);
   const [ordenacao, setOrdenacao] = useState<Ordenacao>("turma");
   const [direcao, setDirecao] = useState<"asc" | "desc">("asc");
@@ -99,10 +106,11 @@ export function PaginaRepresentantes({
     Object.entries(filtrosAplicados).forEach(([chave, valor]) => {
       if (valor) parametros.set(chave, valor);
     });
+    if (anterior) parametros.set("ano", ano);
     return `/api/representantes?${parametros.toString()}`;
-  }, [direcao, filtrosAplicados, ordenacao, pagina]);
+  }, [ano, anterior, direcao, filtrosAplicados, ordenacao, pagina]);
   const { dados, carregando, erro, recarregar } = useConsultaPublica<
-    ListaPaginada<RepresentantePublico>
+    ListaPaginada<RepresentanteListado>
   >(url, buscou || mostrarTabela);
   const representantes = useMemo(
     () =>
@@ -190,6 +198,14 @@ export function PaginaRepresentantes({
     setBuscou(false);
     setPagina(1);
   }
+  // a turma do link só existe no ano atual e o nome dela continua no filtro
+  function mudarAno(valor: string) {
+    setAno(valor);
+    setFiltros((atuais) => ({ ...atuais, turmaId: "" }));
+    setFiltrosAplicados((atuais) => ({ ...atuais, turmaId: "" }));
+    setDetalhe(null);
+    setPagina(1);
+  }
   function abrirDetalhe(id: number, origem: "cartao" | "tabela") {
     setDetalhe((atual) => (atual?.id === id && atual.origem === origem ? null : { id, origem }));
   }
@@ -214,6 +230,12 @@ export function PaginaRepresentantes({
         caminho="Representação / Representantes"
       />
       <div className="limite pagina-conteudo pagina-eventos">
+        <SeletorAnoConsulta
+          id="ano-representantes"
+          ano={ano}
+          consulta="/api/representantes?anos=1"
+          alterar={mudarAno}
+        />
         <form
           className="filtros-eventos filtros-representantes"
           onSubmit={(evento) => {
@@ -314,29 +336,35 @@ export function PaginaRepresentantes({
         )}
         {buscou && !!representantes.length && (
           <div className="grade-representantes">
-            {representantes.map((representante) => {
-              const aberto = detalhe?.id === representante.id && detalhe.origem === "cartao";
+            {representantes.map((representante, indice) => {
+              const { id } = representante;
+              const aberto = Boolean(id) && detalhe?.id === id && detalhe?.origem === "cartao";
               return (
-                <article key={representante.id}>
+                <article key={id ?? `${ano}-${indice}`}>
                   <div>
                     <span>{representante.turma}</span>
                     {temTexto(representante.serie) && <small>{representante.serie}</small>}
                   </div>
                   <h2>
-                    <button
-                      className="nome-representante-acao"
-                      type="button"
-                      aria-expanded={aberto}
-                      onClick={() => abrirDetalhe(representante.id, "cartao")}
-                    >
-                      {representante.nomeExibicao}{" "}
-                      <span aria-hidden="true">{aberto ? "⌃" : "›"}</span>
-                    </button>
+                    {id ? (
+                      <button
+                        className="nome-representante-acao"
+                        type="button"
+                        aria-expanded={aberto}
+                        onClick={() => abrirDetalhe(id, "cartao")}
+                      >
+                        {representante.nomeExibicao}{" "}
+                        <span aria-hidden="true">{aberto ? "⌃" : "›"}</span>
+                      </button>
+                    ) : (
+                      representante.nomeExibicao
+                    )}
                   </h2>
                   <strong>
                     {rotuloFuncao(representante.funcao)} · {rotuloTurno(representante.turno)}
                   </strong>
-                  {aberto && <DetalheRepresentante id={representante.id} />}
+                  {!id && <p>Mandato: {periodoMandato(representante)}</p>}
+                  {id && aberto && <DetalheRepresentante id={id} />}
                 </article>
               );
             })}
@@ -366,7 +394,9 @@ export function PaginaRepresentantes({
         {mostrarTabela && (
           <div id="tabela-completa-representantes" className="tabela-responsiva">
             <table className="tabela-eventos tabela-representantes">
-              <caption>Representantes publicados</caption>
+              <caption>
+                {anterior ? `Representantes de ${ano}` : "Representantes publicados"}
+              </caption>
               <thead>
                 <tr>
                   <th scope="col" aria-sort={ariaOrdenacao("turma")}>
@@ -391,33 +421,38 @@ export function PaginaRepresentantes({
                 </tr>
               </thead>
               <tbody>
-                {representantes.map((representante) => {
-                  const aberto = detalhe?.id === representante.id && detalhe.origem === "tabela";
+                {representantes.map((representante, indice) => {
+                  const { id } = representante;
+                  const aberto = Boolean(id) && detalhe?.id === id && detalhe?.origem === "tabela";
                   return (
-                    <Fragment key={representante.id}>
+                    <Fragment key={id ?? `${ano}-${indice}`}>
                       <tr>
                         <th scope="row">{representante.turma}</th>
                         <td>{representante.serie || "—"}</td>
                         <td>{rotuloNivel(representante.nivelEnsino)}</td>
                         <td>{rotuloTurno(representante.turno)}</td>
                         <td>
-                          <button
-                            type="button"
-                            className="nome-representante-acao"
-                            aria-expanded={aberto}
-                            onClick={() => abrirDetalhe(representante.id, "tabela")}
-                          >
-                            {representante.nomeExibicao}{" "}
-                            <span aria-hidden="true">{aberto ? "⌃" : "›"}</span>
-                          </button>
+                          {id ? (
+                            <button
+                              type="button"
+                              className="nome-representante-acao"
+                              aria-expanded={aberto}
+                              onClick={() => abrirDetalhe(id, "tabela")}
+                            >
+                              {representante.nomeExibicao}{" "}
+                              <span aria-hidden="true">{aberto ? "⌃" : "›"}</span>
+                            </button>
+                          ) : (
+                            representante.nomeExibicao
+                          )}
                         </td>
                         <td>{rotuloFuncao(representante.funcao)}</td>
                         <td>{periodoMandato(representante)}</td>
                       </tr>
-                      {aberto && (
+                      {id && aberto && (
                         <tr>
                           <td colSpan={7}>
-                            <DetalheRepresentante id={representante.id} />
+                            <DetalheRepresentante id={id} />
                           </td>
                         </tr>
                       )}

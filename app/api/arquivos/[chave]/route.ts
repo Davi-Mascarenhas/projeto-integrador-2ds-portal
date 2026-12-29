@@ -97,14 +97,15 @@ export async function DELETE(request: Request, { params }: { params: Promise<{ c
   await garantirBanco();
   if (!(await podeUsarArquivo(chave, acesso.usuario!)))
     return Response.json({ erro: "Arquivo de outra área." }, { status: 403 });
-  if (await possuiReferenciaPublica(chave))
-    return Response.json(
-      { erro: "Retire o arquivo das publicações antes de excluí-lo." },
-      { status: 409 },
-    );
+  // o lançamento encerrado não pode mais ser retirado para liberar o arquivo
   if (await possuiComprovanteArquivado(chave))
     return Response.json(
       { erro: "Este comprovante faz parte do histórico da Transparência." },
+      { status: 409 },
+    );
+  if (await possuiReferenciaPublica(chave))
+    return Response.json(
+      { erro: "Retire o arquivo das publicações antes de excluí-lo." },
       { status: 409 },
     );
   if (await possuiReferenciaHistorica(chave))

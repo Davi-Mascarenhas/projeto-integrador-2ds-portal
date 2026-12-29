@@ -1,18 +1,40 @@
 "use client";
 
 import { useState } from "react";
-import { useConteudoPublico } from "../conteudo/useConteudoPublico";
-// mostra o exercício atual da transparência
+import { ordenarConteudosMaisRecentes } from "../conteudo/ordenacao";
 import { anoDoPortal } from "../conteudo/periodos";
+import type { MovimentoGecep } from "../conteudo/tipos";
+import { useConsultaPublica } from "../eventos/useConsultaPublica";
+import { SeletorAnoConsulta } from "./SeletorAno";
 import { EstadoErro } from "./EstadoConsultaPublica";
 
-// mostra os dados de transparência
+// abre no exercício atual e deixa consultar os anteriores
 export default function TransparenciaInterativa() {
+  const [ano, setAno] = useState(String(anoDoPortal()));
+  return (
+    <>
+      <SeletorAnoConsulta
+        id="ano-transparencia"
+        ano={ano}
+        consulta="/api/conteudo?tipo=movimentos&anos=1"
+        alterar={setAno}
+      />
+      <MovimentosDoAno ano={ano} />
+    </>
+  );
+}
+
+// mostra os totais e os lançamentos de um exercício
+function MovimentosDoAno({ ano }: { ano: string }) {
   // guarda o filtro escolhido
   const [filtro, setFiltro] = useState("todos");
-  const ano = anoDoPortal();
   // busca os movimentos publicados
-  const { dados: doPeriodo, carregando, erro, recarregar } = useConteudoPublico("movimentos", []);
+  const { dados, carregando, erro, recarregar } = useConsultaPublica<{
+    itens: { id: number; criadoEm: string; dados: MovimentoGecep }[];
+  }>(`/api/conteudo?tipo=movimentos&ano=${ano}`);
+  const doPeriodo = ordenarConteudosMaisRecentes(
+    (dados?.itens || []).map((item) => ({ ...item.dados, id: item.id, criadoEm: item.criadoEm })),
+  );
   // prepara valores no formato brasileiro
   const formatarDinheiro = new Intl.NumberFormat("pt-BR", {
     style: "currency",
@@ -108,7 +130,7 @@ export default function TransparenciaInterativa() {
             )}
             {/* linhas das movimentações */}
             {movimentos.map((movimento) => (
-              <tr key={`${movimento.data}-${movimento.descricao}`}>
+              <tr key={movimento.id}>
                 <td>{movimento.data.split("-").reverse().join("/")}</td>
                 <td>{movimento.descricao}</td>
                 <td>{movimento.categoria}</td>

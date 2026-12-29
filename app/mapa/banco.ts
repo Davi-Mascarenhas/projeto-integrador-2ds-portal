@@ -1,8 +1,8 @@
-import { dataSqlDoPortal } from "../conteudo/periodos";
+import { anoDoPortal, dataSqlDoPortal } from "../conteudo/periodos";
 import { getD1 } from "../../db";
 import { condicaoConflitoSala } from "../../db/estrutura-salas";
 // compartilha a regra de publicação com o cadastro de representantes
-import { condicaoTurmaPublicada } from "./turmas-publicadas";
+import { condicaoTurmaAnterior, condicaoTurmaPublicada } from "./turmas-publicadas";
 import { diasDaMascara, mascaraDiasDeAula, rotuloDiasDeAula, semanaInteira } from "./dias-de-aula";
 import {
   aliasesNormalizados,
@@ -74,6 +74,7 @@ type LinhaLocal = {
 
 // define uma linha de turma do banco
 type LinhaTurma = {
+  visivel_no_historico: number;
   ja_publicado: number;
   ano: number;
   nivel_ensino: string;
@@ -197,6 +198,64 @@ export async function obterDadosMapa(opcoes: OpcoesListagem = {}): Promise<Dados
     todos && opcoes.secao ? limitarSecao(dados, await obterDadosMapa(), opcoes.secao) : dados;
   // aplica os filtros de texto turno e tipo
   return filtrarDados(permitidos, opcoes);
+}
+
+// lê as turmas de um ano encerrado com as salas que ainda são públicas
+export async function obterMapaAnterior(
+  ano: number,
+  filtros: Pick<OpcoesListagem, "busca" | "turno" | "tipo">,
+): Promise<DadosMapa> {
+  const d1 = getD1();
+  const vinculos = `FROM ensalamentos e
+    JOIN turmas_atividades t ON t.id = e.turma_atividade_id
+    JOIN locais_colegio l ON l.id = e.local_id
+    WHERE t.ano = ? AND ${condicaoTurmaAnterior()} AND e.visivel_no_historico = 1
+      AND e.turno = t.turno AND e.tipo = t.tipo AND l.publicado = 1 AND l.ativo = 1
+      AND EXISTS (SELECT 1 FROM categorias_mapa cl
+        WHERE cl.grupo = 'local' AND cl.slug = l.tipo AND cl.ativo = 1)`;
+  const [categorias, locais, turmas, ensalamentos] = await d1.batch([
+    d1.prepare(
+      "SELECT * FROM categorias_mapa WHERE ativo = 1 ORDER BY grupo, ordem, nome COLLATE NOCASE, id",
+    ),
+    d1
+      .prepare(
+        `SELECT DISTINCT l.* ${vinculos} ORDER BY l.ordem, l.numero, l.nome COLLATE NOCASE, l.id`,
+      )
+      .bind(ano),
+    d1
+      .prepare(
+        `SELECT t.* FROM turmas_atividades t WHERE t.ano = ? AND ${condicaoTurmaAnterior()}
+        ORDER BY t.ordem, t.nome COLLATE NOCASE, t.id`,
+      )
+      .bind(ano),
+    d1.prepare(`SELECT e.* ${vinculos} ORDER BY e.ordem, e.id`).bind(ano),
+  ]);
+  return filtrarDados(
+    {
+      categorias: (categorias.results as LinhaCategoria[]).map(formatarCategoria),
+      locais: (locais.results as LinhaLocal[]).map(formatarLocal),
+      turmas: (turmas.results as LinhaTurma[]).map(formatarTurma),
+      ensalamentos: (ensalamentos.results as LinhaEnsalamento[]).map(formatarEnsalamento),
+    },
+    filtros,
+  );
+}
+
+// retira ou devolve uma turma antiga; a sala e os mandatos acompanham a turma
+export async function alterarConsultaTurma(idRecebido: unknown, visivel: unknown) {
+  const id = idPositivo(idRecebido, "turma");
+  if (typeof visivel !== "boolean")
+    throw new ErroMapa("Informe se o registro deve aparecer na consulta pública.");
+  const turma = await buscarTurma(id);
+  if (!turma) throw new ErroMapa("Turma ou atividade não encontrada.", 404);
+  if (turma.ano >= anoDoPortal())
+    throw new ErroMapa("Esta opção vale só para os anos encerrados.", 409);
+  if (visivel && !turma.jaPublicado) throw new ErroMapa("Esta turma nunca foi publicada.", 409);
+  await getD1()
+    .prepare("UPDATE turmas_atividades SET visivel_no_historico = ? WHERE id = ?")
+    .bind(numeroBooleano(visivel), id)
+    .run();
+  return buscarTurma(id);
 }
 
 // mantém da outra seção só o que já é público e o que identifica os vínculos
@@ -621,6 +680,16 @@ async function salvarTurmaComSala(id: number | null, valor: unknown) {
           )
           .bind(chave, ...valoresTurma(dados)),
   );
+  // reabrir ou mudar o ano recomeça a história da turma, das salas e dos mandatos
+  if (existente && ((dados.ativo && !existente.ativo) || dados.ano !== existente.ano))
+    comandos.push(
+      d1.prepare("UPDATE turmas_atividades SET visivel_no_historico = 0 WHERE id = ?").bind(id),
+      ...["ensalamentos", "representantes"].map((tabela) =>
+        d1
+          .prepare(`UPDATE ${tabela} SET visivel_no_historico = 0 WHERE turma_atividade_id = ?`)
+          .bind(id),
+      ),
+    );
   // mantém o nome e o turno dos representantes ligados ao cadastro atual da turma
   if (id)
     comandos.push(
@@ -884,6 +953,16 @@ export async function importarDadosMapa(valor: unknown) {
   // prepara as turmas e atualiza seus vínculos
   turmas.forEach(({ id, dados }) =>
     comandosTurmas.push(
+      // compara com a turma ainda salva para saber se a cópia muda o ano ou reabre
+      ...["ensalamentos", "representantes"].map((tabela) =>
+        d1
+          .prepare(
+            `UPDATE ${tabela} SET visivel_no_historico = 0 WHERE turma_atividade_id = ?
+      AND EXISTS (SELECT 1 FROM turmas_atividades t WHERE t.id = turma_atividade_id
+        AND (t.ano <> ? OR (t.ativo = 0 AND ? = 1)))`,
+          )
+          .bind(id, dados.ano, numeroBooleano(dados.ativo)),
+      ),
       d1.prepare(sqlImportarTurma()).bind(id, ...valoresTurma(dados)),
       d1
         .prepare(
@@ -1136,6 +1215,7 @@ function formatarTurma(linha: LinhaTurma): TurmaAtividadeMapa {
     id: linha.id,
     ano: linha.ano,
     jaPublicado: Boolean(linha.ja_publicado),
+    visivelNoHistorico: Boolean(linha.visivel_no_historico),
     nivelEnsino: linha.nivel_ensino || "medio",
     nome: linha.nome,
     nomeNormalizado: linha.nome_normalizado,
@@ -1287,7 +1367,7 @@ const sqlInserirEnsalamento = `INSERT INTO ensalamentos (${colunasEnsalamento}) 
 const sqlAtualizarEnsalamento = `UPDATE ensalamentos SET
   turma_atividade_id = ?, local_id = ?, turno = ?, tipo = ?, observacoes = ?,
   inicio_validade = ?, fim_validade = ?, ordem = ?, ativo = ?, publicado = ?,
-  atualizado_em = CURRENT_TIMESTAMP`;
+  visivel_no_historico = 0, atualizado_em = CURRENT_TIMESTAMP`;
 
 // cria a consulta que insere ou atualiza um local
 function sqlImportarLocal() {
@@ -1315,6 +1395,8 @@ function sqlImportarTurma() {
       serie = excluded.serie, turma = excluded.turma, descricao = excluded.descricao,
       observacoes = excluded.observacoes, inicio_validade = excluded.inicio_validade,
       fim_validade = excluded.fim_validade, ordem = excluded.ordem, ativo = excluded.ativo,
+      visivel_no_historico = CASE WHEN excluded.ativo = 1 OR excluded.ano <> turmas_atividades.ano
+        THEN 0 ELSE turmas_atividades.visivel_no_historico END,
       publicado = excluded.publicado, atualizado_em = CURRENT_TIMESTAMP`;
 }
 
@@ -1326,6 +1408,11 @@ function sqlImportarEnsalamento() {
       turno = excluded.turno, tipo = excluded.tipo, observacoes = excluded.observacoes,
       inicio_validade = excluded.inicio_validade, fim_validade = excluded.fim_validade,
       ordem = excluded.ordem, ativo = excluded.ativo, publicado = excluded.publicado,
+      visivel_no_historico = CASE
+        WHEN excluded.ativo = 1 OR excluded.turma_atividade_id <> ensalamentos.turma_atividade_id
+          OR excluded.local_id IS NOT ensalamentos.local_id
+          OR excluded.turno <> ensalamentos.turno OR excluded.tipo <> ensalamentos.tipo
+        THEN 0 ELSE ensalamentos.visivel_no_historico END,
       atualizado_em = CURRENT_TIMESTAMP`;
 }
 

@@ -215,6 +215,7 @@ export const turmasAtividades = sqliteTable(
     ativo: integer("ativo", { mode: "boolean" }).notNull().default(true),
     jaPublicado: integer("ja_publicado", { mode: "boolean" }).notNull().default(false),
     publicado: integer("publicado", { mode: "boolean" }).notNull().default(true),
+    visivelNoHistorico: integer("visivel_no_historico", { mode: "boolean" }).notNull().default(false),
     criadoEm: text("criado_em")
       .notNull()
       .default(sql`CURRENT_TIMESTAMP`),
@@ -254,6 +255,7 @@ export const ensalamentos = sqliteTable(
     ordem: integer("ordem").notNull().default(0),
     ativo: integer("ativo", { mode: "boolean" }).notNull().default(true),
     publicado: integer("publicado", { mode: "boolean" }).notNull().default(true),
+    visivelNoHistorico: integer("visivel_no_historico", { mode: "boolean" }).notNull().default(false),
     criadoEm: text("criado_em")
       .notNull()
       .default(sql`CURRENT_TIMESTAMP`),
@@ -702,6 +704,7 @@ export const representantes = sqliteTable(
     ativo: integer("ativo", { mode: "boolean" }).notNull().default(true),
     jaPublicado: integer("ja_publicado", { mode: "boolean" }).notNull().default(false),
     publicado: integer("publicado", { mode: "boolean" }).notNull().default(false),
+    visivelNoHistorico: integer("visivel_no_historico", { mode: "boolean" }).notNull().default(false),
     arquivadoEm: text("arquivado_em"),
     criadoEm: text("criado_em")
       .notNull()

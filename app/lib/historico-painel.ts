@@ -78,7 +78,11 @@ export async function prepararHistoricoAcao(request: Request): Promise<ContextoA
       return null;
     }
   }
-  const entidade = texto(corpo.entidade || caminho.searchParams.get("entidade"));
+  // a consulta pública do mapa vale só para as turmas
+  const entidade =
+    recurso === "mapa" && corpo.acao === "consulta_publica"
+      ? "turmas"
+      : texto(corpo.entidade || caminho.searchParams.get("entidade"));
   const tipo = texto(corpo.tipo);
   const acao =
     recurso === "acessos" ? (corpo.solicitar === true ? "solicitar" : "") : texto(corpo.acao);
@@ -112,6 +116,7 @@ export async function prepararHistoricoAcao(request: Request): Promise<ContextoA
       destaque: dados.destaque,
       ativo: dados.ativo,
       status: corpo.status,
+      visivel: corpo.visivel,
     },
   };
 }
@@ -183,6 +188,10 @@ function resumirAcao(contexto: ContextoAcao, nome: string, registro: Objeto) {
     return metodo === "DELETE"
       ? `Mensagem #${Number(contexto.id)} excluída`
       : `Situação da mensagem #${Number(contexto.id)} atualizada`;
+  if (acao === "consulta_publica")
+    return `${alvo.nome}${citado} de ${Number(anterior?.ano)} ${
+      dados.visivel ? `${flexionar("devolvido")} à` : `${flexionar("retirado")} da`
+    } consulta pública`;
   const especiais: Record<string, string> = {
     duplicar: `${alvo.nome}${citado} ${flexionar("duplicado")} como rascunho`,
     importar: "Dados do mapa importados",

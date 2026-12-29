@@ -8,6 +8,7 @@ import { condicaoChapaLivre, validarChapa, validarMidiaChapa } from "../../conte
 import {
   colunaDoAno,
   formatarLinha,
+  anosComRegistros,
   lerRegistrosPublicos,
   ordemMaisRecente,
   type LinhaConteudo,
@@ -94,6 +95,12 @@ export async function GET(request: Request) {
         { headers: { "cache-control": "private, no-store" } },
       );
     }
+
+    if (tipo === "movimentos" && !mostrarTodos && url.searchParams.get("anos") === "1")
+      return Response.json(
+        { anos: await anosComRegistros("movimentos") },
+        { headers: { "cache-control": "no-store" } },
+      );
 
     // confere o ano pedido antes da consulta
     const anoPedido = url.searchParams.get("ano");

@@ -410,7 +410,22 @@ export type RepresentantePublico = {
   atualizadoEm: string;
 };
 
+// o ano encerrado só mostra o mandato, sem levar a outros dados
+export type RepresentanteAnterior = Pick<
+  RepresentantePublico,
+  | "ano"
+  | "nomeExibicao"
+  | "nivelEnsino"
+  | "serie"
+  | "turma"
+  | "turno"
+  | "funcao"
+  | "inicioMandato"
+  | "fimMandato"
+>;
+
 export type RepresentanteAdministrativo = RepresentantePublico & {
+  visivelNoHistorico: boolean;
   nome: string;
   turmaAtividadeId: number | null;
   observacaoInterna: string;

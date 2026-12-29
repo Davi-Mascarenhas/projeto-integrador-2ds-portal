@@ -55,6 +55,7 @@ type Representante = {
   ativo: boolean;
   publicado: boolean;
   jaPublicado?: boolean;
+  visivelNoHistorico?: boolean;
   ordem: number;
   observacaoPublica: string;
   observacaoInterna: string;
@@ -103,7 +104,8 @@ const funcoes = [
 
 export default function PainelRepresentantes({
   aoMudarEstadoSujo,
-}: { aoMudarEstadoSujo?: AoMudarEstadoSujo } = {}) {
+  cargo = "",
+}: { aoMudarEstadoSujo?: AoMudarEstadoSujo; cargo?: string } = {}) {
   const [arquivoAberto, setArquivoAberto] = useState(false);
   const [itens, setItens] = useState<Representante[]>([]);
   const [turmasPublicadas, setTurmasPublicadas] = useState<TurmaAtividadeMapaPublica[]>([]);
@@ -221,6 +223,16 @@ export default function PainelRepresentantes({
     setFormulario((atual) => (atual ? { ...atual, [chave]: valor } : atual));
     setMudou(true);
     setSucesso("");
+  }
+
+  // retira ou devolve um mandato antigo na consulta por ano
+  async function mudarConsulta({ id }: { id: Identificador }, visivel: boolean) {
+    await requisitar("/api/representantes", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ acao: "consulta_publica", id, visivel }),
+    });
+    await carregar();
   }
 
   async function novo(turma?: TurmaAtividadeMapaPublica) {
@@ -495,7 +507,15 @@ export default function PainelRepresentantes({
               titulo: item.nomeExibicao || item.nome,
               descricao: `${item.turma} · ${item.serie} · ${nomeTurno(item.turno)} · ${item.funcao}`,
               observacao: item.observacaoPublica,
+              publico:
+                cargo === "geral" &&
+                item.ano < anoDoPortal() &&
+                item.jaPublicado &&
+                !item.destituidoEm
+                  ? item.visivelNoHistorico
+                  : undefined,
             }))}
+          alternarConsulta={mudarConsulta}
           fechar={() => setArquivoAberto(false)}
           erro={erroLista}
           tentarNovamente={() => void carregar()}
@@ -1191,6 +1211,7 @@ function normalizarRepresentante(registro: Record<string, unknown>): Representan
     ativo: obterBooleano(registro, "ativo", true),
     publicado: obterBooleano(registro, "publicado"),
     jaPublicado: obterBooleano(registro, "jaPublicado"),
+    visivelNoHistorico: obterBooleano(registro, "visivelNoHistorico"),
     ordem: obterNumero(registro, "ordem"),
     observacaoPublica: obterTexto(registro, "observacaoPublica"),
     contatos: Array.isArray(registro.contatos) ? (registro.contatos as ContatoRepresentante[]) : [],

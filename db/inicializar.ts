@@ -20,6 +20,7 @@ import { calendarioInicial2026 } from "../app/servicos/calendarios-2026";
 import {
   prepararAnosEscolares,
   prepararDetalhesEscolares,
+  prepararConsultaAnual,
   arquivarCiclosEscolares,
 } from "./ciclos-anuais";
 import { prepararHistoricoPublicacao } from "./estrutura-publicacao";
@@ -47,7 +48,7 @@ export function garantirBanco() {
 }
 
 // informe aqui o arquivo de cada nova migração
-export const ultimaMigracao: string = "0024_indice_tipo_publicado.sql";
+export const ultimaMigracao: string = "0025_consulta_anos_anteriores.sql";
 // mude o final quando só a carga inicial precisar rodar de novo
 const versaoPreparada = `portal-${ultimaMigracao.slice(0, 4)}-v1`;
 
@@ -381,6 +382,7 @@ async function prepararEstrutura(d1: BancoD1) {
   await prepararAnosEscolares(d1);
   await prepararDetalhesEscolares(d1);
   await prepararHistoricoPublicacao(d1);
+  await prepararConsultaAnual(d1);
   // atualiza a regra de ocupação das salas
   await d1.batch(
     [

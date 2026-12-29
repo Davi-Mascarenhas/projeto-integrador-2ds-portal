@@ -1,7 +1,12 @@
 import { anoDoPortal, dataDoPortal } from "../conteudo/periodos";
 
 // confere as turmas publicadas usando a mesma regra do mapa
-import { condicaoTurmaPublicada } from "../mapa/turmas-publicadas";
+import {
+  condicaoRepresentanteAnterior,
+  condicaoRepresentantePublicado,
+  condicaoTurmaAnterior,
+  condicaoTurmaPublicada,
+} from "../mapa/turmas-publicadas";
 import { condicaoMandatoVigente } from "./mandato";
 import { nomePublico } from "./modelo-publico";
 import { getD1 } from "../../db";
@@ -34,6 +39,7 @@ import type {
   PresencaAdministrativa,
   PresencaPublica,
   RepresentanteAdministrativo,
+  RepresentanteAnterior,
   RepresentantePublico,
   ReuniaoAdministrativa,
   ReuniaoPublica,
@@ -368,16 +374,19 @@ function comandosLinksEvento(
 export async function listarRepresentantes(
   parametros: URLSearchParams,
   todos = false,
-): Promise<ListaPaginada<RepresentantePublico | RepresentanteAdministrativo>> {
+): Promise<
+  ListaPaginada<RepresentantePublico | RepresentanteAnterior | RepresentanteAdministrativo>
+> {
   const { pagina, limite, offset } = paginacao(parametros, 500);
   const filtros: Filtros = { sql: [], valores: [] };
+  const ano = parametros.get("ano") || "";
+  // sem um ano válido a consulta pública não encontra nada
+  const anoValido = !ano || /^(19|20|21)\d{2}$/.test(ano);
+  const anterior = !todos && Boolean(ano) && anoValido && Number(ano) < anoDoPortal();
   if (!todos)
     filtros.sql.push(
-      "r.publicado = 1",
-      "r.ativo = 1",
-      "r.arquivado_em IS NULL",
-      condicaoMandatoVigente(),
-      `EXISTS (SELECT 1 FROM turmas_atividades t WHERE t.id = r.turma_atividade_id AND ${condicaoTurmaPublicada()})`,
+      ...(anoValido ? [] : ["1 = 0"]),
+      anterior ? condicaoRepresentanteAnterior() : condicaoRepresentantePublicado(),
     );
   const busca = normalizarTextoBusca(textoFiltro(parametros.get("busca"), 120));
   if (busca && todos) {
@@ -400,8 +409,7 @@ export async function listarRepresentantes(
   );
   adicionarIgualSePresente(filtros, "r.serie", parametros.get("serie"), 80);
   adicionarIgualSePresente(filtros, "r.funcao", parametros.get("funcao"), 40);
-  if (parametros.get("ano"))
-    adicionarIgualSePresente(filtros, "CAST(r.ano AS TEXT)", parametros.get("ano"), 4);
+  if (ano) adicionarIgualSePresente(filtros, "CAST(r.ano AS TEXT)", ano, 4);
   if (parametros.get("arquivado") === "1") filtros.sql.push("r.arquivado_em IS NOT NULL");
   const where = clausulaWhere(filtros);
   const ordenar = parametros.get("ordenar");
@@ -428,7 +436,9 @@ export async function listarRepresentantes(
     return listaPaginada(
       ordenarPeloNomeMostrado(encontrados, colunas, nomeDoMandato, direcao === "desc")
         .slice(offset, offset + limite)
-        .map((linha) => formatarRepresentante(linha, false)),
+        .map((linha) =>
+          anterior ? formatarRepresentanteAnterior(linha) : formatarRepresentante(linha, false),
+        ),
       pagina,
       limite,
       encontrados.length,
@@ -451,9 +461,7 @@ export async function listarRepresentantes(
 
 export async function obterRepresentante(idRecebido: unknown, todos = false) {
   const id = idPositivo(idRecebido, "representante");
-  const filtro = todos
-    ? ""
-    : `AND publicado = 1 AND ativo = 1 AND arquivado_em IS NULL AND ${condicaoMandatoVigente("representantes")} AND EXISTS (SELECT 1 FROM turmas_atividades t WHERE t.id = representantes.turma_atividade_id AND ${condicaoTurmaPublicada()})`;
+  const filtro = todos ? "" : `AND ${condicaoRepresentantePublicado("representantes")}`;
   const linha = await getD1()
     .prepare(`SELECT * FROM representantes WHERE id = ? ${filtro}`)
     .bind(id)
@@ -541,7 +549,8 @@ export async function atualizarRepresentante(idRecebido: unknown, valor: unknown
   const linha = await getD1()
     .prepare(
       `${sqlAtualizarRepresentante},
-      arquivado_em = CASE WHEN ? = 0 THEN COALESCE(arquivado_em, CURRENT_TIMESTAMP) WHEN ? = 1 THEN NULL ELSE arquivado_em END
+      arquivado_em = CASE WHEN ? = 0 THEN COALESCE(arquivado_em, CURRENT_TIMESTAMP) WHEN ? = 1 THEN NULL ELSE arquivado_em END,
+      visivel_no_historico = CASE WHEN ativo = 1 OR ? = 1 THEN 0 ELSE visivel_no_historico END
     WHERE id = ? AND ano = ? AND ativo = ? AND arquivado_em IS ? AND destituido_em IS ?
       AND ${condicaoVagaRepresentante} RETURNING *`,
     )
@@ -549,6 +558,8 @@ export async function atualizarRepresentante(idRecebido: unknown, valor: unknown
       ...valoresRepresentante(dados),
       binario(dados.ativo),
       binario(reativando),
+      // arquivar ou reabrir à mão tira o mandato da consulta por ano
+      binario(dados.ativo || arquivar),
       id,
       anoDoPortal(),
       binario(existente.ativo),
@@ -571,7 +582,7 @@ export async function destituirRepresentante(idRecebido: unknown, valor: unknown
   const linha = await getD1()
     .prepare(
       `UPDATE representantes
-    SET inicio_mandato = ?, fim_mandato = ?, ativo = 0, publicado = 0,
+    SET inicio_mandato = ?, fim_mandato = ?, ativo = 0, publicado = 0, visivel_no_historico = 0,
       destituido_em = CURRENT_TIMESTAMP, arquivado_em = CURRENT_TIMESTAMP, atualizado_em = CURRENT_TIMESTAMP
     WHERE id = ? AND ano = ? AND ativo = 1 AND destituido_em IS NULL RETURNING *`,
     )
@@ -592,12 +603,35 @@ export async function arquivarRepresentante(idRecebido: unknown) {
   exigirAnoDoMandato((await obterRepresentante(id, true)) as RepresentanteAdministrativo);
   await getD1()
     .prepare(
-      `UPDATE representantes SET ativo = 0, publicado = 0,
+      `UPDATE representantes SET ativo = 0, publicado = 0, visivel_no_historico = 0,
     arquivado_em = COALESCE(arquivado_em, CURRENT_TIMESTAMP), atualizado_em = CURRENT_TIMESTAMP WHERE id = ? AND ano = ?`,
     )
     .bind(id, anoDoPortal())
     .run();
   return { arquivado: true, id };
+}
+
+// retira ou devolve um mandato antigo sem apagar nem alterar o registro
+export async function alterarConsultaRepresentante(idRecebido: unknown, visivel: unknown) {
+  const id = idPositivo(idRecebido, "representante");
+  if (typeof visivel !== "boolean")
+    throw new ErroEventos("Informe se o registro deve aparecer na consulta pública.");
+  const item = (await obterRepresentante(id, true)) as RepresentanteAdministrativo;
+  if (item.ano >= anoDoPortal())
+    throw new ErroEventos("Esta opção vale só para os anos encerrados.", 409);
+  if (visivel && (!item.jaPublicado || item.destituidoEm))
+    throw new ErroEventos("Este mandato não pode entrar na consulta pública.", 409);
+  const linha = await getD1()
+    .prepare(
+      `UPDATE representantes SET visivel_no_historico = ? WHERE id = ? AND (? = 0 OR EXISTS (
+        SELECT 1 FROM turmas_atividades t WHERE t.id = turma_atividade_id
+          AND t.ano = representantes.ano AND ${condicaoTurmaAnterior()})) RETURNING *`,
+    )
+    .bind(binario(visivel), id, binario(visivel))
+    .first<Linha>();
+  if (!linha)
+    throw new ErroEventos("Devolva primeiro a turma deste mandato à consulta pública.", 409);
+  return formatarRepresentante(linha, true);
 }
 
 export async function excluirRascunhoRepresentante(idRecebido: unknown) {
@@ -749,6 +783,22 @@ function ordenarPeloNomeMostrado(
   });
 }
 
+function formatarRepresentanteAnterior(linha: Linha): RepresentanteAnterior {
+  const { ano, nomeExibicao, nivelEnsino, serie, turma, turno, funcao, inicioMandato, fimMandato } =
+    formatarRepresentante(linha, false);
+  return {
+    ano,
+    nomeExibicao,
+    nivelEnsino,
+    serie,
+    turma,
+    turno,
+    funcao,
+    inicioMandato,
+    fimMandato,
+  };
+}
+
 function formatarRepresentante(linha: Linha, todos: boolean, detalhe = false) {
   const publico: RepresentantePublico = {
     ano: numero(linha.ano),
@@ -787,6 +837,7 @@ function formatarRepresentante(linha: Linha, todos: boolean, detalhe = false) {
     destituidoEm: nuloString(linha.destituido_em),
     ativo: bool(linha.ativo),
     jaPublicado: bool(linha.ja_publicado) || bool(linha.publicado),
+    visivelNoHistorico: bool(linha.visivel_no_historico),
     publicado: bool(linha.publicado),
     arquivadoEm: nuloString(linha.arquivado_em),
     criadoEm: string(linha.criado_em),

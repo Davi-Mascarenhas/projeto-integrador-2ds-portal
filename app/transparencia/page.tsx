@@ -64,7 +64,10 @@ export default function PaginaTransparencia() {
           <article>
             <span>03</span>
             <h3>Histórico preservado</h3>
-            <p>A gestão guarda os lançamentos dos exercícios encerrados no histórico do painel.</p>
+            <p>
+              Os lançamentos dos anos anteriores continuam abertos para consulta e não podem ser
+              alterados.
+            </p>
           </article>
           <article>
             <span>04</span>

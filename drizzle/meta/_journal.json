@@ -176,6 +176,13 @@
       "when": 1798500355611,
       "tag": "0024_indice_tipo_publicado",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "6",
+      "when": 1798522938931,
+      "tag": "0025_consulta_anos_anteriores",
+      "breakpoints": true
     }
   ]
 }

@@ -645,3 +645,97 @@ test("a ordem pública dos representantes não revela o sobrenome", () =>
         assert.deepEqual(await listar(filtros, true), [zanin, sa, silva, sousa], ordenar);
       }
   }));
+
+test("os representantes de anos anteriores aparecem só com o nome público", async () => {
+  const dezembro = "2026-12-27T12:00:00-03:00";
+  const portal = await comRelogio(dezembro, () => abrirPortalMemoria());
+  try {
+    const { chamar } = portal;
+    const visitar = async (caminho) => (await chamar(caminho, { jar: new Map() })).text();
+    const criar = async (rota, corpo) =>
+      (await (await chamar(rota, { method: "POST", corpo, esperado: 201 })).json()).item;
+    let primeiro;
+    await comRelogio(dezembro, async () => {
+      for (const [nome, nomeExibicao, sala, funcao] of [
+        ["Ana Clara Zanetti", "", "2A", "titular"],
+        ["Ana Luiza Abreu", "Ana Luiza Abreu", "2A", "vice"],
+        ["Bruno Moraes", "Bru", "2B", "titular"],
+      ]) {
+        const { turmas } = JSON.parse(await visitar("/api/mapa"));
+        const registro =
+          turmas.find((item) => item.nome === sala) ||
+          (await criar("/api/mapa", { entidade: "turmas", dados: turma(sala) }));
+        const item = await criar("/api/representantes", {
+          dados: pessoa(registro.id, {
+            nome,
+            nomeExibicao,
+            funcao,
+            inicioMandato: "2026-02-01",
+            contatos: [{ tipo: "email", valor: "contato.ficticio@example.com" }],
+            contatosPublicos: true,
+            observacaoPublica: "Observação do mandato",
+            observacaoInterna: "Anotação reservada",
+          }),
+        });
+        primeiro ??= item;
+      }
+    });
+    await comRelogio("2027-01-02T12:00:00-03:00", async () => {
+      const lista = async (filtros = "") =>
+        JSON.parse(await visitar(`/api/representantes?ano=2026${filtros}`));
+      const { itens, paginacao } = await lista();
+      assert.equal(paginacao.total, 3);
+      assert.deepEqual(itens[0], {
+        ano: 2026,
+        nomeExibicao: "Ana Z.",
+        nivelEnsino: "medio",
+        serie: "2",
+        turma: "2A",
+        turno: "manha",
+        funcao: "titular",
+        inicioMandato: "2026-02-01",
+        fimMandato: "",
+      });
+      const campos = Object.keys(itens[0]);
+      for (const item of itens) assert.deepEqual(Object.keys(item), campos);
+      // nenhum filtro ou ordem devolve ou confirma o nome completo
+      const secreto = /Clara|Zanetti|Luiza|Abreu|Moraes|Bruno|example|reservada|Observação/i;
+      for (const filtros of [
+        "",
+        "&busca=ana",
+        "&ordenar=nome",
+        "&ordenar=nome&direcao=desc",
+        "&ordenar=turno",
+        "&turma=2A",
+        "&funcao=titular",
+        "&limite=1&pagina=2",
+        "&arquivado=1",
+      ])
+        assert.doesNotMatch(JSON.stringify(await lista(filtros)), secreto, filtros);
+      const inexistente = await lista("&busca=Inexistente");
+      for (const busca of ["Zanetti", "Ana Clara", "Moraes", "Bruno", "reservada", "example"])
+        assert.deepEqual(await lista(`&busca=${encodeURIComponent(busca)}`), inexistente, busca);
+      assert.equal((await lista("&busca=bru")).itens.length, 1);
+      // o empate segue o cadastro e não o sobrenome
+      const nomes = async (filtros) =>
+        (await lista(filtros)).itens.map((item) => item.nomeExibicao);
+      assert.deepEqual(await nomes("&ordenar=nome"), ["Ana A.", "Ana Z.", "Bru"]);
+      assert.deepEqual(await nomes(""), ["Ana Z.", "Ana A.", "Bru"]);
+      const recusa = await chamar(`/api/representantes/${primeiro.id}`, {
+        jar: new Map(),
+        esperado: 404,
+      });
+      assert.doesNotMatch(await recusa.text(), secreto);
+      const falha = await chamar("/api/representantes?ano=2026&turmaId=abc", {
+        jar: new Map(),
+        esperado: 400,
+      });
+      assert.doesNotMatch(await falha.text(), secreto);
+      for (const pagina of ["/representantes", "/representantes?tabela=1&ano=2026"])
+        assert.doesNotMatch(await visitar(pagina), secreto);
+      await chamar("/api/representantes?todos=1&ano=2026", { jar: new Map(), esperado: 401 });
+    });
+  } finally {
+    await portal.fechar();
+  }
+});

@@ -220,11 +220,35 @@ async function testarViradaDoAno(cookie) {
   );
   const publicada = async (chave) =>
     (await obterMapaPublico(chave)).turmas.some((turma) => turma.id === item.id);
+  const { item: movimento } = await requisicaoDominio(
+    cookie,
+    "/api/conteudo",
+    "POST",
+    {
+      tipo: "movimentos",
+      dados: {
+        data: `${ano}-01-02`,
+        tipo: "entrada",
+        descricao: "Lançamento da virada",
+        categoria: "Teste",
+        valor: 10,
+        comprovanteUrl: "",
+      },
+    },
+    201,
+  );
+  const consulta = "/api/conteudo?tipo=movimentos";
+  const abreNaConsulta = async (filtro = "") =>
+    (await requisicaoPublica(consulta + filtro)).itens.some(({ id }) => id === movimento.id);
 
   await acertarServidor(`${ano}-12-31T23:59:00-03:00`);
   assert.equal(await publicada("antes da virada"), true);
+  assert.equal(await abreNaConsulta(), true);
   await acertarServidor(`${ano + 1}-01-01T00:01:00-03:00`);
   assert.equal(await publicada("depois da virada"), false);
+  // o exercício encerrado sai da abertura e continua aberto pelo ano
+  assert.equal(await abreNaConsulta(), false);
+  assert.equal(await abreNaConsulta(`&ano=${ano}`), true);
   console.log(`Virada de ${ano} para ${ano + 1} no horário do Paraná: OK`);
 }
 
@@ -2441,10 +2465,10 @@ async function testarPublicacoes2027(cookie) {
         (item) => item.id === movimento.id,
       ),
     );
-    assert.equal(
-      (await requisicaoPublica(`/api/conteudo?tipo=movimentos&ano=${anoAtual - 1}`)).itens
-        .length,
-      0,
+    // a carga de exemplo e os testes nunca usam 1999
+    assert.deepEqual(
+      (await requisicaoPublica("/api/conteudo?tipo=movimentos&ano=1999")).itens,
+      [],
     );
     await requisicaoDominio(
       cookie,

@@ -1,11 +1,15 @@
 import { garantirBanco } from "../../../db/inicializar";
+import { anosComRegistros } from "../../conteudo/consulta-publica";
+import { anoDoPortal } from "../../conteudo/periodos";
 import {
+  alterarConsultaTurma,
   atualizarRegistroMapa,
   criarRegistroMapa,
   excluirRegistroMapa,
   exportarDadosMapa,
   importarDadosMapa,
   obterDadosMapa,
+  obterMapaAnterior,
   obterHistoricoTurma,
   fotosParaConferir,
   type SecaoMapa,
@@ -35,6 +39,11 @@ export async function GET(request: Request) {
       if (resposta) return resposta;
       return respostaJson(await obterHistoricoTurma(parametros.get("historico")), 200, true);
     }
+    if (!todos && !exportar && parametros.get("anos") === "1")
+      return respostaJson({ anos: await anosComRegistros("turmas") }, 200, true);
+    const anoPedido = todos || exportar ? "" : parametros.get("ano");
+    if (anoPedido && !/^(19|20|21)\d{2}$/.test(anoPedido))
+      throw new ErroMapa("Informe um ano válido.");
     let secaoPermitida: SecaoMapa | null = null;
     // exige administrador para dados privados ou exportação
     if (todos || exportar) {
@@ -60,13 +69,19 @@ export async function GET(request: Request) {
     // exporta a cópia completa quando solicitado
     if (exportar) return respostaJson(await exportarDadosMapa(), 200, true);
     // busca os dados com os filtros recebidos
-    const dados = await obterDadosMapa({
-      todos,
+    const filtros = {
       busca: parametros.get("busca")?.slice(0, 120),
       turno: turnoRecebido,
       tipo: parametros.get("tipo")?.slice(0, 80),
-      secao: secaoPermitida,
-    });
+    };
+    // o ano em andamento continua com a resposta de sempre
+    if (anoPedido && Number(anoPedido) !== anoDoPortal())
+      return respostaJson(
+        dadosPublicos(await obterMapaAnterior(Number(anoPedido), filtros)),
+        200,
+        true,
+      );
+    const dados = await obterDadosMapa({ ...filtros, todos, secao: secaoPermitida });
     // esconde os campos internos da resposta pública
     return respostaJson(todos ? dados : dadosPublicos(dados), 200, todos);
   } catch (erro) {
@@ -101,6 +116,13 @@ export async function PUT(request: Request) {
   try {
     const { bloqueio, comando } = await prepararEscrita(request);
     if (bloqueio) return bloqueio;
+    if (comando.acao === "consulta_publica") {
+      const { resposta } = await exigirAdministradorApi("geral");
+      if (resposta) return resposta;
+      return Response.json({
+        item: await alterarConsultaTurma(comando.id, comando.corpo.visivel),
+      });
+    }
     // atualiza o registro na entidade informada
     const entidade = validarEntidade(comando.entidade);
     const item = await atualizarRegistroMapa(entidade, comando.id, comando.corpo.dados);

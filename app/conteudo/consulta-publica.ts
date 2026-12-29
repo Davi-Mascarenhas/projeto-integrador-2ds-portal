@@ -1,5 +1,11 @@
 import { getD1 } from "../../db";
 import { garantirBanco } from "../../db/inicializar";
+import {
+  condicaoRepresentanteAnterior,
+  condicaoRepresentantePublicado,
+  condicaoTurmaAnterior,
+  condicaoTurmaPublicada,
+} from "../mapa/turmas-publicadas";
 import { anoDoRegistro, tiposComAno } from "./ciclos";
 import { gestaoAgendada, tiposDaGestao } from "./gestao-anual";
 import { escolherDestaques, filtrarNoticias, noticiasNaAbertura } from "./noticias-publicas";
@@ -153,10 +159,10 @@ export async function lerRegistrosPublicos(tipo: TipoConteudo, ano?: number | "t
   await garantirBanco();
   const atual = anoDoPortal();
   let periodo = ano ?? (tiposComAno.includes(tipo) ? atual : "todos");
-  // limita a transparência pública ao exercício atual
+  // a transparência abre um exercício por vez e não adianta os próximos
   if (tipo === "movimentos") {
     if (periodo === "todos") periodo = atual;
-    if (periodo !== atual) return [];
+    if (periodo > atual) return [];
   }
   const filtroAno = periodo === "todos" ? "" : ` AND ${colunaDoAno(tipo)} = ?`;
   const resultado = await getD1()
@@ -206,6 +212,29 @@ export async function ultimoAnoPublicado(tipo: TipoConteudo): Promise<number | n
     .bind(tipo, anoDoPortal())
     .first<{ ano: number | null }>();
   return linha?.ano ?? null;
+}
+
+// reúne só os anos em que o público encontra alguma coisa
+export async function anosComRegistros(
+  area: "movimentos" | "turmas" | "representantes",
+): Promise<number[]> {
+  await garantirBanco();
+  const atual = anoDoPortal();
+  const consultas = {
+    movimentos: `SELECT CAST(${colunaDoAno("movimentos")} AS INTEGER) AS ano FROM conteudos
+      WHERE tipo = 'movimentos' AND publicado = 1`,
+    turmas: `SELECT t.ano FROM turmas_atividades t
+      WHERE (${condicaoTurmaPublicada()}) OR (${condicaoTurmaAnterior()})`,
+    representantes: `SELECT r.ano FROM representantes r
+      WHERE (${condicaoRepresentantePublicado()}) OR (${condicaoRepresentanteAnterior()})`,
+  };
+  const { results } = await getD1()
+    .prepare(
+      `SELECT DISTINCT ano FROM (${consultas[area]}) WHERE ano BETWEEN 1900 AND ? ORDER BY ano DESC`,
+    )
+    .bind(atual)
+    .all<{ ano: number }>();
+  return results.map((linha) => linha.ano);
 }
 
 // null avisa à página que a leitura falhou

@@ -800,6 +800,19 @@ async function importarInterfaceMapa(sufixo) {
       'from "../lib/requisicao"',
       `from "${pathToFileURL(path.join(raiz, "app/lib/requisicao.ts")).href}"`,
     )
+    .replace(
+      'from "../conteudo/periodos"',
+      `from "${pathToFileURL(path.join(raiz, "app/conteudo/periodos.ts")).href}"`,
+    )
+    .replace(
+      'from "../eventos/useConsultaPublica"',
+      `from "${pathToFileURL(path.join(raiz, "app/eventos/useConsultaPublica.ts")).href}"`,
+    )
+    // o seletor de ano fica fora dos cartões conferidos aqui
+    .replace(
+      'import { SeletorAnoConsulta } from "./SeletorAno";',
+      "const SeletorAnoConsulta = null;",
+    )
     .replace("function BuscaTurma(", "export function BuscaTurma(")
     .replace("function CartaoResultadoTurma(", "export function CartaoResultadoTurma(")
     .replace("function CartaoResultadoLocal(", "export function CartaoResultadoLocal(");

@@ -7033,6 +7033,12 @@ html:has(#topo.texto-maior) {
 }
 
 /* formulário de busca mapa */
+/* alinha o ano e o aviso com os campos da busca */
+.cartao-busca-mapa > .periodo-recolhido,
+.cartao-busca-mapa > .erro-lista {
+  margin: 1rem clamp(1rem, 3vw, 1.75rem) 0;
+}
+
 .formulario-busca-mapa {
   padding: 27px 29px 29px;
 }

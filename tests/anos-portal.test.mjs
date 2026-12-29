@@ -876,3 +876,577 @@ test("a virada não apaga registros e guarda turmas e representantes no painel",
     assert.ok((await mandatos.json()).itens.some((item) => item.turmaAtividadeId === turma.id));
   });
 });
+
+const turmaDe = (nome, outros = {}) => ({
+  entidade: "turmas",
+  dados: {
+    nome,
+    ano: 2026,
+    serie: "3",
+    turma: "Z",
+    nivelEnsino: "medio",
+    tipo: "aula_regular",
+    turno: "manha",
+    ativo: true,
+    publicado: true,
+    ...outros,
+  },
+});
+const salaDe = (nome) => ({
+  entidade: "locais",
+  dados: { nome, tipo: "sala_aula", ala: "Par", ativo: true, publicado: true },
+});
+const mandatoDe = (nome, turma, outros = {}) => ({
+  dados: {
+    nome,
+    turmaAtividadeId: turma.id,
+    turma: turma.nome,
+    turno: turma.turno,
+    nivelEnsino: "medio",
+    serie: "3",
+    funcao: "titular",
+    ativo: true,
+    contatos: [{ tipo: "email", valor: "contato.ficticio@example.com" }],
+    contatosPublicos: true,
+    observacaoInterna: "Anotação reservada",
+    ...outros,
+  },
+});
+const lancamentoDe = (descricao, data, valor, tipo = "entrada", comprovanteUrl = "") => ({
+  tipo: "movimentos",
+  publicado: true,
+  dados: { descricao, data, tipo, categoria: "Teste", valor, comprovanteUrl },
+});
+const anosDe = {
+  movimentos: "/api/conteudo?tipo=movimentos&anos=1",
+  turmas: "/api/mapa?anos=1",
+  representantes: "/api/representantes?anos=1",
+};
+
+// a virada diária também encerra os mandatos que vencem no meio do ano
+test("o histórico público guarda só o que estava no ar quando o ano terminou", async (t) => {
+  const { criar, chamar, entrar, json, sqlite } = await abrirVirada(t);
+  const nomes = async (ano) =>
+    (await json(`/api/representantes?ano=${ano}`)).itens.map((item) => item.nomeExibicao).sort();
+  const turmas = {};
+  // o banco do teste abre em dezembro e aqui a história começa em agosto
+  sqlite.exec("DELETE FROM cargas_iniciais WHERE chave = 'virada-diaria'");
+  await comRelogio("2026-08-10T12:00:00-03:00", async () => {
+    await entrar();
+    const sala = await criar("/api/mapa", salaDe("Sala da virada"));
+    turmas.publicada = await criar("/api/mapa", turmaDe("3Z", { salaId: sala.id }));
+    turmas.rascunho = await criar("/api/mapa", turmaDe("3Y", { publicado: false }));
+    turmas.encerrada = await criar("/api/mapa", turmaDe("3X", { salaId: sala.id, turno: "tarde" }));
+    turmas.oculta = await criar("/api/mapa", turmaDe("3W"));
+    await criar(
+      "/api/representantes",
+      mandatoDe("Vera Vencida Souza", turmas.publicada, {
+        inicioMandato: "2026-02-01",
+        fimMandato: "2026-08-20",
+      }),
+    );
+    await criar(
+      "/api/representantes",
+      mandatoDe("Tito Teste", turmas.publicada, { funcao: "vice" }),
+    );
+    const destituido = await criar(
+      "/api/representantes",
+      mandatoDe("Dario Destituído", turmas.publicada, { funcao: "suplente" }),
+    );
+    await chamar("/api/representantes", {
+      method: "PUT",
+      corpo: {
+        id: destituido.id,
+        acao: "destituir",
+        confirmado: true,
+        dados: { inicioMandato: "2026-02-01", fimMandato: "2026-08-10" },
+      },
+    });
+    const retirado = await criar(
+      "/api/representantes",
+      mandatoDe("Rute Retirada", turmas.publicada, { funcao: "outra" }),
+    );
+    await chamar(`/api/representantes?id=${retirado.id}`, { method: "DELETE" });
+    await criar("/api/representantes", mandatoDe("Alba Arquivada", turmas.encerrada));
+    await criar(
+      "/api/representantes",
+      mandatoDe("Vito Vencido", turmas.encerrada, {
+        funcao: "vice",
+        inicioMandato: "2026-02-01",
+        fimMandato: "2026-08-20",
+      }),
+    );
+    await criar("/api/representantes", mandatoDe("Olga Oculta", turmas.oculta));
+  });
+  await comRelogio("2026-08-25T12:00:00-03:00", async () => {
+    await entrar();
+    // o mandato vencido sai da consulta atual e ainda não é de um ano anterior
+    assert.deepEqual(await nomes(2026), ["Alba A.", "Olga O.", "Tito T."]);
+    for (const [turma, dados] of [
+      [turmas.encerrada, { ativo: false }],
+      [turmas.oculta, { publicado: false }],
+    ])
+      await chamar("/api/mapa", {
+        method: "PUT",
+        corpo: { entidade: "turmas", id: turma.id, dados },
+      });
+  });
+  for (const instante of [anoNovo, janeiro, marco])
+    await comRelogio(instante, async () => {
+      assert.deepEqual(await nomes(2026), ["Tito T.", "Vera S."], instante);
+      assert.deepEqual(await nomes(2027), []);
+      const mapa = await json("/api/mapa?ano=2026");
+      const ficticias = mapa.turmas.filter((item) => /^3[W-Z]$/.test(item.nome));
+      assert.deepEqual(
+        ficticias.map((item) => item.nome),
+        ["3Z"],
+      );
+    });
+  // a situação de cada registro não muda com novas visitas
+  const marcas = sqlite
+    .prepare("SELECT nome, visivel_no_historico AS marca FROM representantes ORDER BY nome")
+    .all()
+    .map((item) => [item.nome, item.marca]);
+  assert.deepEqual(marcas, [
+    ["Alba Arquivada", 0],
+    ["Dario Destituído", 0],
+    ["Olga Oculta", 0],
+    ["Rute Retirada", 0],
+    ["Tito Teste", 1],
+    ["Vera Vencida Souza", 1],
+    ["Vito Vencido", 1],
+  ]);
+});
+
+test("repetir a virada ou abrir duas instâncias juntas não apaga a marca do histórico", async (t) => {
+  const { criar, d1, sqlite } = await abrirVirada(t);
+  await comRelogio(dezembro, async () => {
+    const sala = await criar("/api/mapa", salaDe("Sala da virada"));
+    const turma = await criar("/api/mapa", turmaDe("3Z", { salaId: sala.id }));
+    await criar("/api/representantes", mandatoDe("Tito Teste", turma));
+  });
+  const marcas = () =>
+    ["turmas_atividades", "ensalamentos", "representantes"].map(
+      (tabela) =>
+        sqlite
+          .prepare(
+            `SELECT COUNT(*) total, SUM(visivel_no_historico) marcadas FROM ${tabela} WHERE ativo = 0`,
+          )
+          .get().marcadas,
+    );
+  const totais = ["turmas_atividades", "ensalamentos", "representantes"].map(
+    (tabela) =>
+      sqlite.prepare(`SELECT COUNT(*) total FROM ${tabela} WHERE publicado = 1`).get().total,
+  );
+  const virar = (dia) => arquivarCiclosEscolares(Number(dia.slice(0, 4)), d1, dia);
+  await Promise.all([virar("2027-01-01"), virar("2027-01-01")]);
+  assert.deepEqual(marcas(), totais);
+  // uma instância atrasada e os dias seguintes encontram tudo pronto
+  for (const dia of ["2026-12-31", "2027-01-01", "2027-01-02", "2028-01-01"]) {
+    await virar(dia);
+    assert.deepEqual(marcas(), totais, dia);
+  }
+});
+
+test("a Transparência abre os anos anteriores com o total e os comprovantes publicados", async (t) => {
+  const { criar, chamar, entrar, html, json } = await abrirVirada(t);
+  const publico = () => ({ jar: new Map() });
+  const enviar = async (nome) => {
+    const formulario = new FormData();
+    formulario.set("arquivo", new File(["Comprovante fictício"], nome, { type: "text/plain" }));
+    const resposta = await chamar("/api/arquivos", {
+      method: "POST",
+      arquivo: formulario,
+      esperado: 201,
+    });
+    return (await resposta.json()).url;
+  };
+  const urls = {};
+  let publicado;
+  await comRelogio(dezembro, async () => {
+    urls.publicado = await enviar("publicado.txt");
+    urls.oculto = await enviar("oculto.txt");
+    urls.compartilhado = await enviar("compartilhado.txt");
+    publicado = await criar(
+      "/api/conteudo",
+      lancamentoDe("Rifa fictícia", "2026-03-02", 120.5, "entrada", urls.publicado),
+    );
+    await criar(
+      "/api/conteudo",
+      lancamentoDe("Material fictício", "2026-05-02", 20.25, "saida", urls.compartilhado),
+    );
+    for (const url of [urls.oculto, urls.compartilhado])
+      await criar("/api/conteudo", {
+        ...lancamentoDe("Lançamento reservado", "2026-06-02", 999, "saida", url),
+        publicado: false,
+      });
+    const retirado = await criar("/api/conteudo", lancamentoDe("Fora do ar", "2026-07-02", 50));
+    await chamar("/api/conteudo", { method: "PUT", corpo: { id: retirado.id, acao: "arquivar" } });
+    assert.deepEqual((await json(anosDe.movimentos)).anos, [2026]);
+  });
+  for (const instante of [anoNovo, janeiro, marco])
+    await comRelogio(instante, async () => {
+      const rota = "/api/conteudo?tipo=movimentos";
+      assert.deepEqual((await json(anosDe.movimentos)).anos, [2026]);
+      const { itens } = await json(`${rota}&ano=2026`);
+      assert.deepEqual(itens.map((item) => item.titulo).sort(), [
+        "Material fictício",
+        "Rifa fictícia",
+      ]);
+      const total = (tipo) =>
+        itens
+          .filter(({ dados }) => dados.tipo === tipo)
+          .reduce((soma, { dados }) => soma + dados.valor, 0);
+      assert.deepEqual([total("entrada"), total("saida")], [120.5, 20.25]);
+      // sem escolher o ano a página continua no exercício atual
+      for (const consulta of [rota, `${rota}&ano=todos`, `${rota}&ano=2027`, `${rota}&ano=2025`])
+        assert.deepEqual((await json(consulta)).itens, [], consulta);
+      await chamar(urls.publicado, publico());
+      await chamar(urls.compartilhado, publico());
+      await chamar(urls.oculto, { ...publico(), esperado: 401 });
+      assert.match(await html("/transparencia"), /Ano: <strong>2027</);
+    });
+  await comRelogio(janeiro, async () => {
+    await entrar();
+    const alterado = { ...lancamentoDe("Rifa alterada", "2027-01-02", 1), id: publicado.id };
+    await chamar("/api/conteudo", { method: "PUT", corpo: alterado, esperado: 409 });
+    await chamar("/api/conteudo", {
+      method: "PUT",
+      corpo: { id: publicado.id, acao: "arquivar" },
+      esperado: 409,
+    });
+    await chamar(`/api/conteudo?id=${publicado.id}`, { method: "DELETE", esperado: 409 });
+    for (const url of Object.values(urls)) {
+      const recusa = await chamar(url, { method: "DELETE", esperado: 409 });
+      assert.match((await recusa.json()).erro, /histórico da Transparência/);
+    }
+  });
+});
+
+test("o mapa mostra as turmas e as salas do ano escolhido sem ocupar as salas atuais", async (t) => {
+  const { criar, chamar, entrar, json, html } = await abrirVirada(t);
+  let sala, reservada, antiga;
+  await comRelogio(dezembro, async () => {
+    sala = await criar("/api/mapa", salaDe("Sala compartilhada"));
+    reservada = await criar("/api/mapa", salaDe("Sala reservada"));
+    antiga = await criar("/api/mapa", turmaDe("3Z", { salaId: sala.id }));
+    await criar("/api/mapa", turmaDe("3V", { salaId: reservada.id }));
+    // o mapa atual continua igual sem o ano e com o ano em andamento
+    const atual = await json("/api/mapa");
+    assert.ok(atual.turmas.some((item) => item.id === antiga.id));
+    assert.deepEqual(await json("/api/mapa?ano=2026"), atual);
+    assert.deepEqual((await json(anosDe.turmas)).anos, [2026]);
+  });
+  await comRelogio(janeiro, async () => {
+    await entrar();
+    assert.deepEqual((await json(anosDe.turmas)).anos, [2026]);
+    const nova = await criar("/api/mapa", turmaDe("3Z", { ano: 2027, salaId: sala.id }));
+    await chamar("/api/mapa", {
+      method: "PUT",
+      corpo: { entidade: "locais", id: reservada.id, dados: { publicado: false } },
+    });
+    assert.deepEqual((await json(anosDe.turmas)).anos, [2027, 2026]);
+    const atual = await json("/api/mapa");
+    assert.deepEqual(
+      atual.ensalamentos
+        .filter((item) => item.localId === sala.id)
+        .map((item) => item.turmaAtividadeId),
+      [nova.id],
+    );
+    const resposta = await chamar("/api/mapa?ano=2026", { jar: new Map() });
+    assert.match(resposta.headers.get("cache-control"), /no-store/);
+    const anterior = await resposta.json();
+    assert.ok(anterior.turmas.every((item) => item.ano === 2026));
+    assert.deepEqual(
+      anterior.ensalamentos
+        .filter((item) => item.turmaAtividadeId === antiga.id)
+        .map((item) => item.localId),
+      [sala.id],
+    );
+    // a sala que saiu do público não volta pela consulta antiga
+    assert.ok(anterior.turmas.some((item) => item.nome === "3V"));
+    assert.doesNotMatch(JSON.stringify(anterior), /Sala reservada/);
+    assert.ok(!anterior.ensalamentos.some((item) => item.localId === reservada.id));
+    for (const item of [...anterior.turmas, ...anterior.ensalamentos])
+      for (const campo of ["ativo", "publicado", "jaPublicado", "visivelNoHistorico", "criadoEm"])
+        assert.equal(campo in item, false, campo);
+    assert.match(await html("/mapa-do-colegio"), /<main/);
+  });
+});
+
+test("o ano pedido é conferido no servidor e não revela rascunhos", async (t) => {
+  const { criar, chamar, json } = await abrirVirada(t);
+  await comRelogio(dezembro, async () => {
+    await criar("/api/mapa", turmaDe("Turma do futuro", { ano: 2027 }));
+    await criar("/api/mapa", turmaDe("Turma em rascunho", { publicado: false }));
+    await criar("/api/conteudo", {
+      ...lancamentoDe("Lançamento em rascunho", "2026-03-02", 10),
+      publicado: false,
+    });
+    assert.deepEqual((await json(anosDe.movimentos)).anos, []);
+    assert.deepEqual((await json(anosDe.representantes)).anos, []);
+    assert.deepEqual((await json(anosDe.turmas)).anos, [2026]);
+  });
+  for (const instante of [dezembro, janeiro])
+    await comRelogio(instante, async () => {
+      const atual = anoDoPortal();
+      for (const ano of ["1999", "2025", String(atual + 1), "2199"]) {
+        const mapa = await json(`/api/mapa?ano=${ano}`);
+        assert.deepEqual([mapa.turmas, mapa.ensalamentos, mapa.locais], [[], [], []], ano);
+        assert.deepEqual((await json(`/api/representantes?ano=${ano}`)).itens, []);
+        assert.deepEqual((await json(`/api/conteudo?tipo=movimentos&ano=${ano}`)).itens, []);
+      }
+      for (const ano of ["abc", "20266", "-1", "2026.5", "todos", "2026%27%20OR%201=1"]) {
+        const recusa = await chamar(`/api/mapa?ano=${ano}`, { jar: new Map(), esperado: 400 });
+        assert.deepEqual(await recusa.json(), { erro: "Informe um ano válido." });
+        assert.deepEqual((await json(`/api/representantes?ano=${ano}`)).itens, [], ano);
+      }
+      // repetir o parâmetro usa o primeiro como nas outras consultas
+      assert.deepEqual((await json("/api/mapa?ano=2025&ano=2026")).turmas, []);
+      assert.deepEqual((await json("/api/representantes?ano=2025&ano=2026")).itens, []);
+      for (const rota of [
+        ...Object.values(anosDe),
+        "/api/mapa?ano=2026",
+        "/api/representantes?ano=2026",
+        "/api/conteudo?tipo=movimentos&ano=2026",
+      ])
+        assert.doesNotMatch(JSON.stringify(await json(rota)), /rascunho|futuro/, rota);
+    });
+});
+
+test("só a Administração geral retira um registro antigo da consulta e o devolve", async (t) => {
+  const { criar, chamar, entrar, json, sqlite, senhaAdmin } = await abrirVirada(t);
+  let turma, mandato, destituido;
+  await comRelogio(dezembro, async () => {
+    const sala = await criar("/api/mapa", salaDe("Sala da consulta"));
+    turma = await criar("/api/mapa", turmaDe("3Z", { salaId: sala.id }));
+    mandato = await criar("/api/representantes", mandatoDe("Tito Teste", turma));
+    destituido = await criar(
+      "/api/representantes",
+      mandatoDe("Dario Destituído", turma, { funcao: "vice" }),
+    );
+    await chamar("/api/representantes", {
+      method: "PUT",
+      corpo: {
+        id: destituido.id,
+        acao: "destituir",
+        confirmado: true,
+        dados: { inicioMandato: "2026-02-01", fimMandato: "2026-12-20" },
+      },
+    });
+    // o ano em andamento continua com as opções de sempre
+    await chamar("/api/mapa", {
+      method: "PUT",
+      corpo: { acao: "consulta_publica", id: turma.id, visivel: false },
+      esperado: 409,
+    });
+  });
+  await comRelogio(janeiro, async () => {
+    await entrar();
+    const mudar = (recurso, id, visivel, esperado = 200, jar = undefined) =>
+      chamar(`/api/${recurso}`, {
+        method: "PUT",
+        corpo: { acao: "consulta_publica", id, visivel },
+        esperado,
+        ...(jar && { jar }),
+      });
+    const publicos = async () => {
+      const { turmas, ensalamentos } = await json("/api/mapa?ano=2026");
+      return {
+        turma: turmas.some((item) => item.id === turma.id),
+        sala: ensalamentos.some((item) => item.turmaAtividadeId === turma.id),
+        mandatos: (await json("/api/representantes?ano=2026")).itens.length,
+      };
+    };
+    const total = () =>
+      ["turmas_atividades", "ensalamentos", "representantes"].map(
+        (tabela) => sqlite.prepare(`SELECT COUNT(*) total FROM ${tabela}`).get().total,
+      );
+    const antes = total();
+    assert.deepEqual(await publicos(), { turma: true, sala: true, mandatos: 1 });
+
+    // quem cuida das turmas e dos representantes não muda a consulta antiga
+    const acesso = await chamar("/api/acessos", {
+      method: "POST",
+      corpo: {
+        cargo: "primeiro-secretario",
+        nome: "Secretaria fictícia",
+        login: "secretaria",
+        senhaAtual: senhaAdmin,
+        confirmado: true,
+      },
+      esperado: 201,
+    });
+    const { senha } = await acesso.json();
+    sqlite.prepare("UPDATE acessos_painel SET provisoria = 0 WHERE login = 'secretaria'").run();
+    const secretaria = new Map();
+    await chamar("/api/login", {
+      jar: secretaria,
+      method: "POST",
+      esperado: 303,
+      formulario: { login: "secretaria", senha },
+    });
+    for (const [recurso, id] of [
+      ["mapa", turma.id],
+      ["representantes", mandato.id],
+    ]) {
+      await mudar(recurso, id, false, 403, secretaria);
+      await mudar(recurso, id, false, 401, new Map());
+      await mudar(recurso, id, "false", 400);
+      await mudar(recurso, 999999, false, 404);
+    }
+
+    await mudar("representantes", mandato.id, false);
+    assert.deepEqual(await publicos(), { turma: true, sala: true, mandatos: 0 });
+    await mudar("representantes", mandato.id, true);
+    await mudar("mapa", turma.id, false);
+    assert.deepEqual(await publicos(), { turma: false, sala: false, mandatos: 0 });
+    // o mandato só volta depois da turma
+    await mudar("representantes", mandato.id, true, 409);
+    await mudar("mapa", turma.id, true);
+    assert.deepEqual(await publicos(), { turma: true, sala: true, mandatos: 1 });
+    await mudar("representantes", destituido.id, true, 409);
+    assert.deepEqual(total(), antes);
+
+    const resumos = sqlite
+      .prepare("SELECT resumo FROM acoes_painel ORDER BY id")
+      .all()
+      .map((item) => item.resumo)
+      .filter((resumo) => resumo.includes("consulta pública"));
+    assert.deepEqual(resumos, [
+      "Representante “Tito Teste” de 2026 retirado da consulta pública",
+      "Representante “Tito Teste” de 2026 devolvido à consulta pública",
+      "Turma “3Z” de 2026 retirada da consulta pública",
+      "Turma “3Z” de 2026 devolvida à consulta pública",
+    ]);
+  });
+});
+
+test("uma turma reaproveitada ou reaberta perde a marca do ano anterior", async (t) => {
+  const { criar, chamar, entrar, json, sqlite } = await abrirVirada(t);
+  const turma = await comRelogio(dezembro, () => criar("/api/mapa", turmaDe("3Z")));
+  const alterar = (dados) =>
+    chamar("/api/mapa", { method: "PUT", corpo: { entidade: "turmas", id: turma.id, dados } });
+  await comRelogio(janeiro, async () => {
+    await entrar();
+    await alterar({ ano: 2027, ativo: true, publicado: true });
+    await alterar({ ativo: false });
+  });
+  await comRelogio("2028-01-02T12:00:00-03:00", async () => {
+    assert.ok(!(await json("/api/mapa?ano=2027")).turmas.some((item) => item.id === turma.id));
+    const linha = sqlite
+      .prepare("SELECT ano, visivel_no_historico FROM turmas_atividades WHERE id = ?")
+      .get(turma.id);
+    assert.deepEqual({ ...linha }, { ano: 2027, visivel_no_historico: 0 });
+  });
+});
+
+test("a cópia do mapa e a edição tiram a marca antiga do que mudou e mantêm o resto", async (t) => {
+  const { criar, chamar, entrar, json, sqlite } = await abrirVirada(t);
+  const antigas = ["3P", "3Q", "3R", "3T", "3U", "3V", "3W", "3X", "3Y", "3Z"];
+  const abertas = ["3L", "3M", "3N"];
+  const turmas = {};
+  let nova;
+  await comRelogio(dezembro, async () => {
+    nova = await criar("/api/mapa", salaDe("Sala nova"));
+    for (const nome of antigas) {
+      const sala = await criar("/api/mapa", salaDe(`Sala ${nome}`));
+      turmas[nome] = await criar("/api/mapa", turmaDe(nome, { salaId: sala.id }));
+      await criar("/api/representantes", mandatoDe(`Mandato ${nome}`, turmas[nome]));
+    }
+  });
+  await comRelogio(janeiro, async () => {
+    await entrar();
+    for (const nome of abertas) {
+      turmas[nome] = await criar("/api/mapa", turmaDe(nome, { ano: 2027 }));
+      const periodo = { inicioMandato: "2027-01-01", fimMandato: "2027-01-05" };
+      await criar("/api/representantes", mandatoDe(`Mandato ${nome}`, turmas[nome], periodo));
+    }
+  });
+  const marcasDe = (nome) => {
+    const maior = (tabela) =>
+      sqlite
+        .prepare(
+          `SELECT MAX(visivel_no_historico) AS marca FROM ${tabela} WHERE turma_atividade_id = ?`,
+        )
+        .get(turmas[nome].id).marca;
+    const { marca } = sqlite
+      .prepare("SELECT visivel_no_historico AS marca FROM turmas_atividades WHERE id = ?")
+      .get(turmas[nome].id);
+    return [marca, maior("ensalamentos"), maior("representantes")];
+  };
+  const todasAsMarcas = () =>
+    ["turmas_atividades", "ensalamentos", "representantes"].map((tabela) =>
+      sqlite.prepare(`SELECT id, visivel_no_historico FROM ${tabela} ORDER BY id`).all(),
+    );
+  const importar = (dados) =>
+    chamar("/api/mapa", { method: "POST", corpo: { acao: "importar", confirmar: true, dados } });
+  const alterar = (nome, dados) =>
+    chamar("/api/mapa", {
+      method: "PUT",
+      corpo: { entidade: "turmas", id: turmas[nome].id, dados },
+    });
+  await comRelogio("2027-01-10T12:00:00-03:00", async () => {
+    await entrar();
+    for (const nome of antigas) assert.deepEqual(marcasDe(nome), [1, 1, 1], nome);
+    // o mandato vencido no começo do ano já tem a marca com a turma ainda aberta
+    for (const nome of abertas) assert.deepEqual(marcasDe(nome), [0, null, 1], nome);
+    await alterar("3M", { ativo: false });
+    await alterar("3N", { ativo: false });
+
+    const copia = await (await chamar("/api/mapa?exportar=1")).json();
+    const antes = todasAsMarcas();
+    await importar(copia);
+    assert.deepEqual(todasAsMarcas(), antes);
+
+    const turmaDaCopia = (nome) => copia.turmas.find((item) => item.id === turmas[nome].id);
+    const vinculoDe = (nome) =>
+      copia.ensalamentos.find((item) => item.turmaAtividadeId === turmas[nome].id);
+    const semValidade = { inicioValidade: "", fimValidade: "" };
+    vinculoDe("3Z").localId = nova.id;
+    turmaDaCopia("3Y").turno = vinculoDe("3Y").turno = "tarde";
+    turmaDaCopia("3X").tipo = vinculoDe("3X").tipo = "curso_tecnico";
+    vinculoDe("3W").localId = null;
+    const trocado = vinculoDe("3V");
+    trocado.turmaAtividadeId = turmas["3U"].id;
+    Object.assign(turmaDaCopia("3T"), { ano: 2025, ...semValidade });
+    Object.assign(turmaDaCopia("3R"), { ano: 2027, ativo: true, publicado: true, ...semValidade });
+    Object.assign(turmaDaCopia("3N"), { ativo: true });
+    await importar(copia);
+    for (const nome of ["3Z", "3Y", "3X", "3W"]) assert.deepEqual(marcasDe(nome), [1, 0, 1], nome);
+    assert.equal(
+      sqlite
+        .prepare("SELECT visivel_no_historico AS marca FROM ensalamentos WHERE id = ?")
+        .get(trocado.id).marca,
+      0,
+    );
+    // mudar o ano ou reabrir pela cópia
+    assert.deepEqual(marcasDe("3T"), [0, 0, 0]);
+    assert.deepEqual(marcasDe("3R"), [0, 0, 0]);
+    assert.deepEqual(marcasDe("3N"), [0, null, 0]);
+    // mudar o ano ou reabrir pela edição
+    await alterar("3Q", { ano: 2025 });
+    await alterar("3P", { ano: 2027, ativo: true });
+    await alterar("3M", { ativo: true });
+    assert.deepEqual(marcasDe("3Q"), [0, 0, 0]);
+    assert.deepEqual(marcasDe("3P"), [0, 0, 0]);
+    assert.deepEqual(marcasDe("3M"), [0, null, 0]);
+    // uma edição comum da turma aberta não mexe no mandato vencido
+    await alterar("3L", { curso: "Curso fictício" });
+    assert.deepEqual(marcasDe("3L"), [0, null, 1]);
+
+    // a sala trocada pela cópia não aparece como a usada em 2026
+    const mapa = await json("/api/mapa?ano=2026");
+    assert.ok(!mapa.ensalamentos.some((item) => item.turmaAtividadeId === turmas["3Z"].id));
+    assert.ok(!mapa.locais.some((item) => item.id === nova.id));
+    // voltar ao ano antigo e devolver a turma não traz a sala nem o mandato
+    await alterar("3Q", { ano: 2026 });
+    await chamar("/api/mapa", {
+      method: "PUT",
+      corpo: { acao: "consulta_publica", id: turmas["3Q"].id, visivel: true },
+    });
+    assert.deepEqual(marcasDe("3Q"), [1, 0, 0]);
+    const { itens } = await json("/api/representantes?ano=2026");
+    assert.ok(!itens.some((item) => item.turma === "3Q"));
+  });
+});

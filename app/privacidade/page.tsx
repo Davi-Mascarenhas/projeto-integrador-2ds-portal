@@ -142,8 +142,8 @@ export default function PaginaPrivacidade() {
           </p>
           <p>
             Notícias, atas, fotos e documentos publicados também podem citar ou mostrar pessoas. Os
-            registros da gestão, dos representantes e das reuniões que já foram publicados podem
-            sair do ar, mas continuam arquivados.
+            registros da gestão, dos representantes e das reuniões que já foram publicados continuam
+            arquivados e podem ser consultados por ano, a não ser que a gestão os retire do ar.
           </p>
         </Assunto>
 

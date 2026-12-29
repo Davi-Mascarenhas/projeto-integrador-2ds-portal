@@ -3,7 +3,9 @@
 // consulta o arquivo por ano e permite abrir um registro sem perder a busca
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { anoDoPortal } from "../conteudo/periodos";
-import { AvisoLista } from "./AvisoErro";
+import { textoDoErro } from "../lib/requisicao";
+import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
+import { confirmarNoPainel } from "./confirmacao-painel";
 
 export type ItemArquivoAnual = {
   id: string | number;
@@ -11,6 +13,8 @@ export type ItemArquivoAnual = {
   titulo: string;
   descricao: string;
   observacao?: string;
+  // só vem preenchido quando a pessoa pode mudar a consulta pública
+  publico?: boolean;
 };
 
 export default function ArquivoAnual({
@@ -18,6 +22,8 @@ export default function ArquivoAnual({
   itens,
   fechar,
   detalhar,
+  alternarConsulta,
+  avisoRetirada = "",
   erro = "",
   tentarNovamente,
 }: {
@@ -25,6 +31,8 @@ export default function ArquivoAnual({
   itens: ItemArquivoAnual[];
   fechar: () => void;
   detalhar?: (item: ItemArquivoAnual) => ReactNode;
+  alternarConsulta?: (item: ItemArquivoAnual, visivel: boolean) => Promise<void>;
+  avisoRetirada?: string;
   erro?: string;
   tentarNovamente?: () => void;
 }) {
@@ -37,6 +45,9 @@ export default function ArquivoAnual({
   const [busca, setBusca] = useState("");
   const [pagina, setPagina] = useState(1);
   const [selecionado, setSelecionado] = useState<ItemArquivoAnual | null>(null);
+  const [ocupado, setOcupado] = useState(false);
+  const [falha, setFalha] = useErro();
+  const [aviso, setAviso] = useState("");
   const tituloId = useId();
   const janela = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -49,6 +60,42 @@ export default function ArquivoAnual({
     janela.current.scrollTop = 0;
     janela.current.querySelector("h2")?.focus();
   }, [selecionado]);
+
+  // muda só a consulta pública e deixa o registro guardado no arquivo
+  async function mudarConsulta(item: ItemArquivoAnual) {
+    if (ocupado || !alternarConsulta) return;
+    const visivel = !item.publico;
+    const confirmado = await confirmarNoPainel(
+      visivel ? "Devolver à consulta pública?" : "Retirar da consulta pública?",
+      visivel
+        ? `“${item.titulo}” volta a aparecer para todos na consulta de ${item.ano}.`
+        : [
+            `“${item.titulo}” deixa de aparecer na consulta de ${item.ano}.`,
+            avisoRetirada,
+            "O registro continua no arquivo.",
+          ]
+            .filter(Boolean)
+            .join(" "),
+      visivel ? "Devolver" : "Retirar",
+      "Cancelar",
+    );
+    if (!confirmado) return;
+    setOcupado(true);
+    setFalha("");
+    setAviso("");
+    try {
+      await alternarConsulta(item, visivel);
+      setAviso(
+        visivel
+          ? `“${item.titulo}” voltou à consulta pública.`
+          : `“${item.titulo}” saiu da consulta pública.`,
+      );
+    } catch (motivo) {
+      setFalha(textoDoErro(motivo, "Não foi possível mudar a consulta pública."));
+    } finally {
+      setOcupado(false);
+    }
+  }
 
   const limpar = (valor: string) =>
     valor
@@ -114,6 +161,8 @@ export default function ArquivoAnual({
             </label>
           </div>
           {tentarNovamente && <AvisoLista texto={erro} tentarNovamente={tentarNovamente} />}
+          <AvisoErro texto={falha} />
+          <p role="status">{aviso}</p>
           {(!erro || Boolean(itens.length)) && (
             <p aria-live="polite">
               {filtrados.length}{" "}
@@ -144,6 +193,24 @@ export default function ArquivoAnual({
                   </>
                 )}
                 {item.observacao && <p>{item.observacao}</p>}
+                {alternarConsulta && item.publico !== undefined && (
+                  <div className="consulta-arquivo-anual">
+                    <span>{item.publico ? "Na consulta pública" : "Fora da consulta pública"}</span>
+                    <button
+                      type="button"
+                      className="botao-secundario"
+                      aria-label={`${item.publico ? "Retirar" : "Devolver"} ${item.titulo} ${item.publico ? "da" : "à"} consulta pública`}
+                      aria-disabled={ocupado}
+                      onClick={() => void mudarConsulta(item)}
+                    >
+                      {ocupado
+                        ? "Aguarde…"
+                        : item.publico
+                          ? "Retirar da consulta pública"
+                          : "Devolver à consulta pública"}
+                    </button>
+                  </div>
+                )}
               </article>
             ))}
           </div>

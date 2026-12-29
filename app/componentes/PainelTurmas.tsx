@@ -47,8 +47,10 @@ const turmaVazia = {
 // organiza a busca e a edição das turmas do colégio
 export default function PainelTurmas({
   aoMudarEstadoSujo,
+  cargo = "",
 }: {
   aoMudarEstadoSujo?: AoMudarEstadoSujo;
+  cargo?: string;
 }) {
   const [dados, setDados] = useState<DadosMapa>({
     categorias: [],
@@ -236,6 +238,15 @@ export default function PainelTurmas({
       setSalvando(false);
     }
   }
+  // retira ou devolve uma turma antiga na consulta por ano
+  async function mudarConsulta({ id }: { id: string | number }, visivel: boolean) {
+    await requisitar("/api/mapa", {
+      method: "PUT",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ acao: "consulta_publica", id, visivel }),
+    });
+    await carregar();
+  }
   // aplica os filtros sem esconder os registros arquivados da administração
   const salasDisponiveis = dados.locais.filter(
     (item) =>
@@ -299,7 +310,13 @@ export default function PainelTurmas({
                 .filter(Boolean)
                 .join(" · "),
               observacao: item.observacoes,
+              publico:
+                cargo === "geral" && item.ano < anoDoPortal() && item.jaPublicado
+                  ? item.visivelNoHistorico
+                  : undefined,
             }))}
+          alternarConsulta={mudarConsulta}
+          avisoRetirada="A sala e os representantes daquele ano ligados a esta turma também deixam de aparecer."
           detalhar={(item) => <HistoricoTurmaPainel id={item.id} />}
           fechar={() => setArquivoAberto(false)}
           erro={erroLista}

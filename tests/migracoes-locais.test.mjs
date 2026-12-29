@@ -76,6 +76,181 @@ test("a prévia atualiza um banco antigo e mantém os dados e os mandatos", asyn
   }
 });
 
+// monta em um banco de antes da consulta por ano os casos que a virada antiga misturou
+function registrosAntigos(banco) {
+  banco.exec(`INSERT INTO entradas_painel (id, acesso_id, nome, cargo) VALUES (1, 1, 'Teste', 'geral');
+    INSERT INTO locais_colegio (id, nome) VALUES (9001, 'Sala antiga');`);
+  const turma = banco.prepare(`INSERT INTO turmas_atividades
+    (id, nome, nome_normalizado, turno, tipo, ano, ativo, publicado, ja_publicado, atualizado_em)
+    VALUES (?, ?, ?, 'manha', 'aula_regular', 2025, 0, 0, ?, ?)`);
+  const sala = banco.prepare(`INSERT INTO ensalamentos
+    (turma_atividade_id, local_id, turno, tipo, ativo, publicado, atualizado_em, observacoes)
+    VALUES (?, 9001, 'manha', 'aula_regular', 0, 0, ?, ?)`);
+  const mandato = banco.prepare(`INSERT INTO representantes
+    (turma_atividade_id, nome, nome_normalizado, nivel_ensino, serie, turma, turma_normalizada, turno,
+      funcao, ano, ativo, publicado, ja_publicado, arquivado_em, destituido_em, fim_mandato)
+    VALUES (?, ?, ?, 'medio', '3', 'Antiga', 'antiga', 'manha', 'titular', 2025, 0, 0, ?, ?, ?, ?)`);
+  const acao = banco.prepare(
+    "INSERT INTO acoes_painel (entrada_id, resumo, recurso, criado_em) VALUES (1, ?, 'mapa', ?)",
+  );
+  const virada = "2026-01-01 03:00:05";
+  // às 23:59 do paraná o relógio do banco já está no dia seguinte
+  const antesDaVirada = "2026-01-01 02:59:59";
+  for (const [id, nome, publicada, alterada] of [
+    [9001, "Virada", 1, virada],
+    [9002, "Arquivada em agosto", 1, "2025-08-10 12:00:00"],
+    [9003, "Último minuto", 1, antesDaVirada],
+    [9004, "Nunca publicada", 0, virada],
+    [9005, "Editada depois", 1, "2026-03-10 12:00:00"],
+    [9006, "Retirada do ar", 1, virada],
+    [9007, "Voltou ao ar", 1, virada],
+    [9008, "Importada", 1, "2026-04-10 12:00:00"],
+  ])
+    turma.run(id, nome, nome, publicada, alterada);
+  acao.run("Turma “Editada depois” atualizada", "2026-03-10 12:00:01");
+  acao.run("Turma “Retirada do ar” retirada do público", "2025-09-10 12:00:00");
+  acao.run("Turma “Voltou ao ar” retirada do público", "2025-09-10 12:00:00");
+  acao.run("Turma “Voltou ao ar” publicada", "2025-09-11 12:00:00");
+  acao.run("Dados do mapa importados", "2026-04-10 12:00:02");
+  sala.run(9001, "2026-01-01 03:00:05", "da virada");
+  sala.run(9001, "2025-06-01 12:00:00", "trocada em junho");
+  sala.run(9004, "2026-01-01 03:00:05", "de rascunho");
+  for (const [nome, publicado, arquivado, destituido, fim] of [
+    ["Da virada", 1, virada, null, ""],
+    ["Do último minuto", 1, antesDaVirada, null, ""],
+    ["Vencido em agosto", 1, "2025-08-21 12:00:00", null, "2025-08-20"],
+    ["Destituído", 1, virada, "2025-10-10 12:00:00", "2025-10-10"],
+    ["Nunca publicado", 0, virada, null, ""],
+  ])
+    mandato.run(9001, nome, nome, publicado, arquivado, destituido, fim);
+}
+const marcados = (banco) => ({
+  turmas: banco
+    .prepare("SELECT nome FROM turmas_atividades WHERE visivel_no_historico = 1 ORDER BY id")
+    .all()
+    .map(({ nome }) => nome),
+  salas: banco
+    .prepare("SELECT observacoes FROM ensalamentos WHERE visivel_no_historico = 1 ORDER BY id")
+    .all()
+    .map(({ observacoes }) => observacoes),
+  mandatos: banco
+    .prepare("SELECT nome FROM representantes WHERE visivel_no_historico = 1 ORDER BY id")
+    .all()
+    .map(({ nome }) => nome),
+});
+const contagens = (banco) =>
+  Object.fromEntries(
+    banco
+      .prepare(
+        "SELECT name FROM sqlite_master WHERE type = 'table' AND name NOT LIKE 'sqlite_%' AND name <> 'd1_migrations'",
+      )
+      .all()
+      .map(({ name }) => [name, banco.prepare(`SELECT COUNT(*) total FROM "${name}"`).get().total]),
+  );
+
+test("os registros antigos só entram na consulta por ano quando a virada os arquivou", async () => {
+  const esperado = {
+    turmas: ["Virada", "Voltou ao ar"],
+    salas: ["da virada"],
+    mandatos: ["Da virada"],
+  };
+  // a hospedagem usa a migração e a prévia atualiza o próprio banco
+  for (const atualizar of [migrar, bancoDaPrevia]) {
+    const banco = new DatabaseSync(":memory:");
+    try {
+      await migrar(banco, "0024");
+      // a carga inicial fica pronta antes para a comparação ver só a atualização
+      if (atualizar === bancoDaPrevia) {
+        await migrar(banco);
+        await bancoDaPrevia(banco);
+        for (const tabela of ["turmas_atividades", "ensalamentos", "representantes"])
+          banco.exec(`ALTER TABLE ${tabela} DROP COLUMN visivel_no_historico`);
+      }
+      registrosAntigos(banco);
+      const antes = contagens(banco);
+      await atualizar(banco);
+      assert.deepEqual(marcados(banco), esperado, atualizar.name);
+      assert.deepEqual(contagens(banco), antes, atualizar.name);
+      // uma nova abertura não desfaz o que a gestão retirou
+      banco.exec("UPDATE turmas_atividades SET visivel_no_historico = 0");
+      await atualizar(banco);
+      assert.deepEqual(marcados(banco).turmas, []);
+    } finally {
+      banco.close();
+    }
+  }
+});
+
+// o histórico do painel guarda só o nome da turma
+function turmasDeMesmoNome(banco) {
+  banco.exec("INSERT INTO entradas_painel (id, acesso_id, nome, cargo) VALUES (1, 1, 'Teste', 'geral')");
+  const turma = banco.prepare(`INSERT INTO turmas_atividades
+    (id, nome, nome_normalizado, turno, tipo, ano, ativo, publicado, ja_publicado, atualizado_em)
+    VALUES (?, ?, ?, ?, 'aula_regular', ?, 0, 0, 1, ?)`);
+  const acao = banco.prepare(
+    "INSERT INTO acoes_painel (entrada_id, resumo, recurso, criado_em) VALUES (1, ?, 'mapa', ?)",
+  );
+  const virada = "2026-01-01 03:00:05";
+  for (const [id, nome, turno, ano, alterada] of [
+    [9101, "3A", "manha", 2025, virada],
+    [9102, "3A", "tarde", 2025, virada],
+    [9103, "3B", "manha", 2025, virada],
+    [9104, "3B", "tarde", 2025, virada],
+    [9105, "3C", "manha", 2025, virada],
+    [9106, "3C", "tarde", 2025, virada],
+    [9107, "3D", "manha", 2025, virada],
+    [9108, "3D", "manha", 2024, "2025-01-01 03:00:05"],
+    [9109, "Turma “E”", "manha", 2025, virada],
+    [9110, "E", "manha", 2025, virada],
+    [9111, `D'Ávila "F"`, "manha", 2025, virada],
+    [9112, "3G", "manha", 2025, virada],
+    [9113, "3G", "tarde", 2025, "2026-01-01 03:00:25"],
+    [9114, "“H”", "manha", 2025, "2026-02-10 12:00:00"],
+  ])
+    turma.run(id, nome, nome, turno, ano, alterada);
+  for (const [resumo, criado] of [
+    ["Turma “3A” retirada do público", "2025-10-10 12:00:00"],
+    ["Turma “3A” publicada", "2025-11-10 12:00:00"],
+    ["Turma “3B” arquivada", "2025-05-10 12:00:00"],
+    ["Turma “3B” restaurada", "2025-05-11 12:00:00"],
+    ["Turma “3B” publicada", "2025-05-12 12:00:00"],
+    ["Turma “3C” publicada", "2025-05-12 12:00:00"],
+    ["Turma “3D” retirada do público", "2024-10-10 12:00:00"],
+    ["Turma “Turma “E”” retirada do público", "2025-10-10 12:00:00"],
+    [`Turma “D'Ávila "F"” arquivada`, "2025-05-10 12:00:00"],
+    [`Turma “D'Ávila "F"” restaurada`, "2025-05-11 12:00:00"],
+    ["Turma “3G” arquivada", "2026-01-01 03:00:26"],
+    ["Turma ““H”” arquivada", "2026-02-10 12:00:01"],
+  ])
+    acao.run(resumo, criado);
+}
+
+test("na dúvida entre turmas de mesmo nome no ano a migração deixa todas fora", async () => {
+  for (const atualizar of [migrar, bancoDaPrevia]) {
+    const banco = new DatabaseSync(":memory:");
+    try {
+      await migrar(banco, "0024");
+      if (atualizar === bancoDaPrevia) {
+        await migrar(banco);
+        await bancoDaPrevia(banco);
+        for (const tabela of ["turmas_atividades", "ensalamentos", "representantes"])
+          banco.exec(`ALTER TABLE ${tabela} DROP COLUMN visivel_no_historico`);
+      }
+      turmasDeMesmoNome(banco);
+      await atualizar(banco);
+      const turmas = banco
+        .prepare(
+          "SELECT id, nome FROM turmas_atividades WHERE visivel_no_historico = 1 AND id > 9100 ORDER BY id",
+        )
+        .all()
+        .map(({ id, nome }) => `${id} ${nome}`);
+      assert.deepEqual(turmas, ["9105 3C", "9106 3C", "9107 3D", "9110 E"], atualizar.name);
+    } finally {
+      banco.close();
+    }
+  }
+});
+
 // usa o comando e o banco local oficiais em uma pasta descartável
 test("o comando da hospedagem migra antes e depois da primeira visita", { timeout: 120000 }, async (t) => {
   const pasta = await mkdtemp(path.join(tmpdir(), "gecep-migracoes-"));

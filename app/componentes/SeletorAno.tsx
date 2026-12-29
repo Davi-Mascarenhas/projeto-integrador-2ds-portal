@@ -1,6 +1,8 @@
 "use client";
 
-import { anosDisponiveis } from "../conteudo/periodos";
+import { anoDoPortal, anosDisponiveis } from "../conteudo/periodos";
+import { useConsultaPublica } from "../eventos/useConsultaPublica";
+import { AvisoLista } from "./AvisoErro";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef } from "react";
 
@@ -8,19 +10,28 @@ import { useEffect, useRef } from "react";
 export default function SeletorAno({
   id,
   ano,
-  datas,
+  datas = [],
+  anos,
   alterar,
   aceitarTodos = true,
   rotuloTodos = "Todos os anos",
 }: {
   id: string;
   ano: string;
-  datas: string[];
+  datas?: string[];
+  // limita a escolha aos anos que têm registros
+  anos?: number[];
   alterar: (ano: string) => void;
   aceitarTodos?: boolean;
   rotuloTodos?: string;
 }) {
   const numero = Number(ano);
+  const opcoes = anos
+    ? [...new Set([anoDoPortal(), numero, ...anos])].sort((a, b) => b - a)
+    : anosDisponiveis(datas, ano);
+  // com a lista limitada os botões pulam os anos sem registros
+  const anterior = anos ? opcoes.find((valor) => valor < numero) : numero - 1;
+  const proximo = anos ? opcoes.findLast((valor) => valor > numero) : numero + 1;
   const caixa = useRef<HTMLDetailsElement>(null);
   const caminho = usePathname();
 
@@ -74,7 +85,7 @@ export default function SeletorAno({
           Escolher ano
           <select id={id} value={ano} onChange={(evento) => escolher(evento.target.value)}>
             {aceitarTodos && <option value="todos">{rotuloTodos}</option>}
-            {anosDisponiveis(datas, ano).map((valor) => (
+            {opcoes.map((valor) => (
               <option key={valor} value={valor}>
                 {valor}
               </option>
@@ -84,20 +95,50 @@ export default function SeletorAno({
         <div className="acoes-seletor-ano">
           <button
             type="button"
-            disabled={ano === "todos" || numero <= 1900}
-            onClick={() => escolher(String(numero - 1))}
+            disabled={ano === "todos" || !anterior || numero <= 1900}
+            onClick={() => escolher(String(anterior))}
           >
             ‹ Ano anterior
           </button>
           <button
             type="button"
-            disabled={ano === "todos" || numero >= 2199}
-            onClick={() => escolher(String(numero + 1))}
+            disabled={ano === "todos" || !proximo || numero >= 2199}
+            onClick={() => escolher(String(proximo))}
           >
             Próximo ano ›
           </button>
         </div>
       </nav>
     </details>
+  );
+}
+
+// oferece só o ano atual e os anteriores que o público pode consultar
+export function SeletorAnoConsulta({
+  id,
+  ano,
+  consulta,
+  alterar,
+}: {
+  id: string;
+  ano: string;
+  consulta: string;
+  alterar: (ano: string) => void;
+}) {
+  const { dados, erro, recarregar } = useConsultaPublica<{ anos: number[] }>(consulta);
+  return (
+    <>
+      <SeletorAno
+        id={id}
+        ano={ano}
+        anos={dados?.anos || []}
+        alterar={alterar}
+        aceitarTodos={false}
+      />
+      <AvisoLista
+        texto={erro && `Não foi possível buscar os outros anos. ${erro}`}
+        tentarNovamente={recarregar}
+      />
+    </>
   );
 }

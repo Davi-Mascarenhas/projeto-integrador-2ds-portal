@@ -1029,9 +1029,9 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
         ) : secaoEventos === "reunioes" ? (
           <PainelReunioes cargo={usuario.cargo} aoMudarEstadoSujo={setPainelFilhoSujo} />
         ) : secaoEventos === "representantes" ? (
-          <PainelRepresentantes aoMudarEstadoSujo={setPainelFilhoSujo} />
+          <PainelRepresentantes cargo={usuario.cargo} aoMudarEstadoSujo={setPainelFilhoSujo} />
         ) : secaoEventos === "turmas" ? (
-          <PainelTurmas aoMudarEstadoSujo={setPainelFilhoSujo} />
+          <PainelTurmas cargo={usuario.cargo} aoMudarEstadoSujo={setPainelFilhoSujo} />
         ) : mapaAberto ? (
           <PainelMapaColegio
             aoMudarEstadoSujo={setPainelFilhoSujo}

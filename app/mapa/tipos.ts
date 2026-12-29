@@ -53,6 +53,7 @@ export type LocalMapa = {
 export type TurmaAtividadeMapa = {
   ano: number;
   jaPublicado?: boolean;
+  visivelNoHistorico?: boolean;
   id: number;
   nome: string;
   nivelEnsino: string;
@@ -125,7 +126,7 @@ export type CategoriaMapaPublica = Omit<CategoriaMapa, "ativo" | "criadoEm" | "a
 export type LocalMapaPublico = Omit<LocalMapa, "ativo" | "publicado" | "criadoEm">;
 export type TurmaAtividadeMapaPublica = Omit<
   TurmaAtividadeMapa,
-  "ativo" | "publicado" | "jaPublicado" | "criadoEm"
+  "ativo" | "publicado" | "jaPublicado" | "visivelNoHistorico" | "criadoEm"
 >;
 export type EnsalamentoMapaPublico = Omit<EnsalamentoMapa, "ativo" | "publicado" | "criadoEm">;
 
