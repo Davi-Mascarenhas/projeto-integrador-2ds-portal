@@ -284,10 +284,12 @@ test("as ações antigas continuam iguais e concluídas depois da atualização"
         "concluida",
       );
       const plano = planejarCompatibilidade(banco, migracoes);
-      // a prévia já deixou a coluna pronta e o comando só registra a migração
+      // a prévia já deixou as colunas prontas e o comando só registra as migrações posteriores à 0028
       assert.deepEqual(
         plano.registrar,
-        atualizar === migrar ? [] : ["0029_situacao_das_acoes.sql"],
+        atualizar === migrar
+          ? []
+          : migracoes.filter((item) => item.nome >= "0029_").map((item) => item.nome),
         atualizar.name,
       );
     } finally {
@@ -592,5 +594,154 @@ test("reconhece a mesma restrição com ou sem o nome da tabela", () => {
   } finally {
     a.close();
     b.close();
+  }
+});
+
+// preserva protocolos antigos (inclusive da virada 21h-00h) e cria índice único só para chave preenchida
+test("a migração 0030 preserva protocolos antigos e encadeia sobre o snapshot da 0029", async () => {
+  const arquivo30 = migracoes.find((item) => item.nome.startsWith("0030_"));
+  assert.ok(arquivo30, "migração 0030 ausente");
+
+  const snap29 = JSON.parse(await readFile("drizzle/meta/0029_snapshot.json", "utf8"));
+  const snap30 = JSON.parse(await readFile("drizzle/meta/0030_snapshot.json", "utf8"));
+  assert.equal(snap30.prevId, snap29.id);
+
+  for (const atualizar of [migrar, bancoDaPrevia]) {
+    const banco = new DatabaseSync(":memory:");
+    try {
+      await migrar(banco, "0029");
+      if (atualizar === bancoDaPrevia) banco.exec("DROP TABLE d1_migrations");
+      // duas mensagens antigas: uma comum e outra gravada às 22h15 de 31/12/2026 no Paraná (UTC já 2027)
+      banco
+        .prepare(
+          "INSERT INTO mensagens (id, nome, turma, assunto, titulo, mensagem, criado_em) VALUES (?, 'Antiga', '2A', 'Sugestão', ?, 'Texto antigo', ?)",
+        )
+        .run(1, "Comum", "2026-06-15 14:00:00");
+      banco
+        .prepare(
+          "INSERT INTO mensagens (id, nome, turma, assunto, titulo, mensagem, criado_em) VALUES (?, 'Virada', '2A', 'Sugestão', ?, 'Texto da virada', ?)",
+        )
+        .run(2, "Virada", "2027-01-01 01:15:00");
+
+      await atualizar(banco);
+
+      const linhas = banco
+        .prepare("SELECT id, chave_envio, ano_protocolo, criado_em FROM mensagens ORDER BY id")
+        .all();
+      assert.deepEqual(
+        linhas.map((item) => ({ ...item })),
+        [
+          { id: 1, chave_envio: null, ano_protocolo: 2026, criado_em: "2026-06-15 14:00:00" },
+          { id: 2, chave_envio: null, ano_protocolo: 2027, criado_em: "2027-01-01 01:15:00" },
+        ],
+        atualizar.name,
+      );
+
+      // várias mensagens sem chave continuam aceitas; mesma chave preenchida é recusada pelo índice único
+      banco.exec(
+        "INSERT INTO mensagens (nome, turma, assunto, titulo, mensagem, chave_envio, ano_protocolo) VALUES ('A', '2A', 'S', 'T1', 'M1', NULL, 2026)",
+      );
+      banco.exec(
+        "INSERT INTO mensagens (nome, turma, assunto, titulo, mensagem, chave_envio, ano_protocolo) VALUES ('B', '2A', 'S', 'T2', 'M2', NULL, 2026)",
+      );
+      banco.exec(
+        "INSERT INTO mensagens (nome, turma, assunto, titulo, mensagem, chave_envio, ano_protocolo) VALUES ('C', '2A', 'S', 'T3', 'M3', 'chave-unica-teste-0001', 2026)",
+      );
+      assert.throws(() => {
+        banco.exec(
+          "INSERT INTO mensagens (nome, turma, assunto, titulo, mensagem, chave_envio, ano_protocolo) VALUES ('D', '2A', 'S', 'T4', 'M4', 'chave-unica-teste-0001', 2026)",
+        );
+      }, /UNIQUE constraint failed/);
+    } finally {
+      banco.close();
+    }
+  }
+});
+
+test("o migrador local cria backup e aplica a 0030 preservando mensagens antigas", { timeout: 120000 }, async (t) => {
+  const pasta = await mkdtemp(path.join(tmpdir(), "gecep-migrador-0030-"));
+  t.after(() => rm(pasta, { recursive: true, force: true }));
+  const estado = path.join(pasta, "estado");
+  const configPath = path.join(pasta, "wrangler.json");
+  await mkdir(path.join(pasta, "drizzle"));
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      name: "teste-local",
+      compatibility_date: "2026-05-20",
+      d1_databases: [
+        {
+          binding: "DB",
+          database_name: "portal-gecep-local",
+          database_id: "00000000-0000-4000-8000-000000000000",
+          migrations_dir: "drizzle",
+        },
+      ],
+    }),
+  );
+  // aplica até a 0029 e grava uma mensagem na virada antes de chamar o migrador local
+  for (const item of migracoes.filter((m) => m.nome < "0030_"))
+    await cp(`drizzle/${item.nome}`, path.join(pasta, "drizzle", item.nome));
+  await promisify(execFile)(
+    process.execPath,
+    [
+      path.resolve("node_modules/wrangler/bin/wrangler.js"),
+      "d1",
+      "migrations",
+      "apply",
+      "portal-gecep-local",
+      "--local",
+      "--config",
+      configPath,
+      "--persist-to",
+      estado,
+    ],
+    {
+      cwd: pasta,
+      env: {
+        ...process.env,
+        CI: "1",
+        HOME: pasta,
+        XDG_CONFIG_HOME: pasta,
+        WRANGLER_SEND_METRICS: "false",
+      },
+    },
+  );
+  const antes = await getPlatformProxy({
+    configPath: path.resolve("wrangler.jsonc"),
+    persist: { path: path.join(estado, "v3") },
+    remoteBindings: false,
+  });
+  try {
+    await antes.env.DB.prepare(
+      "INSERT INTO mensagens (id, nome, turma, assunto, titulo, mensagem, criado_em) VALUES (1, 'Virada', '2DS', 'Sugestão', 'Antiga virada', 'Texto', '2027-01-01 01:15:00')",
+    ).run();
+  } finally {
+    await antes.dispose();
+  }
+
+  const { stdout } = await promisify(execFile)(
+    process.execPath,
+    ["scripts/migrar-banco-local.mjs", "--persist-to", estado],
+    { env: { ...process.env, CI: "1", WRANGLER_SEND_METRICS: "false" } },
+  );
+  const pastaBackup = stdout.match(/Backup local: (.+)/)?.[1]?.trim();
+  assert.ok(pastaBackup, "o migrador local deve informar a pasta de backup");
+  t.after(() => rm(pastaBackup, { recursive: true, force: true }));
+  const sqlBackup = await readFile(path.join(pastaBackup, "banco.sql"), "utf8");
+  assert.match(sqlBackup, /Antiga virada/);
+
+  const depois = await getPlatformProxy({
+    configPath: path.resolve("wrangler.jsonc"),
+    persist: { path: path.join(estado, "v3") },
+    remoteBindings: false,
+  });
+  try {
+    const linha = await depois.env.DB.prepare(
+      "SELECT id, chave_envio, ano_protocolo FROM mensagens WHERE id = 1",
+    ).first();
+    assert.deepEqual(linha, { id: 1, chave_envio: null, ano_protocolo: 2027 });
+  } finally {
+    await depois.dispose();
   }
 });

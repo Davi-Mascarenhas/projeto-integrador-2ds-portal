@@ -12,6 +12,7 @@ import {
   useAvisoMudancas,
 } from "./painel-eventos-comum";
 import { useErro } from "./AvisoErro";
+import { formatarDataDoInstante } from "../conteudo/periodos";
 import { foiCancelada, requisitar, textoDoErro } from "../lib/requisicao";
 
 // mantém os uploads privados e separa a troca dos dois documentos oficiais
@@ -206,7 +207,7 @@ export default function PainelDocumentos({
                         <li key={versao.id}>
                           <a href={versao.arquivoUrl} target="_blank" rel="noreferrer">
                             {versao.versao || "Versão anterior"} ·{" "}
-                            {versao.arquivadoEm.slice(0, 10).split("-").reverse().join("/")}
+                            {formatarDataDoInstante(versao.arquivadoEm)}
                           </a>
                         </li>
                       ))}

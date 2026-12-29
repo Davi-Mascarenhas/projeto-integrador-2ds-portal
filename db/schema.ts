@@ -111,14 +111,19 @@ export const mensagens = sqliteTable(
     contato: text("contato"),
     anonimo: integer("anonimo", { mode: "boolean" }).notNull().default(false),
     status: text("status").notNull().default("nova"),
+    chaveEnvio: text("chave_envio"),
+    anoProtocolo: integer("ano_protocolo"),
     criadoEm: text("criado_em")
       .notNull()
       .default(sql`CURRENT_TIMESTAMP`),
   },
-  // cria os índices usados para filtrar pelo estado e abrir pelas mais recentes
+  // cria os índices usados para filtrar pelo estado, abrir pelas mais recentes e evitar reenvio duplicado
   (tabela) => [
     index("mensagens_status_idx").on(tabela.status),
     index("mensagens_status_criado_em_idx").on(tabela.status, tabela.criadoEm),
+    uniqueIndex("mensagens_chave_envio_uq")
+      .on(tabela.chaveEnvio)
+      .where(sql`${tabela.chaveEnvio} IS NOT NULL AND ${tabela.chaveEnvio} <> ''`),
   ],
 );
 

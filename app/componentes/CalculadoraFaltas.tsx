@@ -3,6 +3,7 @@
 // calcula as duas consultas sem enviar dados pessoais ao servidor
 import { useState, type FormEvent } from "react";
 import {
+  aulasPorDiaDoCalendario,
   calcularFaltas,
   formatarDia,
   hojeNoParana,
@@ -13,7 +14,17 @@ import type { CalendarioEscolar } from "../servicos/tipos";
 
 export default function CalculadoraFaltas({ calendario }: { calendario?: CalendarioEscolar }) {
   const [modo, setModo] = useState("periodo");
-  const [aulasTexto, setAulas] = useState("6");
+  const aulasPadrao = String(aulasPorDiaDoCalendario(calendario));
+  const chaveCalendario = calendario
+    ? `${calendario.ano}-${calendario.modalidade}-${aulasPadrao}`
+    : "";
+  const [chaveSincronizada, setChaveSincronizada] = useState(chaveCalendario);
+  const [aulasTexto, setAulas] = useState(aulasPadrao);
+  // acompanha a troca de calendário mesmo sem desmontar o componente
+  if (chaveCalendario !== chaveSincronizada) {
+    setChaveSincronizada(chaveCalendario);
+    setAulas(aulasPadrao);
+  }
   const aulas = Number(aulasTexto);
   const [ajustar, setAjustar] = useState(false);
   const [inicio, setInicio] = useState("");

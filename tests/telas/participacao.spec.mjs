@@ -58,6 +58,146 @@ test("o envio anônimo sai sem nome, turma ou contato e mostra o protocolo", asy
   });
 });
 
+test("chave de envio é mantida ao tentar de novo, troca ao editar ou reiniciar e não fica salva no navegador", async ({
+  page,
+}) => {
+  const titulo = unico("Envio com chave");
+  const chaves = [];
+  let falhar = true;
+
+  await page.route("**/api/mensagens", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const corpo = route.request().postDataJSON();
+    chaves.push(corpo.chaveEnvio);
+    if (falhar) {
+      falhar = false;
+      return route.abort("failed");
+    }
+    return route.continue();
+  });
+
+  await abrir(page, "/sugestoes");
+  const formulario = page.getByRole("main");
+  await formulario.getByLabel("Nome", { exact: true }).fill("Estudante do reenvio");
+  await formulario.getByLabel("Turma", { exact: true }).fill("2º DS");
+  await formulario.getByLabel("Tipo de participação").selectOption("Sugestão");
+  await formulario.getByLabel("Título da mensagem").fill(titulo);
+  await formulario.getByLabel("Mensagem", { exact: true }).fill("Texto inicial para testar reenvio.");
+
+  // primeira tentativa falha por queda de rede e mantém texto + mesma chave ao tentar de novo
+  await formulario.getByRole("button", { name: "Enviar participação" }).click();
+  await expect(formulario.getByRole("alert")).toContainText(
+    /Não foi possível confirmar se sua mensagem chegou/,
+  );
+  await formulario.getByRole("button", { name: "Enviar participação" }).click();
+  await expect(page.getByRole("status").getByText(/GECEP-\d{4}-\d+/).first()).toBeVisible();
+
+  expect(chaves.length).toBe(2);
+  expect(chaves[0]).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+  expect(chaves[1]).toBe(chaves[0]);
+
+  // depois do envio a chave não permanece guardada no navegador
+  const armazenado = await page.evaluate(() =>
+    JSON.stringify({
+      ls: Object.entries(localStorage),
+      ss: Object.entries(sessionStorage),
+      cookie: document.cookie,
+      href: location.href,
+    }),
+  );
+  expect(armazenado).not.toContain(chaves[0]);
+
+  // ao editar o texto depois de uma falha a tela gera uma nova chave
+  falhar = true;
+  await formulario.getByLabel("Nome", { exact: true }).fill("Estudante do reenvio");
+  await formulario.getByLabel("Turma", { exact: true }).fill("2º DS");
+  await formulario.getByLabel("Tipo de participação").selectOption("Sugestão");
+  await formulario.getByLabel("Título da mensagem").fill(titulo);
+  await formulario.getByLabel("Mensagem", { exact: true }).fill("Texto inicial para testar reenvio.");
+  await formulario.getByRole("button", { name: "Enviar participação" }).click();
+  await expect(formulario.getByRole("alert")).toContainText(
+    /Não foi possível confirmar se sua mensagem chegou/,
+  );
+
+  // nova participação mesmo com texto igual já começou com chave nova
+  expect(chaves[2]).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+  expect(chaves[2]).not.toBe(chaves[0]);
+
+  // mudar o texto antes de reenviar gera outra chave
+  await formulario.getByLabel("Mensagem", { exact: true }).fill("Texto alterado antes de tentar novamente.");
+  await formulario.getByRole("button", { name: "Enviar participação" }).click();
+  await expect(page.getByRole("status").getByText(/GECEP-\d{4}-\d+/).first()).toBeVisible();
+
+  expect(chaves.length).toBe(4);
+  expect(chaves[3]).toMatch(/^[A-Za-z0-9_-]{16,64}$/);
+  expect(chaves[3]).not.toBe(chaves[2]);
+});
+
+test("tela que perde a resposta tenta de novo, mostra o mesmo protocolo e a mensagem aparece uma vez no painel", async ({
+  page,
+  outroContexto,
+}) => {
+  const titulo = unico("Reenvio após queda");
+  const chaves = [];
+  let protocoloGravado = "";
+  let simularPerda = true;
+
+  await page.route("**/api/mensagens", async (route) => {
+    if (route.request().method() !== "POST") return route.continue();
+    const corpo = route.request().postDataJSON();
+    chaves.push(corpo.chaveEnvio);
+    if (simularPerda) {
+      simularPerda = false;
+      // o servidor grava a mensagem de verdade, mas a resposta se perde antes de chegar à tela
+      const respostaReal = await route.fetch();
+      expect(respostaReal.status()).toBe(201);
+      protocoloGravado = (await respostaReal.json()).protocolo;
+      return route.abort("failed");
+    }
+    return route.continue();
+  });
+
+  await abrir(page, "/sugestoes");
+  const formulario = page.getByRole("main");
+  await formulario.getByLabel("Nome", { exact: true }).fill("Estudante Queda");
+  await formulario.getByLabel("Turma", { exact: true }).fill("3º B");
+  await formulario.getByLabel("Tipo de participação").selectOption("Sugestão");
+  await formulario.getByLabel("Título da mensagem").fill(titulo);
+  const textoMensagem = "Mensagem enviada antes de a resposta se perder no caminho.";
+  await formulario.getByLabel("Mensagem", { exact: true }).fill(textoMensagem);
+
+  await formulario.getByRole("button", { name: "Enviar participação" }).click();
+  await expect(formulario.getByRole("alert")).toContainText(
+    /Não foi possível confirmar se sua mensagem chegou/,
+  );
+  expect(protocoloGravado).toMatch(/^GECEP-\d{4}-\d{5,}$/);
+
+  // digitar uma letra e apagar de volta mantém a assinatura, a chave e o mesmo protocolo
+  await formulario.getByLabel("Mensagem", { exact: true }).fill(`${textoMensagem}x`);
+  await formulario.getByLabel("Mensagem", { exact: true }).fill(textoMensagem);
+
+  // ao tentar de novo com o mesmo texto, devolve exatamente o mesmo protocolo já gravado
+  await formulario.getByRole("button", { name: "Enviar participação" }).click();
+  await expect(page.getByRole("status").getByText(protocoloGravado).first()).toBeVisible();
+  expect(chaves).toHaveLength(2);
+  expect(chaves[1]).toBe(chaves[0]);
+
+  // no painel a mensagem repetida aparece uma única vez e sem a chave de envio
+  const contextoPainel = await outroContexto(comoGeral);
+  const paginaPainel = await contextoPainel.newPage();
+  await abrir(paginaPainel, "/painel");
+  await paginaPainel.getByRole("button", { name: "Mensagens recebidas", exact: true }).click();
+  await expect(
+    paginaPainel.getByRole("heading", { level: 1, name: "Mensagens recebidas" }),
+  ).toBeVisible();
+  await paginaPainel.getByLabel("Buscar por protocolo").fill(protocoloGravado);
+  await paginaPainel.getByRole("button", { name: "Pesquisar" }).click();
+  await expect(paginaPainel.locator(".lista-mensagens-painel article")).toHaveCount(1);
+  await expect(paginaPainel.getByText(titulo)).toHaveCount(1);
+  await expect(paginaPainel.locator("body")).not.toContainText(chaves[0]);
+  await paginaPainel.close();
+});
+
 test("avisa antes de sair por link, busca do topo, voltar ou recarregar com texto e nunca salva o relato", async ({
   page,
 }) => {

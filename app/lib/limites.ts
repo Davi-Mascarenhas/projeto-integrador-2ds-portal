@@ -132,6 +132,62 @@ function contarRede(acao: AcaoLimitada, rede: string, navegador: string, agora: 
     .bind(rede, acao, agora + periodo, navegador, acao, agora, agora, agora, agora, maximo);
 }
 
+// condição usada para gravar um registro e cobrar o limite no mesmo lote
+export function condicaoLimite(
+  acao: AcaoLimitada,
+  navegador: string,
+  agora: number,
+  rede: string | null = null,
+) {
+  const { maximo } = limitesRede[acao];
+  return {
+    sql: `${navegadorLivre} AND NOT EXISTS (SELECT 1 FROM limites_navegador
+      WHERE navegador = ? AND acao = ? AND expira_em > ? AND tentativas >= ?)`,
+    valores: [navegador, acao, agora, rede ?? "", acao, agora, maximo] as (string | number)[],
+  };
+}
+
+// cobra navegador e rede só quando o comando anterior gravou e lê os dois contadores no mesmo lote
+export function comandosCobrancaNoLote(
+  acao: AcaoLimitada,
+  navegador: string,
+  agora: number,
+  rede: string | null = null,
+) {
+  const banco = getD1();
+  const { periodo } = limitesRede[acao];
+  return [
+    contarNavegador(acao, navegador, agora, true),
+    ...(rede
+      ? [
+          banco
+            .prepare(
+              `INSERT INTO limites_navegador (navegador, acao, tentativas, expira_em, bloqueado_ate)
+            SELECT ?, ?, 1, ?, 0 WHERE changes() > 0
+            ON CONFLICT (navegador, acao) DO UPDATE SET
+              tentativas = CASE WHEN expira_em <= ? THEN 1 ELSE tentativas + 1 END,
+              expira_em = CASE WHEN expira_em <= ? THEN excluded.expira_em ELSE expira_em END
+            RETURNING tentativas, expira_em, bloqueado_ate`,
+            )
+            .bind(rede, acao, agora + periodo, agora, agora),
+        ]
+      : []),
+    banco.prepare(lerContador).bind(navegador, acao),
+    banco.prepare(lerContador).bind(rede ?? "", acao),
+  ];
+}
+
+// calcula o estado do limite a partir dos dois últimos contadores lidos no lote
+export function limiteDoLote(
+  acao: AcaoLimitada,
+  resultados: Array<{ results: unknown[] }>,
+  agora: number,
+): EstadoLimite {
+  const doNavegador = resultados.at(-2)?.results[0] as Contador | undefined;
+  const daRede = resultados.at(-1)?.results[0] as Contador | undefined;
+  return maiorEspera(estadoDoLimite(acao, doNavegador, agora), estadoDaRede(acao, daRede, agora));
+}
+
 // só desfaz quando nada mudou depois da reserva para nunca encurtar outro bloqueio
 function devolverNavegador(
   acao: AcaoLimitada,

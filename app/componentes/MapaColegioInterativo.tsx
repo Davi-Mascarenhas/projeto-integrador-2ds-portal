@@ -4,6 +4,7 @@ import ImagemPortal from "./ImagemPortal";
 import { FormEvent, ReactNode, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useConsultaPublica } from "../eventos/useConsultaPublica";
+import { formatarDataDoInstante, formatarDataSimples } from "../conteudo/periodos";
 import { SeletorAnoConsulta } from "./SeletorAno";
 import { rotuloDiasDeAula } from "../mapa/dias-de-aula";
 import {
@@ -648,12 +649,12 @@ function CartaoResultadoTurma({
         <DetalheMapa rotulo="Funcionamento" valor={local?.horario} ocultarVazio />
         <DetalheMapa
           rotulo="Início da validade"
-          valor={formatarData(ensalamento?.inicioValidade || turma.inicioValidade)}
+          valor={formatarDataSimples(ensalamento?.inicioValidade || turma.inicioValidade)}
           ocultarVazio
         />
         <DetalheMapa
           rotulo="Fim da validade"
-          valor={formatarData(ensalamento?.fimValidade || turma.fimValidade)}
+          valor={formatarDataSimples(ensalamento?.fimValidade || turma.fimValidade)}
           ocultarVazio
         />
       </dl>
@@ -677,7 +678,7 @@ function CartaoResultadoTurma({
             Ver representantes da turma ›
           </Link>
           <p className="atualizacao-mapa">
-            Última atualização: {valorOuInformacao(formatarData(atualizadoEm))}
+            Última atualização: {valorOuInformacao(formatarDataDoInstante(atualizadoEm ?? ""))}
           </p>
         </>
       )}
@@ -775,7 +776,7 @@ function CartaoResultadoLocal({
       )}
 
       <p className="atualizacao-mapa">
-        Última atualização: {valorOuInformacao(formatarData(atualizadoEm))}
+        Última atualização: {valorOuInformacao(formatarDataDoInstante(atualizadoEm ?? ""))}
       </p>
     </article>
   );
@@ -1101,17 +1102,4 @@ function dataMaisRecente(...datas: Array<string | null | undefined>) {
   return datas
     .filter((data): data is string => Boolean(data))
     .sort((a, b) => b.localeCompare(a))[0];
-}
-
-// transforma a data para leitura
-function formatarData(valor?: string | null) {
-  if (!valor) return "";
-  // reconhece datas no formato do banco
-  const partes = valor.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (partes) return `${partes[3]}/${partes[2]}/${partes[1]}`;
-  // tenta ler outros formatos de data
-  const data = new Date(valor);
-  return Number.isNaN(data.getTime())
-    ? valor
-    : data.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
 }

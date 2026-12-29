@@ -1,4 +1,5 @@
 import type { EstadoLimite } from "../lib/limites-tipos";
+import { formatarInstante } from "../conteudo/periodos";
 
 // mostra o motivo da espera e o horário em que o formulário será liberado
 export default function AvisoLimite({
@@ -16,7 +17,7 @@ export default function AvisoLimite({
       <p>
         Você poderá tentar novamente em{" "}
         <time dateTime={new Date(liberarEm).toISOString()}>
-          {new Date(liberarEm).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" })}
+          {formatarInstante(new Date(liberarEm).toISOString())}
         </time>
         .
       </p>

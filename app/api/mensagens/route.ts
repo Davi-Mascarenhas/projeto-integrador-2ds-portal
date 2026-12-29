@@ -1,17 +1,20 @@
 import { getD1 } from "../../../db";
 import { garantirBanco } from "../../../db/inicializar";
+import { anoDoPortal } from "../../conteudo/periodos";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
 import { contemTexto } from "../../lib/busca";
 import { ErroJsonInvalido, lerObjetoJson } from "../../lib/corpo-json";
 import { idRecebido, textoRecebido } from "../../lib/entrada";
 import {
-  consumirTentativa,
+  comandosCobrancaNoLote,
+  condicaoLimite,
   guardarNavegador,
   identificarNavegador,
   identificarRede,
+  limiteDoLote,
 } from "../../lib/limites";
 
-// define o formato de uma mensagem no banco
+// define o formato de uma mensagem no banco sem expor chave de envio
 type LinhaMensagem = {
   id: number;
   nome: string;
@@ -24,12 +27,28 @@ type LinhaMensagem = {
   anonimo: number;
   status: string;
   criado_em: string;
+  ano_protocolo: number | null;
 };
 
-// define os estados contatos e tamanho da página
+type ConteudoMensagem = {
+  nome: string;
+  turma: string;
+  assunto: string;
+  titulo: string;
+  mensagem: string;
+  tipoContato: string;
+  contato: string;
+  anonimo: boolean;
+};
+
+// define os estados, contatos e formato aceito para a chave de envio
 const estados = ["nova", "em_analise", "respondida", "arquivada"];
 const tiposContato = ["whatsapp", "telefone", "email", "instagram", "outro"];
 const mensagensPorPagina = 6;
+const formatoChaveEnvio = /^[A-Za-z0-9_-]{16,64}$/;
+const colunasMensagem =
+  "id, nome, turma, assunto, titulo, mensagem, tipo_contato, contato, anonimo, status, criado_em, ano_protocolo";
+const expressaoAnoProtocolo = "COALESCE(CAST(ano_protocolo AS TEXT), substr(criado_em, 1, 4))";
 
 // lista as mensagens para o painel
 export async function GET(request: Request) {
@@ -52,15 +71,15 @@ export async function GET(request: Request) {
     const condicoes = [filtro === "todas" ? "1 = 1" : "status = ?"];
     const parametros: (string | number)[] = filtro === "todas" ? [] : [filtro];
 
-    // adiciona a busca por protocolo
+    // adiciona a busca por protocolo preservando mensagens antigas e novas
     const completo = lerProtocolo(busca);
     if (completo) {
       // o protocolo inteiro vai direto à mensagem e confere o ano
-      condicoes.push("id = ? AND substr(criado_em, 1, 4) = ?");
+      condicoes.push(`id = ? AND ${expressaoAnoProtocolo} = ?`);
       parametros.push(completo.id, completo.ano);
     } else if (busca) {
       const { sql, valores } = contemTexto(
-        ["'GECEP-' || substr(criado_em, 1, 4) || '-' || printf('%05d', id)"],
+        [`'GECEP-' || ${expressaoAnoProtocolo} || '-' || printf('%05d', id)`],
         busca,
       );
       condicoes.push(sql);
@@ -80,10 +99,10 @@ export async function GET(request: Request) {
     const pagina = Math.min(paginaSolicitada, totalPaginas);
     const deslocamento = (pagina - 1) * mensagensPorPagina;
 
-    // busca somente as mensagens da página
+    // busca somente as mensagens da página sem trazer chave_envio
     const resultado = await d1
       .prepare(
-        `SELECT * FROM mensagens WHERE ${onde} ORDER BY criado_em DESC, id DESC LIMIT ? OFFSET ?`,
+        `SELECT ${colunasMensagem} FROM mensagens WHERE ${onde} ORDER BY criado_em DESC, id DESC LIMIT ? OFFSET ?`,
       )
       .bind(...parametros, mensagensPorPagina, deslocamento)
       .all<LinhaMensagem>();
@@ -112,6 +131,18 @@ export async function POST(request: Request) {
     // campo escondido para bloquear robôs simples
     if (String(corpo.site ?? "").trim()) return new Response(null, { status: 204 });
 
+    // aceita pedido sem chave (aba aberta antes da atualização) e recusa formato inválido
+    let chaveEnvio: string | null = null;
+    if (corpo.chaveEnvio !== undefined && corpo.chaveEnvio !== null) {
+      if (typeof corpo.chaveEnvio !== "string" || !formatoChaveEnvio.test(corpo.chaveEnvio)) {
+        return Response.json(
+          { erro: "A chave de envio tem formato inválido." },
+          { status: 400 },
+        );
+      }
+      chaveEnvio = corpo.chaveEnvio;
+    }
+
     // limpa e confere todos os campos
     const anonimo = corpo.anonimo === true;
     const nome = anonimo ? "" : textoRecebido(corpo.nome, "Nome", 100);
@@ -136,32 +167,50 @@ export async function POST(request: Request) {
     const erroContato = validarContato(tipoContato, contato);
     if (erroContato) return Response.json({ erro: erroContato }, { status: 400 });
 
-    // aplica o limite no servidor mesmo que a pessoa tente enviar por outra aba
+    const dadosMensagem: ConteudoMensagem = {
+      nome,
+      turma,
+      assunto,
+      titulo,
+      mensagem,
+      tipoContato,
+      contato,
+      anonimo,
+    };
+
+    // grava a mensagem, cobra o limite e lê o estado resultante no mesmo lote atômico
+    const d1 = getD1();
     const navegador = identificarNavegador(request);
-    const agora = Math.floor(Date.now() / 1000);
+    const instante = new Date();
+    const agora = Math.floor(instante.getTime() / 1000);
+    const anoProtocolo = anoDoPortal(instante);
     const rede = await identificarRede(request, agora);
-    const tentativa = await consumirTentativa("mensagens", navegador, agora, rede);
-    if (!tentativa.permitido) {
-      return guardarNavegador(
-        Response.json(
-          { erro: tentativa.limite.aviso, limite: tentativa.limite },
-          {
-            status: 429,
-            headers: { "retry-after": String(tentativa.limite.tentarEm) },
-          },
-        ),
-        request,
-        navegador,
+    const limiteLivre = condicaoLimite("mensagens", navegador, agora, rede);
+
+    const comandos = [];
+    if (chaveEnvio) {
+      comandos.push(
+        d1
+          .prepare(
+            `SELECT ${colunasMensagem} FROM mensagens
+            WHERE chave_envio = ? AND chave_envio IS NOT NULL AND chave_envio <> ''`,
+          )
+          .bind(chaveEnvio),
       );
     }
-
-    // salva a mensagem e devolve seu protocolo
-    let resultado;
-    try {
-      resultado = await getD1()
+    comandos.push(
+      d1
         .prepare(
-          `INSERT INTO mensagens (nome, turma, assunto, titulo, mensagem, tipo_contato, contato, anonimo)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?) RETURNING id, criado_em`,
+          `INSERT INTO mensagens (
+            nome, turma, assunto, titulo, mensagem, tipo_contato, contato, anonimo, chave_envio, ano_protocolo
+          )
+          SELECT ?, ?, ?, ?, ?, ?, ?, ?, ?, ?
+          WHERE ${
+            chaveEnvio
+              ? "NOT EXISTS (SELECT 1 FROM mensagens WHERE chave_envio = ? AND chave_envio IS NOT NULL AND chave_envio <> '') AND "
+              : ""
+          }${limiteLivre.sql}
+          RETURNING id, criado_em, ano_protocolo`,
         )
         .bind(
           nome,
@@ -172,19 +221,72 @@ export async function POST(request: Request) {
           tipoContato || null,
           contato || null,
           anonimo ? 1 : 0,
-        )
-        .first<{ id: number; criado_em: string }>();
-      if (!resultado) throw new Error("A mensagem não foi salva.");
-    } catch (erro) {
-      // devolve a tentativa quando o banco não consegue salvar a mensagem
-      await tentativa.devolver();
-      throw erro;
+          chaveEnvio,
+          anoProtocolo,
+          ...(chaveEnvio ? [chaveEnvio] : []),
+          ...limiteLivre.valores,
+        ),
+      ...comandosCobrancaNoLote("mensagens", navegador, agora, rede),
+    );
+
+    const resultados = await d1.batch(comandos);
+    const limite = limiteDoLote("mensagens", resultados, agora);
+    const existente = chaveEnvio
+      ? (resultados[0].results[0] as LinhaMensagem | undefined)
+      : undefined;
+
+    if (existente) {
+      // mesma chave com conteúdo diferente não expõe o protocolo nem altera o registro salvo
+      if (!mesmoConteudo(existente, dadosMensagem)) {
+        return guardarNavegador(
+          Response.json(
+            {
+              erro: "Esta chave de envio já foi utilizada em outra mensagem. Tente enviar novamente.",
+            },
+            { status: 409 },
+          ),
+          request,
+          navegador,
+        );
+      }
+      const protocolo = formatarProtocolo(
+        existente.id,
+        existente.criado_em,
+        existente.ano_protocolo,
+      );
+      return guardarNavegador(
+        Response.json(
+          { enviado: true, protocolo, criadoEm: existente.criado_em, limite },
+          { status: 201 },
+        ),
+        request,
+        navegador,
+      );
     }
 
-    const protocolo = formatarProtocolo(resultado?.id ?? 0, resultado?.criado_em);
+    const indiceInsercao = chaveEnvio ? 1 : 0;
+    const inserida = resultados[indiceInsercao].results[0] as
+      | { id: number; criado_em: string; ano_protocolo: number | null }
+      | undefined;
+
+    if (!inserida) {
+      return guardarNavegador(
+        Response.json(
+          { erro: limite.aviso, limite },
+          {
+            status: 429,
+            headers: { "retry-after": String(limite.tentarEm) },
+          },
+        ),
+        request,
+        navegador,
+      );
+    }
+
+    const protocolo = formatarProtocolo(inserida.id, inserida.criado_em, inserida.ano_protocolo);
     return guardarNavegador(
       Response.json(
-        { enviado: true, protocolo, criadoEm: resultado?.criado_em, limite: tentativa.limite },
+        { enviado: true, protocolo, criadoEm: inserida.criado_em, limite },
         { status: 201 },
       ),
       request,
@@ -246,7 +348,7 @@ function formatarMensagem(linha: LinhaMensagem) {
     assunto: linha.assunto,
     titulo: linha.titulo,
     mensagem: linha.mensagem,
-    protocolo: formatarProtocolo(linha.id, linha.criado_em),
+    protocolo: formatarProtocolo(linha.id, linha.criado_em, linha.ano_protocolo),
     tipoContato: linha.anonimo ? "" : (linha.tipo_contato ?? ""),
     contato: linha.anonimo ? "" : (linha.contato ?? ""),
     anonimo: Boolean(linha.anonimo),
@@ -255,10 +357,26 @@ function formatarMensagem(linha: LinhaMensagem) {
   };
 }
 
+// confere se um reenvio com a mesma chave carrega exatamente o mesmo conteúdo
+function mesmoConteudo(salva: LinhaMensagem, recebida: ConteudoMensagem) {
+  return (
+    Boolean(salva.anonimo) === recebida.anonimo &&
+    salva.nome === recebida.nome &&
+    salva.turma === recebida.turma &&
+    salva.assunto === recebida.assunto &&
+    salva.titulo === recebida.titulo &&
+    salva.mensagem === recebida.mensagem &&
+    (salva.tipo_contato ?? "") === recebida.tipoContato &&
+    (salva.contato ?? "") === recebida.contato
+  );
+}
+
 // cria o protocolo com ano e identificador
-function formatarProtocolo(id: number, criadoEm?: string) {
-  const anoCriacao = criadoEm?.match(/^\d{4}/)?.[0];
-  const ano = anoCriacao ?? String(new Date().getFullYear());
+function formatarProtocolo(id: number, criadoEm?: string, anoProtocolo?: number | null) {
+  const ano =
+    typeof anoProtocolo === "number" && Number.isInteger(anoProtocolo)
+      ? String(anoProtocolo)
+      : (criadoEm?.match(/^\d{4}/)?.[0] ?? String(anoDoPortal()));
   return `GECEP-${ano}-${String(id).padStart(5, "0")}`;
 }
 

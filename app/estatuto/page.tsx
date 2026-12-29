@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import CabecalhoPagina from "../componentes/CabecalhoPagina";
 // consulta a versão que a gestão escolheu no painel
 import { listarDocumentosOficiais } from "../arquivos/documentos-oficiais";
+import { formatarDataDoInstante } from "../conteudo/periodos";
 
 // define os dados da página do estatuto
 export const metadata: Metadata = {
@@ -48,7 +49,7 @@ export default async function PaginaEstatuto() {
             <small>
               {estatuto?.versao ? `Versão ${estatuto.versao}` : "Última versão"}
               {estatuto?.atualizadoEm
-                ? ` · Atualizado em ${new Date(`${estatuto.atualizadoEm.replace(" ", "T")}Z`).toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" })}`
+                ? ` · Atualizado em ${formatarDataDoInstante(estatuto.atualizadoEm)}`
                 : ""}
             </small>
           </div>

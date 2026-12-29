@@ -32,6 +32,7 @@ const migracoesDaPrevia = [
   "0027_cadastros_sem_repeticao.sql",
   "0028_mensagens_por_situacao.sql",
   "0029_situacao_das_acoes.sql",
+  "0030_chave_e_ano_protocolo.sql",
 ];
 const identificador = (valor) => `"${valor.replaceAll('"', '""')}"`;
 const normalizarSql = (sql) =>

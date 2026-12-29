@@ -27,7 +27,7 @@ import {
   type Identificador,
 } from "./painel-eventos-comum";
 
-import { anoDoPortal, dataDoPortal } from "../conteudo/periodos";
+import { anoDoPortal, dataDoInstante, dataDoPortal } from "../conteudo/periodos";
 import type { ContatoRepresentante } from "../eventos/tipos";
 import { nomesContatosRepresentante } from "../eventos/contatos-representante";
 import ArquivoAnual, { type ItemArquivoAnual } from "./ArquivoAnual";
@@ -308,7 +308,7 @@ export default function PainelRepresentantes({
     const hoje = dataDoPortal();
     setEncerramento({
       item,
-      inicioMandato: item.inicioMandato || item.criadoEm?.slice(0, 10) || "",
+      inicioMandato: item.inicioMandato || dataDoInstante(item.criadoEm) || "",
       fimMandato: item.fimMandato && item.fimMandato < hoje ? item.fimMandato : hoje,
     });
     setErro("");
@@ -442,7 +442,7 @@ export default function PainelRepresentantes({
     );
     const link = document.createElement("a");
     link.href = url;
-    link.download = `representantes-${new Date().toISOString().slice(0, 10)}.csv`;
+    link.download = `representantes-${dataDoPortal()}.csv`;
     link.click();
     URL.revokeObjectURL(url);
   }

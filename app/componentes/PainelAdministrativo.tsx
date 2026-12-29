@@ -47,7 +47,7 @@ import EscolherArquivo from "./BibliotecaArquivos";
 import SeletorPagina from "./SeletorPagina";
 import SeletorAno from "./SeletorAno";
 import ArquivoMovimentos from "./ArquivoMovimentos";
-import { anoDoPortal, dataDoPortal } from "../conteudo/periodos";
+import { anoDoPortal, dataDoPortal, formatarInstante } from "../conteudo/periodos";
 import { tiposComAno, anoDoRegistro } from "../conteudo/ciclos";
 // liga a composição da equipe às vagas do estatuto
 import CamposCargoEquipe from "./CamposCargoEquipe";
@@ -1543,7 +1543,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                       </span>
                       <div>
                         <h2>{item.titulo}</h2>
-                        <p>Atualizado em {formatarData(item.atualizadoEm)}</p>
+                        <p>Atualizado em {formatarInstante(item.atualizadoEm ?? "") || "agora"}</p>
                       </div>
                       <div className="acoes-item-painel">
                         <button
@@ -1747,14 +1747,4 @@ function CampoFormulario({
       {dinheiro && <small>De 0 até 10.000.000,00, com no máximo duas casas.</small>}
     </label>
   );
-}
-
-// transforma a data para leitura
-function formatarData(data?: string) {
-  if (!data) return "agora";
-  // trata datas do banco como horário universal
-  const momento = new Date(data.replace(" ", "T") + (data.includes("Z") ? "" : "Z"));
-  return Number.isNaN(momento.getTime())
-    ? data
-    : momento.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 }

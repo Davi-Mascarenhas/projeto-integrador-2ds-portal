@@ -3,6 +3,7 @@
 // organiza a leitura das participações sem permitir apagar seu histórico
 import { FormEvent, useEffect, useRef, useState } from "react";
 import type { MensagemParticipacao } from "../conteudo/tipos";
+import { formatarInstante } from "../conteudo/periodos";
 import "./painel-mensagens.css";
 import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
 import { requisitar, textoDoErro } from "../lib/requisicao";
@@ -250,7 +251,7 @@ export default function PainelMensagens({
               >
                 <span className="topo-mensagem">
                   <span>{mensagem.protocolo}</span>
-                  <time>{formatarData(mensagem.criadoEm)}</time>
+                  <time>{formatarInstante(mensagem.criadoEm) || "agora"}</time>
                 </span>
                 <span className="assunto-mensagem">
                   {mensagem.assunto} · {nomeStatus(mensagem.status)}
@@ -341,7 +342,7 @@ export default function PainelMensagens({
               <span className="rotulo-secao">{selecionada.protocolo}</span>
               <h2 id="titulo-mensagem-aberta">{selecionada.titulo}</h2>
               <p>
-                {nomeStatus(selecionada.status)} · {formatarData(selecionada.criadoEm)}
+                {nomeStatus(selecionada.status)} · {formatarInstante(selecionada.criadoEm) || "agora"}
               </p>
             </div>
             <button
@@ -452,11 +453,4 @@ function nomeTipoContato(tipo: string) {
       } as Record<string, string>
     )[tipo] || "Outro"
   );
-}
-function formatarData(data?: string) {
-  if (!data) return "agora";
-  const momento = new Date(data.replace(" ", "T") + (data.includes("Z") ? "" : "Z"));
-  return Number.isNaN(momento.getTime())
-    ? data
-    : momento.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 }

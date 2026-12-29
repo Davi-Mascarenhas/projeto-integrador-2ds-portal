@@ -36,6 +36,16 @@ function formularioTemTexto(formulario: HTMLFormElement | null, semIdentidade = 
   return false;
 }
 
+// gera uma chave aleatória por envio apenas na memória da aba
+function novaChaveEnvio() {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = [...bytes].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 // mostra o formulário de participação
 export default function FormularioParticipacao() {
   const navegador = useRouter();
@@ -65,6 +75,11 @@ export default function FormularioParticipacao() {
   const origemSaida = useRef<HTMLElement | null>(null);
   const resolverSaidaRef = useRef<((sair: boolean) => void) | null>(null);
   const confirmacao = useRef<HTMLParagraphElement>(null);
+  // mantém a mesma chave ao repetir após falha e gera outra quando o texto muda
+  const envioPendente = useRef<{ chave: string; assinatura: string } | null>(null);
+  function limparChaveEnvio() {
+    envioPendente.current = null;
+  }
   // leva o foco para a confirmação com protocolo assim que o envio conclui
   useEffect(() => {
     if (!protocolo) return;
@@ -259,6 +274,21 @@ export default function FormularioParticipacao() {
     // lê os campos do formulário
     const formulario = evento.currentTarget;
     const dados = new FormData(formulario);
+    const corpoMensagem = {
+      nome: anonimo ? "" : String(dados.get("nome") ?? ""),
+      turma: anonimo ? "" : String(dados.get("turma") ?? ""),
+      assunto: String(dados.get("assunto") ?? ""),
+      titulo: String(dados.get("titulo") ?? ""),
+      mensagem: String(dados.get("mensagem") ?? ""),
+      tipoContato: anonimo ? "" : String(dados.get("tipoContato") ?? ""),
+      contato: anonimo ? "" : String(dados.get("contato") ?? ""),
+      anonimo,
+    };
+    const assinatura = JSON.stringify(corpoMensagem);
+    if (!envioPendente.current || envioPendente.current.assinatura !== assinatura) {
+      envioPendente.current = { chave: novaChaveEnvio(), assinatura };
+    }
+    const chaveEnvio = envioPendente.current.chave;
 
     try {
       // envia os campos para a área administrativa
@@ -268,19 +298,14 @@ export default function FormularioParticipacao() {
           method: "POST",
           headers: { "content-type": "application/json" },
           body: JSON.stringify({
-            nome: anonimo ? "" : dados.get("nome"),
-            turma: anonimo ? "" : dados.get("turma"),
-            assunto: dados.get("assunto"),
-            titulo: dados.get("titulo"),
-            mensagem: dados.get("mensagem"),
-            tipoContato: anonimo ? "" : dados.get("tipoContato"),
-            contato: anonimo ? "" : dados.get("contato"),
-            anonimo,
+            ...corpoMensagem,
+            chaveEnvio,
             site: dados.get("site"),
           }),
         },
       );
       if (resultado.limite) receberLimite(resultado.limite);
+      limparChaveEnvio();
       setProtocolo(resultado.protocolo ?? "Mensagem recebida");
       formulario.reset();
       setTipoContato("");
@@ -289,6 +314,7 @@ export default function FormularioParticipacao() {
       setTemTexto(false);
     } catch (falha) {
       const recebido = falha instanceof ErroRequisicao ? falha : null;
+      if (recebido?.status === 409) limparChaveEnvio();
       const novoLimite = (recebido?.dados as { limite?: EstadoLimite } | null)?.limite;
       if (novoLimite) receberLimite(novoLimite);
       // sem uma resposta do portal não há como saber se a mensagem chegou

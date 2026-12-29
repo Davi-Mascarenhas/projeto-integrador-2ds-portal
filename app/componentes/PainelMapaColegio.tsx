@@ -14,7 +14,7 @@ import {
 import { confirmarSaida, useAvisoMudancas, type AoMudarEstadoSujo } from "./painel-eventos-comum";
 import { confirmarNoPainel, confirmarPublicacao } from "./confirmacao-painel";
 import { useResultadoPublicacao } from "./ResultadoPublicacao";
-import { dataDoPortal } from "../conteudo/periodos";
+import { dataDoPortal, formatarInstante } from "../conteudo/periodos";
 import { rotuloDiasDeAula } from "../mapa/dias-de-aula";
 import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
 import { requisitar, textoDoErro } from "../lib/requisicao";
@@ -715,7 +715,7 @@ function CartaoLocal({
           {incompleto && <span>Informações incompletas</span>}
           {!usos.length && <span>Sem usos cadastrados</span>}
         </div>
-        <small>Atualizado em {formatarData(local.atualizadoEm)}</small>
+        <small>Atualizado em {formatarInstante(local.atualizadoEm) || "agora"}</small>
       </div>
       <Acoes editar={editar} excluir={excluir} />
     </article>
@@ -763,16 +763,6 @@ function normalizar(valor?: string) {
 // ordena pela posição e pelo nome
 function compararOrdemNome<T extends { ordem: number; nome: string }>(a: T, b: T) {
   return a.ordem - b.ordem || a.nome.localeCompare(b.nome, "pt-BR", { numeric: true });
-}
-
-// transforma a data para leitura
-function formatarData(data?: string) {
-  if (!data) return "agora";
-  // trata datas do banco como horário universal
-  const momento = new Date(data.replace(" ", "T") + (data.includes("Z") ? "" : "Z"));
-  return Number.isNaN(momento.getTime())
-    ? data
-    : momento.toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" });
 }
 
 // busca todos os dados administrativos do mapa

@@ -2,6 +2,15 @@
 const fuso = "America/Sao_Paulo";
 const formatoAno = new Intl.DateTimeFormat("pt-BR", { year: "numeric", timeZone: fuso });
 const formatoData = new Intl.DateTimeFormat("en-CA", { timeZone: fuso });
+const formatoInstante = new Intl.DateTimeFormat("pt-BR", {
+  dateStyle: "short",
+  timeStyle: "short",
+  timeZone: fuso,
+});
+const formatoDiaInstante = new Intl.DateTimeFormat("pt-BR", {
+  dateStyle: "short",
+  timeZone: fuso,
+});
 
 export function anoDoPortal(data = new Date()) {
   return Number(formatoAno.format(data));
@@ -13,6 +22,50 @@ export function dataDoPortal(data = new Date()) {
 
 export function dataSqlDoPortal(data = new Date()) {
   return `'${dataDoPortal(data)}'`;
+}
+
+// interpreta instantes utc do banco sem deslocar pelo fuso do computador
+export function lerInstante(utc?: string | null) {
+  const texto = String(utc ?? "").trim();
+  if (!texto) return null;
+  const normalizado = texto.replace(" ", "T");
+  const semFuso = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?$/.test(normalizado);
+  const data = new Date(semFuso ? `${normalizado}Z` : normalizado);
+  return Number.isNaN(data.getTime()) ? null : data;
+}
+
+// formata data civil escolhida no calendário sem aplicar fuso
+export function formatarDataSimples(valor?: string | null): string {
+  const texto = String(valor ?? "").trim();
+  if (!texto) return "";
+  const partes = texto.match(/^(\d{4})-(\d{2})-(\d{2})$/);
+  return partes ? `${partes[3]}/${partes[2]}/${partes[1]}` : texto;
+}
+
+// formata data e hora de um instante utc sempre no horário do paraná
+export function formatarInstante(utc: string): string {
+  const texto = String(utc ?? "").trim();
+  if (!texto) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(texto)) return formatarDataSimples(texto);
+  const data = lerInstante(texto);
+  return data ? formatoInstante.format(data) : texto;
+}
+
+// formata apenas o dia de um instante utc no horário do paraná
+export function formatarDataDoInstante(utc: string): string {
+  const texto = String(utc ?? "").trim();
+  if (!texto) return "";
+  if (/^\d{4}-\d{2}-\d{2}$/.test(texto)) return formatarDataSimples(texto);
+  const data = lerInstante(texto);
+  return data ? formatoDiaInstante.format(data) : texto;
+}
+
+// converte um instante utc para a data civil (yyyy-mm-dd) no paraná
+export function dataDoInstante(utc?: string | null): string {
+  const texto = String(utc ?? "").trim();
+  if (/^\d{4}-\d{2}-\d{2}$/.test(texto)) return texto;
+  const data = lerInstante(texto);
+  return data ? dataDoPortal(data) : "";
 }
 
 // só o ano que já passou vai para o arquivo

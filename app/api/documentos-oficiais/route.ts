@@ -1,5 +1,6 @@
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
 import { listarDocumentosOficiais } from "../../arquivos/documentos-oficiais";
+import { dataDoPortal } from "../../conteudo/periodos";
 import { obterAmbiente } from "../../../worker/ambiente";
 import { getD1 } from "../../../db";
 import { garantirBanco } from "../../../db/inicializar";
@@ -78,10 +79,16 @@ export async function PUT(request: Request) {
         .bind(endereco, versao, corpo.chave),
       getD1()
         .prepare(
-          `UPDATE conteudos SET titulo = ?, dados_json = json_set(dados_json, '$.titulo', ?, '$.link', ?, '$.dataDocumento', date('now')), atualizado_em = CURRENT_TIMESTAMP
+          `UPDATE conteudos SET titulo = ?, dados_json = json_set(dados_json, '$.titulo', ?, '$.link', ?, '$.dataDocumento', ?), atualizado_em = CURRENT_TIMESTAMP
         WHERE tipo = 'documentos' AND json_extract(dados_json, '$.documentoOficial') = ?`,
         )
-        .bind(titulo, titulo, `/api/documentos-oficiais/${corpo.chave}`, corpo.chave),
+        .bind(
+          titulo,
+          titulo,
+          `/api/documentos-oficiais/${corpo.chave}`,
+          dataDoPortal(),
+          corpo.chave,
+        ),
     ]);
     return Response.json({ itens: await listarDocumentosOficiais(true) });
   } catch (erro) {

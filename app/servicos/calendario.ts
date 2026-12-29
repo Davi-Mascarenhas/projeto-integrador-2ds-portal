@@ -43,6 +43,18 @@ export function hojeNoParana() {
   return new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date());
 }
 
+export const AULAS_POR_DIA_PADRAO = 6;
+
+// usa as aulas do calendário e mantém o padrão 6 em calendários antigos
+export function aulasPorDiaDoCalendario(
+  calendario?: Pick<CalendarioEscolar, "aulasDia"> | null,
+) {
+  const valor = calendario?.aulasDia;
+  return typeof valor === "number" && Number.isInteger(valor) && valor >= 1 && valor <= 20
+    ? valor
+    : AULAS_POR_DIA_PADRAO;
+}
+
 // prepara um ano vazio sem inventar os feriados dos próximos calendários
 export function calendarioVazio(
   ano: number,
@@ -171,7 +183,7 @@ export function calcularFaltas(
   calendario: CalendarioEscolar,
   inicio: string,
   fim: string,
-  aulasDia = 6,
+  aulasDia = aulasPorDiaDoCalendario(calendario),
 ) {
   if (
     !dataValida(inicio) ||
@@ -196,7 +208,7 @@ export function margemFaltas(
   faltas: number,
   inicio: string,
   fim: string,
-  aulasDia = 6,
+  aulasDia = aulasPorDiaDoCalendario(calendario),
 ) {
   if (!Number.isInteger(faltas) || faltas < 0 || faltas > 100000)
     throw new Error("Informe uma quantidade válida de faltas em aulas.");
@@ -216,7 +228,7 @@ export function preverAusencias(
   margem: number,
   inicio: string,
   fim: string,
-  aulasDia = 6,
+  aulasDia = aulasPorDiaDoCalendario(calendario),
   hoje = hojeNoParana(),
 ) {
   const futuras = calendario.dias

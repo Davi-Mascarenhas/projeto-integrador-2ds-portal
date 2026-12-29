@@ -6,6 +6,7 @@ import { useEffect } from "react";
 import { enviando } from "../lib/envios";
 import type { ListaPaginada, Paginacao } from "../eventos/tipos";
 import { lerLista, numero, registro } from "../lib/formatos-api";
+import { lerInstante } from "../conteudo/periodos";
 import { ErroRequisicao, requisitar, textoDoErro } from "../lib/requisicao";
 import { reduzirImagem } from "../lib/reduzir-imagem";
 import AvisoErro, { AvisoLista } from "./AvisoErro";
@@ -111,10 +112,17 @@ export function normalizarBusca(valor: string) {
 
 export function dataLegivel(valor?: string) {
   if (!valor) return "Data não informada";
-  const data = new Date(valor.length === 10 ? `${valor}T12:00:00` : valor.replace(" ", "T"));
-  return Number.isNaN(data.getTime())
+  const texto = valor.trim();
+  const dataSimples = /^\d{4}-\d{2}-\d{2}$/.test(texto);
+  const data = dataSimples ? new Date(`${texto}T12:00:00Z`) : lerInstante(texto);
+  return !data || Number.isNaN(data.getTime())
     ? valor
-    : data.toLocaleDateString("pt-BR", { day: "2-digit", month: "short", year: "numeric" });
+    : data.toLocaleDateString("pt-BR", {
+        day: "2-digit",
+        month: "short",
+        year: "numeric",
+        timeZone: dataSimples ? "UTC" : "America/Sao_Paulo",
+      });
 }
 
 export function statusLegivel(valor?: string) {

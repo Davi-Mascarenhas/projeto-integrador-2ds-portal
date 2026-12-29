@@ -211,6 +211,13 @@
       "when": 1798559471424,
       "tag": "0029_situacao_das_acoes",
       "breakpoints": true
+    },
+    {
+      "idx": 30,
+      "version": "6",
+      "when": 1798562687704,
+      "tag": "0030_chave_e_ano_protocolo",
+      "breakpoints": true
     }
   ]
 }

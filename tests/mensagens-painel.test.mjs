@@ -4,6 +4,7 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFile, readdir } from "node:fs/promises";
 import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
+import { comRelogio } from "./apoio/relogio.mjs";
 
 // lê só o texto que a pessoa vê no miolo ou no rodapé da página
 function textoVisivel(html, etiqueta) {
@@ -314,4 +315,302 @@ test("o protocolo é levado à gestão e nenhuma página promete consulta pelo s
   } finally {
     await portal.fechar();
   }
+});
+
+test("sete envios simultâneos com a mesma chave geram um único protocolo e uma só cobrança", async (t) => {
+  const portal = await abrirPortalMemoria();
+  t.after(() => portal.fechar());
+  const navegador = crypto.randomUUID();
+  const chave = crypto.randomUUID();
+  const rede = "198.51.100.44";
+  const envio = (corpo, cookie = `gecep_navegador=${navegador}`) =>
+    portal.responder(
+      new Request("http://localhost/api/mensagens", {
+        method: "POST",
+        headers: {
+          origin: "http://localhost",
+          "content-type": "application/json",
+          cookie,
+          "cf-connecting-ip": rede,
+        },
+        body: JSON.stringify(corpo),
+      }),
+    );
+  const base = {
+    nome: "Pessoa Fictícia",
+    turma: "2º DS",
+    assunto: "Sugestão",
+    titulo: "Envio repetido",
+    mensagem: "Texto completo enviado ao mesmo tempo para conferir idempotência.",
+    tipoContato: "",
+    contato: "",
+    anonimo: false,
+    chaveEnvio: chave,
+  };
+
+  // sete pedidos paralelos com a mesma chave devolvem o mesmo protocolo e cobram uma vez
+  const respostas = await Promise.all(Array.from({ length: 7 }, () => envio(base)));
+  assert.ok(respostas.every((resposta) => resposta.status === 201));
+  const dados = await Promise.all(respostas.map((resposta) => resposta.json()));
+  const protocolo = dados[0].protocolo;
+  assert.match(protocolo, /^GECEP-\d{4}-\d{5,}$/);
+  for (const item of dados) {
+    assert.equal(item.enviado, true);
+    assert.equal(item.protocolo, protocolo);
+    assert.equal(item.criadoEm, dados[0].criadoEm);
+    assert.equal(item.limite.restantes, 2);
+    assert.equal(item.limite.bloqueado, false);
+  }
+  assert.equal(portal.sqlite.prepare("SELECT COUNT(*) n FROM mensagens").get().n, 1);
+  assert.equal(
+    portal.sqlite
+      .prepare("SELECT tentativas FROM limites_navegador WHERE navegador = ? AND acao = 'mensagens'")
+      .get(navegador).tentativas,
+    1,
+  );
+  assert.equal(
+    portal.sqlite
+      .prepare("SELECT tentativas FROM limites_navegador WHERE navegador LIKE 'rede:%' AND acao = 'mensagens'")
+      .get().tentativas,
+    1,
+  );
+
+  // a chave nunca aparece na lista do painel
+  const lista = await (await portal.chamar("/api/mensagens?status=todas")).text();
+  assert.equal(lista.includes(chave), false);
+  assert.equal(lista.includes("chaveEnvio"), false);
+  assert.equal(lista.includes("chave_envio"), false);
+
+  // mais dois envios distintos passam (total 3) e o quarto recebe 429
+  const chave2 = crypto.randomUUID();
+  const chave3 = crypto.randomUUID();
+  const r2 = await envio({ ...base, titulo: "Segunda mensagem", chaveEnvio: chave2 });
+  assert.equal(r2.status, 201);
+  const p2 = (await r2.json()).protocolo;
+  assert.notEqual(p2, protocolo);
+
+  // mesmo com apenas 1 vaga restante, sete envios simultâneos da 3ª chave retornam 201
+  const terceiraLote = await Promise.all(
+    Array.from({ length: 7 }, () => envio({ ...base, titulo: "Terceira mensagem", chaveEnvio: chave3 })),
+  );
+  assert.ok(terceiraLote.every((resposta) => resposta.status === 201));
+  const dadosTerceira = await Promise.all(terceiraLote.map((resposta) => resposta.json()));
+  const p3 = dadosTerceira[0].protocolo;
+  assert.ok(dadosTerceira.every((item) => item.protocolo === p3));
+
+  // repetir uma chave já gravada mesmo depois do limite continua devolvendo o mesmo protocolo
+  const repetida = await envio({ ...base, titulo: "Terceira mensagem", chaveEnvio: chave3 });
+  assert.equal(repetida.status, 201);
+  assert.equal((await repetida.json()).protocolo, p3);
+
+  // quarto envio distinto recebe 429
+  const quarta = await envio({ ...base, titulo: "Quarta mensagem", chaveEnvio: crypto.randomUUID() });
+  assert.equal(quarta.status, 429);
+  assert.equal(portal.sqlite.prepare("SELECT COUNT(*) n FROM mensagens").get().n, 3);
+});
+
+test("mesma chave com conteúdo diferente responde 409 sem expor protocolo nem alterar registro", async (t) => {
+  const portal = await abrirPortalMemoria();
+  t.after(() => portal.fechar());
+  const visitante = new Map();
+  const chave = crypto.randomUUID();
+  const original = {
+    nome: "Pessoa Original",
+    turma: "3º A",
+    assunto: "Sugestão",
+    titulo: "Título original",
+    mensagem: "Mensagem original que não pode ser trocada nem revelada.",
+    anonimo: false,
+    chaveEnvio: chave,
+  };
+  const primeiro = await (
+    await portal.chamar("/api/mensagens", {
+      method: "POST",
+      jar: visitante,
+      esperado: 201,
+      corpo: original,
+    })
+  ).json();
+
+  const conflito = await portal.chamar("/api/mensagens", {
+    method: "POST",
+    jar: visitante,
+    esperado: 409,
+    corpo: { ...original, mensagem: "Outro texto tentando reutilizar a mesma chave." },
+  });
+  const textoConflito = await conflito.text();
+  assert.equal(textoConflito.includes(primeiro.protocolo), false);
+  assert.equal(textoConflito.includes("Pessoa Original"), false);
+  assert.equal(textoConflito.includes("Mensagem original"), false);
+
+  const salva = portal.sqlite.prepare("SELECT * FROM mensagens").all();
+  assert.equal(salva.length, 1);
+  assert.equal(salva[0].mensagem, original.mensagem);
+
+  // pedido sem chave continua aceito e chaves em formato inválido respondem 400
+  const semChave = await portal.chamar("/api/mensagens", {
+    method: "POST",
+    jar: visitante,
+    esperado: 201,
+    corpo: {
+      assunto: "Dúvida",
+      titulo: "Aba aberta antes",
+      mensagem: "Envio sem chave continua aceito normalmente.",
+      anonimo: true,
+    },
+  });
+  assert.match((await semChave.json()).protocolo, /^GECEP-\d{4}-\d{5,}$/);
+
+  for (const invalida of ["", "curta", "com espaco 12345678", "a".repeat(65), 12345, { x: 1 }]) {
+    await portal.chamar("/api/mensagens", {
+      method: "POST",
+      jar: visitante,
+      esperado: 400,
+      corpo: { ...original, chaveEnvio: invalida },
+    });
+  }
+});
+
+test("protocolo novo segue o horário do Paraná e protocolos antigos continuam idênticos e pesquisáveis", async (t) => {
+  await comRelogio("2027-01-01T01:15:00Z", async () => {
+    const portal = await abrirPortalMemoria();
+    t.after(() => portal.fechar());
+    // simula mensagem antiga gravada antes da atualização entre 21h e meia-noite de 31/12
+    portal.sqlite
+      .prepare(
+        "INSERT INTO mensagens (id, nome, turma, assunto, titulo, mensagem, status, criado_em, ano_protocolo) VALUES (1, 'Antiga', '2A', 'Sugestão', 'Legada virada', 'Texto legado', 'nova', '2027-01-01 01:15:00', 2027)",
+      )
+      .run();
+
+    // nova mensagem às 22h15 de 31/12/2026 no Paraná recebe GECEP-2026-
+    const nova2026 = await (
+      await portal.chamar("/api/mensagens", {
+        method: "POST",
+        jar: new Map(),
+        esperado: 201,
+        corpo: {
+          anonimo: true,
+          assunto: "Sugestão",
+          titulo: "Virada no Paraná",
+          mensagem: "Enviada às 22h15 de 31/12/2026 no horário do Paraná.",
+          chaveEnvio: crypto.randomUUID(),
+        },
+      })
+    ).json();
+    assert.match(nova2026.protocolo, /^GECEP-2026-/);
+
+    // busca no painel encontra tanto a antiga (2027) quanto a nova (2026)
+    const buscaAntiga = await (
+      await portal.chamar("/api/mensagens?status=todas&busca=GECEP-2027-00001")
+    ).json();
+    assert.equal(buscaAntiga.total, 1);
+    assert.equal(buscaAntiga.mensagens[0].protocolo, "GECEP-2027-00001");
+
+    const buscaNova = await (
+      await portal.chamar(`/api/mensagens?status=todas&busca=${nova2026.protocolo}`)
+    ).json();
+    assert.equal(buscaNova.total, 1);
+    assert.equal(buscaNova.mensagens[0].protocolo, nova2026.protocolo);
+
+    const anoErrado = nova2026.protocolo.replace("GECEP-2026-", "GECEP-2027-");
+    const semCorrespondencia = await (
+      await portal.chamar(`/api/mensagens?status=todas&busca=${anoErrado}`)
+    ).json();
+    assert.equal(semCorrespondencia.total, 0);
+  });
+
+  // a partir de 03:00Z (00:00 no Paraná) o protocolo passa para 2027
+  await comRelogio("2027-01-01T03:00:00Z", async () => {
+    const portal = await abrirPortalMemoria();
+    t.after(() => portal.fechar());
+    const nova2027 = await (
+      await portal.chamar("/api/mensagens", {
+        method: "POST",
+        jar: new Map(),
+        esperado: 201,
+        corpo: {
+          anonimo: true,
+          assunto: "Sugestão",
+          titulo: "Meia-noite no Paraná",
+          mensagem: "Enviada exatamente na virada do horário do Paraná.",
+          chaveEnvio: crypto.randomUUID(),
+        },
+      })
+    ).json();
+    assert.match(nova2027.protocolo, /^GECEP-2027-/);
+  });
+});
+
+test("envio usa um único lote sem leitura posterior e falha no lote desfaz mensagem e limites", async (t) => {
+  const portal = await abrirPortalMemoria();
+  t.after(() => portal.fechar());
+  t.mock.method(console, "error", () => {});
+
+  const navegador = crypto.randomUUID();
+  const rede = "198.51.100.88";
+  const mandar = (chaveEnvio) =>
+    portal.responder(
+      new Request("http://localhost/api/mensagens", {
+        method: "POST",
+        headers: {
+          origin: "http://localhost",
+          "content-type": "application/json",
+          cookie: `gecep_navegador=${navegador}`,
+          "cf-connecting-ip": rede,
+        },
+        body: JSON.stringify({
+          anonimo: true,
+          assunto: "Sugestão",
+          titulo: "Teste atômico",
+          mensagem: "Texto completo para conferir que o lote não depende de leitura posterior.",
+          chaveEnvio,
+        }),
+      }),
+    );
+
+  // uma falha em qualquer passo dentro do lote não grava mensagem nem gasta vaga de navegador ou rede
+  const batchOriginal = portal.d1.batch;
+  for (const padrao of [
+    /INSERT INTO mensagens/,
+    /INSERT INTO limites_navegador[^;]*bloqueado_ate = CASE/,
+    /SELECT tentativas, expira_em, bloqueado_ate FROM limites_navegador/,
+  ]) {
+    const prepareOriginal = portal.d1.prepare;
+    portal.d1.prepare = (sql, valores) =>
+      prepareOriginal(padrao.test(sql) ? "SELECT falha_no_lote" : sql, valores);
+    const falha = await mandar(crypto.randomUUID());
+    portal.d1.prepare = prepareOriginal;
+    assert.equal(falha.status, 500, String(padrao));
+    assert.equal(portal.sqlite.prepare("SELECT COUNT(*) n FROM mensagens").get().n, 0, String(padrao));
+    assert.equal(
+      portal.sqlite
+        .prepare("SELECT COALESCE(SUM(tentativas), 0) n FROM limites_navegador WHERE acao = 'mensagens'")
+        .get().n,
+      0,
+      String(padrao),
+    );
+  }
+
+  // no envio bem-sucedido só existe uma chamada d1.batch e nenhuma consulta ao banco depois dela
+  let lotes = 0;
+  let chamadasDepoisDoLote = 0;
+  const prepareOriginal = portal.d1.prepare;
+  portal.d1.prepare = (sql, valores) => {
+    if (lotes > 0) chamadasDepoisDoLote += 1;
+    return prepareOriginal(sql, valores);
+  };
+  portal.d1.batch = async (comandos) => {
+    lotes += 1;
+    return batchOriginal(comandos);
+  };
+  const ok = await mandar(crypto.randomUUID());
+  portal.d1.prepare = prepareOriginal;
+  portal.d1.batch = batchOriginal;
+
+  assert.equal(ok.status, 201);
+  assert.equal(lotes, 1);
+  assert.equal(chamadasDepoisDoLote, 0);
+  const corpo = await ok.json();
+  assert.equal(corpo.enviado, true);
+  assert.equal(corpo.limite.restantes, 2);
 });

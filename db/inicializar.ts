@@ -48,7 +48,7 @@ export function garantirBanco() {
 }
 
 // informe aqui o arquivo de cada nova migração
-export const ultimaMigracao: string = "0029_situacao_das_acoes.sql";
+export const ultimaMigracao: string = "0030_chave_e_ano_protocolo.sql";
 // mude o final quando só a carga inicial precisar rodar de novo
 const versaoPreparada = `portal-${ultimaMigracao.slice(0, 4)}-v1`;
 
@@ -155,6 +155,8 @@ async function prepararEstrutura(d1: BancoD1) {
       contato TEXT,
       anonimo INTEGER NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'nova',
+      chave_envio TEXT,
+      ano_protocolo INTEGER,
       criado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     )`),
     d1.prepare("CREATE INDEX IF NOT EXISTS mensagens_status_idx ON mensagens (status)"),
@@ -733,21 +735,40 @@ async function executarEmLotes(d1: BancoD1, comandos: InstrucaoD1[]) {
   }
 }
 
-// adiciona campos de contato em bancos antigos
+// adiciona campos de contato, chave de envio e ano do protocolo em bancos antigos
 async function adicionarColunasContato(d1: ReturnType<typeof getD1>) {
   // lê os nomes das colunas atuais
   const resultado = await d1.prepare("PRAGMA table_info(mensagens)").all<{ name: string }>();
   const colunas = new Set(resultado.results.map((coluna: { name: string }) => coluna.name));
 
-  if (!colunas.has("tipo_contato")) await adicionarColuna(d1, "tipo_contato");
-  if (!colunas.has("contato")) await adicionarColuna(d1, "contato");
+  if (!colunas.has("tipo_contato")) await adicionarColuna(d1, "tipo_contato", "TEXT");
+  if (!colunas.has("contato")) await adicionarColuna(d1, "contato", "TEXT");
+  if (!colunas.has("chave_envio")) await adicionarColuna(d1, "chave_envio", "TEXT");
+  if (!colunas.has("ano_protocolo")) {
+    await adicionarColuna(d1, "ano_protocolo", "INTEGER");
+    // preserva exatamente o protocolo já emitido para linhas antigas
+    await d1
+      .prepare(
+        "UPDATE mensagens SET ano_protocolo = CAST(substr(criado_em, 1, 4) AS INTEGER) WHERE ano_protocolo IS NULL AND length(criado_em) >= 4",
+      )
+      .run();
+  }
+  await d1
+    .prepare(
+      "CREATE UNIQUE INDEX IF NOT EXISTS mensagens_chave_envio_uq ON mensagens (chave_envio) WHERE chave_envio IS NOT NULL AND chave_envio <> ''",
+    )
+    .run();
 }
 
-// adiciona uma coluna de contato ausente
-async function adicionarColuna(d1: ReturnType<typeof getD1>, coluna: "tipo_contato" | "contato") {
+// adiciona uma coluna ausente em mensagens
+async function adicionarColuna(
+  d1: ReturnType<typeof getD1>,
+  coluna: "tipo_contato" | "contato" | "chave_envio" | "ano_protocolo",
+  tipo: "TEXT" | "INTEGER",
+) {
   try {
     // altera somente uma das colunas permitidas pelo tipo
-    await d1.prepare(`ALTER TABLE mensagens ADD COLUMN ${coluna} TEXT`).run();
+    await d1.prepare(`ALTER TABLE mensagens ADD COLUMN ${coluna} ${tipo}`).run();
   } catch (erro) {
     // ignora apenas o erro de coluna já criada
     if (!(erro instanceof Error) || !/duplicate column name/i.test(erro.message)) throw erro;

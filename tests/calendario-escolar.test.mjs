@@ -2,10 +2,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { calendarioInicial2026 } from "../app/servicos/calendarios-2026.ts";
+import * as calendarioModulo from "../app/servicos/calendario.ts";
 import {
   calendarioVazio,
   calcularFaltas,
   margemFaltas,
+  preverAusencias,
   validarCalendario,
   dataValida,
 } from "../app/servicos/calendario.ts";
@@ -82,4 +84,25 @@ test("os anos futuros começam vazios e anos bissextos preservam todos os dias",
   const feriado = structuredClone(bissexto);
   feriado.dias[0] = { ...feriado.dias[0], tipo: "feriado", letivo: true };
   assert.throws(() => validarCalendario(feriado));
+});
+
+test("calculadora e cálculos usam aulasDia do calendário e mantêm 6 para calendário legado", async () => {
+  assert.equal(typeof calendarioModulo.aulasPorDiaDoCalendario, "function");
+  const cincoAulas = { ...calendarioInicial2026("anual"), aulasDia: 5 };
+  const legado = { ...calendarioInicial2026("anual") };
+  delete legado.aulasDia;
+
+  assert.equal(calendarioModulo.aulasPorDiaDoCalendario(cincoAulas), 5);
+  assert.equal(calendarioModulo.aulasPorDiaDoCalendario(legado), 6);
+  assert.equal(calendarioModulo.aulasPorDiaDoCalendario(undefined), 6);
+
+  // sem informar manualmente, o cálculo acompanha aulasDia do calendário
+  assert.equal(calcularFaltas(cincoAulas, "2026-02-05", "2026-02-05").aulas, 5);
+  assert.equal(margemFaltas(cincoAulas, 0, "2026-01-01", "2026-12-31").aulas, 1000);
+  assert.equal(margemFaltas(cincoAulas, 0, "2026-01-01", "2026-12-31").limite, 250);
+  assert.equal(preverAusencias(cincoAulas, 10, "2026-01-01", "2026-12-31", undefined, "2026-02-05").dias, 2);
+
+  // calendário legado sem aulasDia mantém o padrão de 6 aulas por dia
+  assert.equal(calcularFaltas(legado, "2026-02-05", "2026-02-05").aulas, 6);
+  assert.equal(margemFaltas(legado, 0, "2026-01-01", "2026-12-31").aulas, 1200);
 });
