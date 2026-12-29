@@ -51,7 +51,7 @@ import {
   type RegistroAberto,
 } from "./painel-eventos-comum";
 import { useErro } from "./AvisoErro";
-import { requisitar, textoDoErro } from "../lib/requisicao";
+import { ErroRequisicao, requisitar, textoDoErro } from "../lib/requisicao";
 
 type DocumentoReuniao = {
   jaPublicado?: boolean;
@@ -598,22 +598,36 @@ export default function PainelReunioes({
     }
   }
 
-  async function recarregarDetalhes() {
+  async function recarregarDetalhes(
+    avisoDaFalha = "A alteração foi salva, mas não foi possível atualizar a tela. Reabra a reunião para conferir.",
+  ) {
     if (!detalhes) return;
     const resultado = await requisitar<unknown>(
       `/api/reunioes/${encodeURIComponent(String(detalhes.id))}?todos=1`,
     ).catch(() => null);
     if (!resultado) {
-      setErro(
-        "A alteração foi salva, mas não foi possível atualizar a tela. Reabra a reunião para conferir.",
-      );
+      setErro(avisoDaFalha);
       return;
     }
-    setDetalhes(
-      normalizarReuniao(
-        montarDetalheReuniao(resultado, detalhes as unknown as Record<string, unknown>),
-      ),
+    const atual = normalizarReuniao(
+      montarDetalheReuniao(resultado, detalhes as unknown as Record<string, unknown>),
     );
+    setDetalhes(atual);
+    return atual;
+  }
+
+  // mostra a lista atual quando outra pessoa mudou alguma presença
+  async function avisarFalhaNasPresencas(falha: unknown, padrao: string) {
+    const aviso = textoDoErro(falha, padrao);
+    setErro(aviso);
+    if (!(falha instanceof ErroRequisicao) || ![400, 409].includes(falha.status)) return;
+    const atual = await recarregarDetalhes(
+      `${aviso} Não foi possível atualizar a lista. Reabra a reunião para conferir.`,
+    );
+    if (!atual) return;
+    setErro(`${aviso} A lista já mostra a situação atual.`);
+    const naLista = new Set(atual.presencas.map((item) => item.id));
+    setSelecionadas((atuais) => new Set([...atuais].filter((id) => naLista.has(id))));
   }
 
   async function salvarDocumento(evento: FormEvent<HTMLFormElement>) {
@@ -868,19 +882,30 @@ export default function PainelReunioes({
       ? await confirmarPublicacao(titulo, { detalhe })
       : await confirmarNoPainel("Alterar presenças?", detalhe, "Confirmar alteração", "Voltar");
     if (!confirmou) return;
+    // o servidor não conhece a busca nem a situação e, com elas, recebe a lista de pessoas
+    const porFiltro = todasFiltradas && !normalizarBusca(buscaPresenca) && !filtroPresenca;
+    const unica =
+      ids.length === 1 ? detalhes?.presencas.find((item) => item.id === ids[0]) : undefined;
+    const alvo = porFiltro
+      ? {
+          todas: true,
+          filtros: { turno: filtroTurnoPresenca, nivelEnsino: filtroNivelPresenca },
+        }
+      : { ids, ...(unica ? { original: { situacao: unica.situacao } } : {}) };
     setSalvando(true);
     setErro("");
+    setSucesso("");
     try {
       await requisitar("/api/reunioes", {
         method: "PUT",
-        ...corpoJson({ acao: "status_presencas", id: idEditando, ids, situacao }),
+        ...corpoJson({ acao: "status_presencas", id: idEditando, situacao, ...alvo }),
       });
       setSelecionadas(new Set());
       setSucesso("Situações de presença atualizadas com sucesso.");
       if (vaiPublicar) mostrarResultado(titulo);
       await recarregarDetalhes();
     } catch (falha) {
-      setErro(textoDoErro(falha, "Não foi possível atualizar as presenças."));
+      await avisarFalhaNasPresencas(falha, "Não foi possível atualizar as presenças.");
     } finally {
       setSalvando(false);
     }
@@ -920,7 +945,10 @@ export default function PainelReunioes({
       else setSucesso("Visibilidade das presenças atualizada.");
       await recarregarDetalhes();
     } catch (falha) {
-      setErro(textoDoErro(falha, "Não foi possível alterar a publicação das presenças."));
+      await avisarFalhaNasPresencas(
+        falha,
+        "Não foi possível alterar a publicação das presenças.",
+      );
     } finally {
       setSalvando(false);
     }

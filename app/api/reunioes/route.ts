@@ -92,9 +92,7 @@ export async function PUT(request: Request) {
     if (acao === "publicacao_presencas")
       return Response.json(await publicarPresencasEmMassa(registroId, corpo.ids, corpo.publicado));
     if (acao === "status_presencas") {
-      return Response.json(
-        await atualizarStatusPresencasEmMassa(registroId, corpo.situacao, corpo.ids, corpo.filtros),
-      );
+      return Response.json(await atualizarStatusPresencasEmMassa(registroId, corpo));
     }
     if (entidade === "itens")
       return Response.json({ item: await atualizarItemReuniao(registroId, corpo.dados) });
@@ -110,7 +108,9 @@ export async function PUT(request: Request) {
     if (entidade === "votacoes")
       return Response.json({ item: await atualizarVotacaoReuniao(registroId, corpo.dados) });
     if (entidade === "presencas")
-      return Response.json({ item: await atualizarPresencaReuniao(registroId, corpo.dados) });
+      return Response.json({
+        item: await atualizarPresencaReuniao(registroId, corpo.dados, corpo.original),
+      });
     const anterior = await obterReuniao(registroId ?? 0, true);
     const dados = dadosDoCorpo(corpo);
     await conferirArquivosAnexados(dados.documentosNovos);

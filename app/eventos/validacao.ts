@@ -62,9 +62,20 @@ export function dadosDoCorpo(valor: unknown) {
 }
 
 export function idPositivo(valor: unknown, rotulo = "registro") {
-  const id = Number(valor);
+  // uma lista ou um valor lógico não pode virar número sozinho
+  const id = typeof valor === "number" || typeof valor === "string" ? Number(valor) : 0;
   if (!Number.isInteger(id) || id <= 0) throw new ErroEventos(`Escolha um ${rotulo} válido.`);
   return id;
+}
+
+// lê as presenças marcadas na tela, sempre de 1 a 500 e sem repetir
+export function validarSelecaoPresencas(valor: unknown) {
+  if (!Array.isArray(valor) || !valor.length || valor.length > 500)
+    throw new ErroEventos("Selecione de 1 a 500 presenças por vez.");
+  const ids = valor.map((id) => idPositivo(id, "registro de presença"));
+  if (new Set(ids).size !== ids.length)
+    throw new ErroEventos("A seleção tem presenças repetidas. Atualize a página e tente de novo.");
+  return ids;
 }
 
 export function paginaValida(parametros: URLSearchParams) {
@@ -547,7 +558,8 @@ export function validarItemReuniao(valor: unknown) {
 
 export function validarVotacao(valor: unknown) {
   const dados = objetoRecebido(valor);
-  const opcoes = Array.isArray(dados.opcoes) ? dados.opcoes.map(validarOpcaoVotacao) : [];
+  // sem a lista, as opções salvas ficam como estão
+  const opcoes = dados.opcoes === undefined ? null : validarOpcoesVotacao(dados.opcoes);
   return {
     titulo: textoObrigatorio(dados.titulo, 180, "título da votação"),
     pergunta: textoLongo(dados.pergunta ?? dados.proposta, 4000),
@@ -563,6 +575,16 @@ export function validarVotacao(valor: unknown) {
     ativo: booleano(dados.ativo, true),
     opcoes,
   };
+}
+
+// a lista enviada substitui a anterior e por isso nunca pode chegar vazia
+function validarOpcoesVotacao(valor: unknown) {
+  if (!Array.isArray(valor) || !valor.length)
+    throw new ErroEventos("Informe as opções da votação em uma lista.");
+  const opcoes = valor.map(validarOpcaoVotacao);
+  const ids = opcoes.flatMap((opcao) => opcao.id ?? []);
+  if (new Set(ids).size !== ids.length) throw new ErroEventos("A votação tem opções repetidas.");
+  return opcoes;
 }
 
 export function validarOpcaoVotacao(valor: unknown) {

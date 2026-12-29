@@ -14,6 +14,7 @@ import { lerMembrosGecep, prepararMembrosGecep } from "./membros-gecep";
 import { combinarHorario, normalizarTextoBusca, normalizarTurma } from "./normalizacao";
 import { planejarChaveMataMata, quantidadeParesProximos, validarLigacaoPartida } from "./chave";
 import { anoEscolarTurma, placarObrigatorio, tipoDaVitoria } from "./interclasse-utilitarios";
+import { situacoesPresenca } from "./tipos";
 import type {
   AtualizacaoCampeonato,
   AtualizacaoCampeonatoAdministrativa,
@@ -54,6 +55,7 @@ import {
   limiteValido,
   objetoRecebido,
   paginaValida,
+  texto,
   textoFiltro,
   validarAtualizacaoCampeonato,
   validarCampeonato,
@@ -62,11 +64,13 @@ import {
   validarEventoInterno,
   validarFase,
   validarItemReuniao,
+  validarOpcaoVotacao,
   validarPartida,
   validarParticipante,
   validarPresenca,
   validarRepresentante,
   validarReuniao,
+  validarSelecaoPresencas,
   validarVotacao,
 } from "./validacao";
 
@@ -3452,67 +3456,86 @@ export async function atualizarDocumentoReuniao(idRecebido: unknown, valor: unkn
   return formatarDocumento(atualizado!, true);
 }
 
-export async function criarVotacaoReuniao(reuniaoIdRecebido: unknown, valor: unknown) {
+export const criarVotacaoReuniao = (reuniaoId: unknown, valor: unknown) =>
+  comVersaoAtual((inicio) => inserirVotacao(reuniaoId, valor, inicio));
+
+async function inserirVotacao(reuniaoIdRecebido: unknown, valor: unknown, inicio: Estados) {
   const reuniaoId = idPositivo(reuniaoIdRecebido, "reunião");
-  await exigirExistente("reunioes", reuniaoId, "Reunião não encontrada.");
+  const reuniao = await reservarReuniao(reuniaoId, inicio);
   const dados = validarVotacao(valor);
   const d1 = getD1();
-  const linha = await d1
-    .prepare(`${sqlInserirVotacao} RETURNING *`)
-    .bind(reuniaoId, ...valoresVotacao(dados))
-    .first<Linha>();
-  if (!linha) throw new ErroEventos("Não foi possível criar a votação.", 500);
-  if (dados.opcoes.length)
-    await d1.batch(
-      dados.opcoes.map((opcao) =>
-        d1
-          .prepare(sqlInserirOpcaoVotacao)
-          .bind(linha!.id, opcao.texto, opcao.quantidadeVotos, opcao.ordem, binario(opcao.ativo)),
-      ),
-    );
-  return obterVotacao(numero(linha.id), true);
+  // dentro do lote, a votação mais nova da reunião é a que acabou de entrar
+  const resultados = await d1.batch<Linha>([
+    ...reuniao,
+    d1.prepare(`${sqlInserirVotacao} RETURNING id`).bind(reuniaoId, ...valoresVotacao(dados)),
+    ...(dados.opcoes ?? []).map((opcao) =>
+      d1
+        .prepare(
+          `${sqlInserirOpcaoVotacao} SELECT MAX(id), ?, ?, ?, ? FROM votacoes_reuniao WHERE reuniao_id = ?`,
+        )
+        .bind(...valoresOpcao(opcao), reuniaoId),
+    ),
+  ]);
+  return obterVotacao(numero(resultados[reuniao.length].results[0].id), true);
 }
 
-export async function atualizarVotacaoReuniao(idRecebido: unknown, valor: unknown) {
-  const id = idPositivo(idRecebido, "votação");
-  const existente = await obterVotacao(id, true);
-  const dados = validarVotacao({ ...existente, ...(valor as object) });
+// guarda a versão da reunião para o lote inteiro ser refeito se ela mudar no meio
+async function reservarReuniao(id: number, inicio: Estados) {
   const d1 = getD1();
-  const comandos: D1PreparedStatement[] = [
-    d1.prepare(`${sqlAtualizarVotacao} WHERE id = ?`).bind(...valoresVotacao(dados), id),
+  const conferencia = await fixarEstado("reuniao", id, inicio);
+  const versao = await d1
+    .prepare("SELECT versao FROM reunioes WHERE id = ?")
+    .bind(id)
+    .first<number>("versao");
+  if (versao === null) throw new ErroEventos("Reunião não encontrada.", 404);
+  return [
+    conferencia,
+    d1.prepare(`UPDATE reunioes SET ${versaoConferida} WHERE id = ?`).bind(versao, id),
   ];
-  const idsMantidos = dados.opcoes.flatMap((opcao) => (opcao.id ? [opcao.id] : []));
+}
+
+export const atualizarVotacaoReuniao = (idRecebido: unknown, valor: unknown) =>
+  comVersaoAtual((inicio) => salvarVotacao(idRecebido, valor, inicio));
+
+async function salvarVotacao(idRecebido: unknown, valor: unknown, inicio: Estados) {
+  const id = idPositivo(idRecebido, "votação");
+  const recebido = objetoRecebido(valor);
+  const d1 = getD1();
+  const reuniaoId = await d1
+    .prepare("SELECT reuniao_id FROM votacoes_reuniao WHERE id = ?")
+    .bind(id)
+    .first<number>("reuniao_id");
+  if (!reuniaoId) throw new ErroEventos("Votação não encontrada.", 404);
+  const comandos = await reservarReuniao(reuniaoId, inicio);
+  const existente = await obterVotacao(id, true);
+  const dados = validarVotacao({ ...existente, opcoes: undefined, ...recebido });
   comandos.push(
-    idsMantidos.length
-      ? d1
-          .prepare(
-            `UPDATE opcoes_votacao_reuniao SET ativo = 0
-        WHERE votacao_id = ? AND id NOT IN (${idsMantidos.map(() => "?").join(",")})`,
-          )
-          .bind(id, ...idsMantidos)
-      : d1.prepare("UPDATE opcoes_votacao_reuniao SET ativo = 0 WHERE votacao_id = ?").bind(id),
+    d1.prepare(`${sqlAtualizarVotacao} WHERE id = ?`).bind(...valoresVotacao(dados), id),
   );
-  for (const opcao of dados.opcoes) {
-    if (opcao.id) {
-      const pertence = await d1
-        .prepare("SELECT id FROM opcoes_votacao_reuniao WHERE id = ? AND votacao_id = ?")
-        .bind(opcao.id, id)
-        .first();
-      if (!pertence) throw new ErroEventos("Uma opção não pertence a esta votação.");
-      comandos.push(
-        d1
-          .prepare(
-            `UPDATE opcoes_votacao_reuniao SET texto = ?, quantidade_votos = ?, ordem = ?, ativo = ? WHERE id = ?`,
-          )
-          .bind(opcao.texto, opcao.quantidadeVotos, opcao.ordem, binario(opcao.ativo), opcao.id),
-      );
-    } else {
-      comandos.push(
-        d1
-          .prepare(sqlInserirOpcaoVotacao)
-          .bind(id, opcao.texto, opcao.quantidadeVotos, opcao.ordem, binario(opcao.ativo)),
-      );
-    }
+  if (dados.opcoes) {
+    const salvas = new Set(existente.opcoes.map((opcao) => opcao.id));
+    const mantidas = dados.opcoes.flatMap((opcao) => opcao.id ?? []);
+    if (mantidas.some((opcao) => !salvas.has(opcao)))
+      throw new ErroEventos("Uma opção não pertence a esta votação.");
+    comandos.push(
+      d1
+        .prepare(
+          `UPDATE opcoes_votacao_reuniao SET ativo = 0
+        WHERE votacao_id = ? AND id NOT IN (SELECT value FROM json_each(?))`,
+        )
+        .bind(id, JSON.stringify(mantidas)),
+      ...dados.opcoes.map((opcao) =>
+        opcao.id
+          ? d1
+              .prepare(
+                `UPDATE opcoes_votacao_reuniao SET texto = ?, quantidade_votos = ?, ordem = ?, ativo = ? WHERE id = ?`,
+              )
+              .bind(...valoresOpcao(opcao), opcao.id)
+          : d1
+              .prepare(`${sqlInserirOpcaoVotacao} VALUES (?, ?, ?, ?, ?)`)
+              .bind(id, ...valoresOpcao(opcao)),
+      ),
+    );
   }
   await d1.batch(comandos);
   return obterVotacao(id, true);
@@ -3558,23 +3581,79 @@ export async function criarPresencaReuniao(reuniaoIdRecebido: unknown, valor: un
   return formatarPresenca(linha!, true);
 }
 
-export async function atualizarPresencaReuniao(idRecebido: unknown, valor: unknown) {
-  const id = idPositivo(idRecebido, "presença");
+export async function atualizarPresencaReuniao(
+  idRecebido: unknown,
+  valor: unknown,
+  original?: unknown,
+) {
+  const id = idPositivo(idRecebido, "registro de presença");
+  await salvarPresenca(id, valor, original);
   const linha = await getD1()
     .prepare("SELECT * FROM presencas_reuniao WHERE id = ?")
     .bind(id)
     .first<Linha>();
-  if (!linha) throw new ErroEventos("Presença não encontrada.", 404);
-  const dados = validarPresenca({ ...formatarPresenca(linha, true), ...(valor as object) });
-  await getD1()
-    .prepare(`${sqlAtualizarPresenca} WHERE id = ?`)
-    .bind(...valoresPresenca(dados), id)
-    .run();
-  const atualizada = await getD1()
-    .prepare("SELECT * FROM presencas_reuniao WHERE id = ?")
-    .bind(id)
-    .first<Linha>();
-  return formatarPresenca(atualizada!, true);
+  return formatarPresenca(linha!, true);
+}
+
+// grava só o que a pessoa mudou e devolve se alguma coluna foi alterada
+async function salvarPresenca(
+  id: number,
+  valor: unknown,
+  original: unknown,
+  reuniaoId: number | null = null,
+) {
+  const recebido = objetoRecebido(valor);
+  const daTela = original === undefined ? {} : objetoRecebido(original);
+  const d1 = getD1();
+  // outra gravação no meio do pedido faz tudo ser conferido de novo
+  for (let tentativa = 1; tentativa <= 4; tentativa += 1) {
+    const linha = await d1
+      .prepare("SELECT * FROM presencas_reuniao WHERE id = ?")
+      .bind(id)
+      .first<Linha>();
+    if (!linha) throw new ErroEventos("Presença não encontrada.", reuniaoId ? 400 : 404);
+    if (
+      (reuniaoId && numero(linha.reuniao_id) !== reuniaoId) ||
+      (!bool(linha.ativo) && recebido.ativo === undefined)
+    )
+      throw new ErroEventos("Esta presença não está mais na lista da reunião.");
+    const existente = formatarPresenca(linha, true);
+    const ler = (dados: object) => valoresPresenca(validarPresenca({ ...existente, ...dados }));
+    const [atuais, antigos, novos] = [ler({}), ler(daTela), ler(recebido)];
+    const mudou = (coluna: string) => {
+      const posicao = colunasPresenca.indexOf(coluna);
+      return novos[posicao] !== atuais[posicao];
+    };
+    // um nome trocado ou outro vínculo faria a ata mostrar o nome completo
+    if (mudou("representante_id") || (linha.representante_id && mudou("nome_snapshot")))
+      throw new ErroEventos(
+        "A pessoa e o nome desta presença ficam como no dia da reunião e não podem ser trocados.",
+      );
+    const colunas = colunasPresenca.filter((coluna, i) => {
+      if (!mudou(coluna)) return false;
+      // no formulário, o valor que a tela mostrava não conta como edição, mas na lista é uma escolha
+      if (!reuniaoId && novos[i] === antigos[i]) return false;
+      if (antigos[i] !== atuais[i])
+        throw conflitoDeVersao("Esta presença foi alterada por outra pessoa. Nada foi salvo.");
+      return true;
+    });
+    if (!colunas.length) return false;
+    const { meta } = await d1
+      .prepare(
+        `UPDATE presencas_reuniao SET ${colunas.map((coluna) => `${coluna} = ?`).join(", ")},
+      atualizado_em = CURRENT_TIMESTAMP
+      WHERE id = ? AND ${["ativo", ...colunas].map((coluna) => `${coluna} IS ?`).join(" AND ")}`,
+      )
+      .bind(
+        ...colunas.map((coluna) => novos[colunasPresenca.indexOf(coluna)]),
+        id,
+        linha.ativo,
+        ...colunas.map((coluna) => linha[coluna]),
+      )
+      .run();
+    if (numero(meta.changes)) return true;
+  }
+  throw conflitoDeVersao();
 }
 
 export async function arquivarSubentidadeReuniao(
@@ -3666,14 +3745,9 @@ export async function gerarPresencasDeRepresentantes(
 // publica a seleção inteira só se todas as presenças ainda pertencerem à reunião
 export async function publicarPresencasEmMassa(id: unknown, selecao: unknown, publicado: unknown) {
   const reuniao = idPositivo(id, "reunião");
-  if (
-    !Array.isArray(selecao) ||
-    !selecao.length ||
-    selecao.length > 500 ||
-    typeof publicado !== "boolean"
-  )
-    throw new ErroEventos("Escolha de 1 a 500 presenças e informe a visibilidade.");
-  const ids = [...new Set(selecao.map((valor) => idPositivo(valor, "presença")))];
+  const ids = validarSelecaoPresencas(selecao);
+  if (typeof publicado !== "boolean")
+    throw new ErroEventos("Informe se as presenças ficam públicas ou ocultas.");
   const resposta = await getD1()
     .prepare(
       `WITH escolhidas AS (SELECT id FROM presencas_reuniao
@@ -3688,51 +3762,85 @@ export async function publicarPresencasEmMassa(id: unknown, selecao: unknown, pu
   return { atualizadas: resposta.results.length };
 }
 
+const filtrosPresencas = {
+  nivelEnsino: "nivel_ensino_snapshot",
+  turno: "turno_snapshot",
+  serie: "serie_snapshot",
+  turma: "turma_normalizada_snapshot",
+};
+
+// marca as presenças escolhidas ou, só quando o pedido diz isso, todas as filtradas
 export async function atualizarStatusPresencasEmMassa(
   reuniaoIdRecebido: unknown,
-  situacaoRecebida: unknown,
-  idsRecebidos: unknown,
-  filtrosRecebidos: unknown = {},
+  pedido: Record<string, unknown>,
 ) {
   const reuniaoId = idPositivo(reuniaoIdRecebido, "reunião");
-  const situacao = String(situacaoRecebida ?? "") as SituacaoPresenca;
-  if (
-    !["presente", "ausente", "justificada", "nao_se_aplica", "nao_informada"].includes(situacao)
-  ) {
+  const situacao = String(pedido.situacao ?? "") as SituacaoPresenca;
+  if (!situacoesPresenca.includes(situacao))
     throw new ErroEventos("Escolha uma situação de presença válida.");
+  const atualizadas = await marcarPresencas(reuniaoId, situacao, pedido);
+  return { atualizadas, presencas: (await obterReuniao(reuniaoId, true)).presencas };
+}
+
+async function marcarPresencas(
+  reuniaoId: number,
+  situacao: SituacaoPresenca,
+  { ids: selecao, todas, filtros: recebidos, original }: Record<string, unknown>,
+) {
+  if (selecao === undefined && todas !== true)
+    throw new ErroEventos(
+      "Nenhuma presença foi escolhida. Atualize a página e selecione de novo quem você quer marcar.",
+    );
+  if (selecao !== undefined && todas !== undefined && todas !== false)
+    throw new ErroEventos("Envie as presenças escolhidas ou o pedido para todas, não os dois.");
+  const ids = selecao === undefined ? null : validarSelecaoPresencas(selecao);
+  // quem marca uma pessoa informa a situação que estava vendo
+  if (original !== undefined) {
+    if (ids?.length !== 1)
+      throw new ErroEventos("A situação anterior só pode ser informada para uma presença.");
+    return Number(await salvarPresenca(ids[0], { situacao }, original, reuniaoId));
   }
   const filtros: Filtros = { sql: ["reuniao_id = ?", "ativo = 1"], valores: [reuniaoId] };
-  if (Array.isArray(idsRecebidos) && idsRecebidos.length) {
-    if (idsRecebidos.length > 500)
-      throw new ErroEventos("Selecione no máximo 500 presenças por vez.");
-    const ids = idsRecebidos.map((id) => idPositivo(id, "presença"));
-    filtros.sql.push(`id IN (${ids.map(() => "?").join(",")})`);
-    filtros.valores.push(...ids);
+  if (ids) {
+    filtros.sql.push("id IN (SELECT value FROM json_each(?))");
+    filtros.valores.push(JSON.stringify(ids));
   } else {
-    const dados = (
-      filtrosRecebidos && typeof filtrosRecebidos === "object" ? filtrosRecebidos : {}
-    ) as Record<string, unknown>;
-    for (const [campo, coluna] of [
-      ["nivelEnsino", "nivel_ensino_snapshot"],
-      ["turno", "turno_snapshot"],
-      ["serie", "serie_snapshot"],
-      ["turma", "turma_normalizada_snapshot"],
-    ] as const) {
-      const valor = textoFiltro(String(dados[campo] ?? ""), 120);
-      if (valor)
-        adicionarIgual(filtros, coluna, campo === "turma" ? normalizarTurma(valor) : valor);
+    const dados = recebidos === undefined ? {} : objetoRecebido(recebidos, "Filtros inválidos.");
+    for (const [campo, valor] of Object.entries(dados)) {
+      // ignorar um filtro desconhecido mudaria mais gente do que o pedido
+      if (!Object.hasOwn(filtrosPresencas, campo)) throw new ErroEventos("Filtros inválidos.");
+      const filtro = texto(valor, 120);
+      if (filtro)
+        adicionarIgual(
+          filtros,
+          filtrosPresencas[campo as keyof typeof filtrosPresencas],
+          campo === "turma" ? normalizarTurma(filtro) : filtro,
+        );
     }
   }
-  const resultado = await getD1()
-    .prepare(
-      `UPDATE presencas_reuniao SET situacao = ?, atualizado_em = CURRENT_TIMESTAMP ${clausulaWhere(filtros)}`,
-    )
-    .bind(situacao, ...filtros.valores)
-    .run();
-  return {
-    atualizadas: numero(resultado.meta.changes),
-    presencas: (await obterReuniao(reuniaoId, true)).presencas,
-  };
+  const d1 = getD1();
+  const escolhidas = `SELECT COUNT(*) AS total FROM presencas_reuniao ${clausulaWhere(filtros)}`;
+  // a contagem e a mudança ficam no mesmo lote para a seleção valer inteira ou nada mudar
+  const [contagem, mudanca] = await d1.batch<Linha>([
+    d1.prepare(escolhidas).bind(...filtros.valores),
+    d1
+      .prepare(
+        `UPDATE presencas_reuniao SET situacao = ?, atualizado_em = CURRENT_TIMESTAMP
+        ${clausulaWhere(filtros)} AND situacao <> ?
+        ${ids ? `AND (${escolhidas}) = ?` : ""} RETURNING id`,
+      )
+      .bind(
+        situacao,
+        ...filtros.valores,
+        situacao,
+        ...(ids ? [...filtros.valores, ids.length] : []),
+      ),
+  ]);
+  if (ids && totalDaContagem(contagem.results) !== ids.length)
+    throw new ErroEventos(
+      "Uma das presenças escolhidas não está mais na lista desta reunião. Nada foi alterado.",
+    );
+  return mudanca.results.length;
 }
 
 // compõe a página central somente com dtos públicos e limites pequenos
@@ -4802,15 +4910,30 @@ function valoresVotacao(dados: ReturnType<typeof validarVotacao>) {
     binario(dados.ativo),
   ];
 }
-const sqlInserirOpcaoVotacao = `INSERT INTO opcoes_votacao_reuniao (votacao_id, texto, quantidade_votos, ordem, ativo) VALUES (?, ?, ?, ?, ?)`;
+const sqlInserirOpcaoVotacao =
+  "INSERT INTO opcoes_votacao_reuniao (votacao_id, texto, quantidade_votos, ordem, ativo)";
+function valoresOpcao(opcao: ReturnType<typeof validarOpcaoVotacao>) {
+  return [opcao.texto, opcao.quantidadeVotos, opcao.ordem, binario(opcao.ativo)];
+}
 
-const sqlInserirPresenca = `INSERT INTO presencas_reuniao (
-  reuniao_id, representante_id, nome_snapshot, nivel_ensino_snapshot, serie_snapshot, turma_snapshot,
-  turma_normalizada_snapshot, turno_snapshot, funcao_snapshot, situacao, observacao_publica, observacao_interna, publicado, ativo
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
-const sqlAtualizarPresenca = `UPDATE presencas_reuniao SET representante_id = ?, nome_snapshot = ?, nivel_ensino_snapshot = ?,
-  serie_snapshot = ?, turma_snapshot = ?, turma_normalizada_snapshot = ?, turno_snapshot = ?, funcao_snapshot = ?, situacao = ?,
-  observacao_publica = ?, observacao_interna = ?, publicado = ?, ativo = ?, atualizado_em = CURRENT_TIMESTAMP`;
+// a ordem é a mesma dos valores logo abaixo
+const colunasPresenca = [
+  "representante_id",
+  "nome_snapshot",
+  "nivel_ensino_snapshot",
+  "serie_snapshot",
+  "turma_snapshot",
+  "turma_normalizada_snapshot",
+  "turno_snapshot",
+  "funcao_snapshot",
+  "situacao",
+  "observacao_publica",
+  "observacao_interna",
+  "publicado",
+  "ativo",
+];
+const sqlInserirPresenca = `INSERT INTO presencas_reuniao (reuniao_id, ${colunasPresenca.join(", ")})
+  VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 function valoresPresenca(dados: ReturnType<typeof validarPresenca>) {
   return [
     dados.representanteId,

@@ -2,7 +2,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
-import { readFile, readdir } from "node:fs/promises";
+import { mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { getPlatformProxy } from "wrangler";
 import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
 import { dataDoPortal } from "../app/conteudo/periodos.ts";
 
@@ -1013,6 +1016,470 @@ test("a ata preserva o nome de exibição da época sem mostrar o nome completo"
         sqlite.prepare("SELECT nome FROM representantes WHERE id = ?").get(mandato.id).nome,
         mandato.nome,
       );
+    }
+  } finally {
+    await portal.fechar();
+  }
+});
+
+// abre uma reunião com presenças fictícias e devolve atalhos para os pedidos da tela
+async function reuniaoDeTeste(portal, dados = {}) {
+  const { chamar, sqlite } = portal;
+  const pedir = async (method, corpo, esperado = 200) =>
+    (await chamar("/api/reunioes", { method, corpo, esperado })).json();
+  const criar = async (outros = {}) =>
+    (
+      await pedir(
+        "POST",
+        { dados: { titulo: "Lista", tipo: "representantes", data: dataDoPortal(), ...outros } },
+        201,
+      )
+    ).item;
+  const { id } = await criar(dados);
+  const presenca = async (outros = {}, reuniaoId = id) =>
+    (
+      await pedir(
+        "POST",
+        { entidade: "presencas", reuniaoId, dados: { nome: "Pessoa Fictícia", ...outros } },
+        201,
+      )
+    ).item;
+  const marcar = (corpo, esperado) =>
+    pedir("PUT", { acao: "status_presencas", id, situacao: "presente", ...corpo }, esperado);
+  const fotografar = () =>
+    JSON.stringify(
+      [
+        "presencas_reuniao",
+        "votacoes_reuniao",
+        "opcoes_votacao_reuniao",
+        "reunioes",
+        "acoes_painel",
+      ].map((tabela) => sqlite.prepare(`SELECT * FROM ${tabela} ORDER BY id`).all()),
+    );
+  const recusar = async (method, corpo, esperado = 400) => {
+    const antes = fotografar();
+    const resposta = await pedir(method, corpo, esperado);
+    assert.equal(fotografar(), antes, `o pedido recusado mudou o banco: ${JSON.stringify(corpo)}`);
+    return resposta;
+  };
+  const ler = (presencaId) =>
+    sqlite.prepare("SELECT * FROM presencas_reuniao WHERE id = ?").get(presencaId);
+  return { id, pedir, criar, presenca, marcar, recusar, ler };
+}
+
+test("o banco da hospedagem aceita marcar até 500 presenças de uma vez", async () => {
+  const pasta = await mkdtemp(path.join(tmpdir(), "gecep-presencas-"));
+  const configPath = path.join(pasta, "wrangler.json");
+  await writeFile(
+    configPath,
+    JSON.stringify({
+      name: "teste",
+      compatibility_date: "2026-05-20",
+      d1_databases: [{ binding: "DB", database_name: "teste", database_id: "teste" }],
+    }),
+  );
+  const { env, dispose } = await getPlatformProxy({
+    configPath,
+    persist: false,
+    remoteBindings: false,
+  });
+  let portal;
+  try {
+    portal = await abrirPortalMemoria({ variaveis: { DB: env.DB } });
+    const { id, pedir, marcar } = await reuniaoDeTeste(portal);
+    await env.DB.prepare(
+      `INSERT INTO presencas_reuniao (reuniao_id, nome_snapshot)
+      WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 501)
+      SELECT ?, 'Pessoa ' || i FROM n`,
+    )
+      .bind(id)
+      .run();
+    const ids = (
+      await env.DB.prepare("SELECT id FROM presencas_reuniao ORDER BY id").all()
+    ).results.map((item) => item.id);
+    const contar = (situacao) =>
+      env.DB.prepare("SELECT COUNT(*) AS total FROM presencas_reuniao WHERE situacao = ?")
+        .bind(situacao)
+        .first("total");
+    for (const total of [98, 99, 100, 500]) {
+      await marcar({ todas: true, situacao: "nao_informada" });
+      const { atualizadas } = await marcar({ ids: ids.slice(0, total) });
+      assert.equal(atualizadas, total);
+      assert.equal(await contar("presente"), total);
+    }
+    await marcar({ ids, situacao: "ausente" }, 400);
+    assert.equal(await contar("ausente"), 0);
+    // a quantidade conta só quem mudou de situação
+    assert.equal((await marcar({ todas: true })).atualizadas, 1);
+    assert.equal((await marcar({ ids: ids.slice(0, 3) })).atualizadas, 0);
+
+    // retirar uma entre muitas opções também passa do limite antigo
+    const opcoes = Array.from({ length: 120 }, (_, i) => ({ texto: `Opção ${i + 1}` }));
+    const { item } = await pedir(
+      "POST",
+      { entidade: "votacoes", reuniaoId: id, dados: { titulo: "Muitas opções", opcoes } },
+      201,
+    );
+    assert.equal(item.opcoes.length, 120);
+    await pedir("PUT", {
+      entidade: "votacoes",
+      id: item.id,
+      dados: { opcoes: item.opcoes.slice(1) },
+    });
+    assert.equal(
+      await env.DB.prepare(
+        "SELECT COUNT(*) AS total FROM opcoes_votacao_reuniao WHERE ativo = 1",
+      ).first("total"),
+      119,
+    );
+  } finally {
+    await portal?.fechar();
+    await dispose();
+    await rm(pasta, { recursive: true, force: true });
+  }
+});
+
+test("uma seleção de presenças inválida não muda nenhuma linha", async () => {
+  const portal = await abrirPortalMemoria();
+  try {
+    const { id, pedir, criar, presenca, marcar, recusar, ler } = await reuniaoDeTeste(portal);
+    const [a, b, retirada] = [await presenca(), await presenca(), await presenca()];
+    const alheia = await presenca({}, (await criar({ titulo: "Outra" })).id);
+    await portal.chamar(`/api/reunioes?entidade=presencas&id=${retirada.id}&acao=arquivar`, {
+      method: "DELETE",
+    });
+    const status = { acao: "status_presencas", id, situacao: "presente" };
+    for (const ids of [
+      [a.id, a.id],
+      [a.id, String(a.id)],
+      [a.id, alheia.id],
+      [a.id, retirada.id],
+      [a.id, 999999],
+      [a.id, 0],
+      [a.id, true],
+      [[a.id]],
+      [null],
+      [],
+      "1",
+      1,
+      true,
+      null,
+      { 0: a.id },
+    ])
+      await recusar("PUT", { ...status, ids });
+    for (const ids of ["1", [], [a.id, a.id], [true], [[a.id]]])
+      await recusar("PUT", { acao: "publicacao_presencas", id, ids, publicado: true });
+    // sem a lista e sem o pedido para todas, uma página antiga recebe a orientação
+    for (const corpo of [{}, { todas: false }, { todas: "true" }, { todas: 1 }, { filtros: {} }])
+      assert.match((await recusar("PUT", { ...status, ...corpo })).erro, /atualize a página/i);
+    await recusar("PUT", { ...status, todas: true, ids: [a.id] });
+    for (const filtros of ["manha", ["manha"], 1, { turno: {} }, { situacao: "ausente" }])
+      await recusar("PUT", { ...status, todas: true, filtros });
+
+    assert.equal((await marcar({ ids: [a.id] })).atualizadas, 1);
+    assert.equal(ler(b.id).situacao, "nao_informada");
+    assert.equal((await marcar({ todas: true, situacao: "ausente" })).atualizadas, 2);
+    assert.equal(ler(retirada.id).situacao, "nao_informada");
+    assert.equal(ler(alheia.id).situacao, "nao_informada");
+    await pedir("PUT", { acao: "publicacao_presencas", id, ids: [a.id, b.id], publicado: true });
+  } finally {
+    await portal.fechar();
+  }
+});
+
+test("marcar todas as presenças respeita os filtros da tela", async () => {
+  const portal = await abrirPortalMemoria();
+  try {
+    const { presenca, marcar, ler } = await reuniaoDeTeste(portal);
+    const manha = await presenca({ turno: "manha", nivelEnsino: "medio", serie: "1", turma: "1A" });
+    const noite = await presenca({ turno: "noite", nivelEnsino: "medio", serie: "2", turma: "2B" });
+    for (const filtros of [
+      { turno: "manha", nivelEnsino: "", serie: "", turma: "" },
+      { turno: "manha", nivelEnsino: "medio" },
+      { serie: "1" },
+      { turma: "1ºA" },
+    ]) {
+      await marcar({ todas: true, situacao: "ausente" });
+      assert.equal((await marcar({ todas: true, filtros })).atualizadas, 1);
+      assert.equal(ler(manha.id).situacao, "presente");
+      assert.equal(ler(noite.id).situacao, "ausente");
+    }
+    assert.equal((await marcar({ todas: true, filtros: { turno: "tarde" } })).atualizadas, 0);
+  } finally {
+    await portal.fechar();
+  }
+});
+
+test("a votação e as opções são salvas juntas ou nada muda", async () => {
+  const portal = await abrirPortalMemoria();
+  try {
+    const { sqlite, chamar } = portal;
+    const { id, pedir, recusar } = await reuniaoDeTeste(portal, { publicado: true });
+    const versao = () => sqlite.prepare("SELECT versao FROM reunioes WHERE id = ?").get(id).versao;
+    const dados = {
+      titulo: "Votação",
+      publicado: true,
+      interno: false,
+      opcoes: [{ texto: "Sim" }, { texto: "Não" }],
+    };
+    const criacao = { entidade: "votacoes", reuniaoId: id, dados };
+    sqlite.exec(`CREATE TRIGGER falha_na_opcao BEFORE INSERT ON opcoes_votacao_reuniao
+      WHEN NEW.texto = 'Não' BEGIN SELECT RAISE(ABORT, 'falha simulada'); END`);
+    await recusar("POST", criacao, 500);
+    sqlite.exec("DROP TRIGGER falha_na_opcao");
+    const inicial = versao();
+    const { item } = await pedir("POST", criacao, 201);
+    assert.deepEqual(
+      item.opcoes.map((opcao) => opcao.texto),
+      ["Sim", "Não"],
+    );
+    assert.equal(versao(), inicial + 1);
+    assert.equal(sqlite.prepare("SELECT COUNT(*) total FROM votacoes_reuniao").get().total, 1);
+
+    const editar = (novos) => ({ entidade: "votacoes", id: item.id, dados: novos });
+    const [sim, nao] = item.opcoes;
+    sqlite.exec(`CREATE TRIGGER falha_na_opcao BEFORE UPDATE ON opcoes_votacao_reuniao
+      WHEN NEW.texto = 'Falha' BEGIN SELECT RAISE(ABORT, 'falha simulada'); END`);
+    await recusar(
+      "PUT",
+      editar({ titulo: "Outro", opcoes: [sim, { ...nao, texto: "Falha" }, { texto: "Nova" }] }),
+      500,
+    );
+    sqlite.exec("DROP TRIGGER falha_na_opcao");
+
+    const outra = (await pedir("POST", criacao, 201)).item;
+    for (const opcoes of [
+      {},
+      "Sim",
+      null,
+      1,
+      true,
+      [],
+      ["Sim"],
+      [{ texto: {} }, nao],
+      [sim, sim],
+      [sim, outra.opcoes[0]],
+      [sim, { id: 999999, texto: "Sumiu" }],
+    ])
+      await recusar("PUT", editar({ opcoes }));
+    for (const opcoes of [{}, "Sim", null, []])
+      await recusar("POST", { ...criacao, dados: { ...dados, opcoes } });
+    for (const invalido of ["texto", ["Sim"], null]) await recusar("PUT", editar(invalido));
+
+    const antes = versao();
+    await pedir("PUT", editar({ opcoes: [{ ...sim, quantidadeVotos: 7 }, { texto: "Branco" }] }));
+    assert.equal(versao(), antes + 1);
+    const abertas = async () =>
+      (await (await chamar(`/api/reunioes/${id}`, { jar: new Map() })).json()).votacoes
+        .find((votacao) => votacao.id === item.id)
+        .opcoes.map((opcao) => [opcao.texto, opcao.quantidadeVotos]);
+    const esperadas = [
+      ["Sim", 7],
+      ["Branco", 0],
+    ];
+    assert.deepEqual(await abertas(), esperadas);
+    // sem a lista, a edição não devolve a opção que já tinha saído
+    await pedir("PUT", editar({ resultado: "Aprovada" }));
+    assert.deepEqual(await abertas(), esperadas);
+  } finally {
+    await portal.fechar();
+  }
+});
+
+test("salvar uma votação não atrapalha quem está com a reunião aberta", async () => {
+  const portal = await abrirPortalMemoria();
+  try {
+    const { id, pedir } = await reuniaoDeTeste(portal);
+    const { item } = await (await portal.chamar(`/api/reunioes/${id}?todos=1`)).json();
+    const dados = { titulo: "Votação", opcoes: [{ texto: "Sim" }, { texto: "Não" }] };
+    await pedir("POST", { entidade: "votacoes", reuniaoId: id, dados }, 201);
+    const salva = await pedir("PUT", {
+      id,
+      versao: item.versao,
+      original: { local: item.local },
+      dados: { local: "Auditório" },
+    });
+    assert.equal(salva.item.local, "Auditório");
+  } finally {
+    await portal.fechar();
+  }
+});
+
+test("a presença ligada a um mandato conserva a pessoa e o nome guardado", async () => {
+  const portal = await abrirPortalMemoria();
+  try {
+    const { sqlite, chamar } = portal;
+    const { id, pedir, presenca, recusar, ler } = await reuniaoDeTeste(portal, { publicado: true });
+    const inserir = (nome, exibicao) =>
+      Number(
+        sqlite
+          .prepare(
+            `INSERT INTO representantes (nome, nome_exibicao, nome_normalizado, nivel_ensino, serie,
+            turma, turma_normalizada, turno, funcao, ano)
+            VALUES (?, ?, ?, 'medio', '1', '1A', '1a', 'manha', 'titular', ?)`,
+          )
+          .run(nome, exibicao, nome.toLowerCase(), Number(dataDoPortal().slice(0, 4)))
+          .lastInsertRowid,
+      );
+    const ana = inserir("Ana Fictícia Souza", "Ana");
+    const bia = inserir("Bia Fictícia Moura", "Bia");
+    const ligada = await presenca({ representanteId: ana, publicado: true });
+    const digitada = await presenca({ nome: "Convidado Fictício" });
+    const editar = (alvo, dados) => ({ entidade: "presencas", id: alvo.id, dados });
+    for (const dados of [
+      { nome: "Ana Fictícia Souza" },
+      { nomeSnapshot: "Ana Fictícia Souza" },
+      { representanteId: bia },
+      { representanteId: null },
+      { representanteId: "" },
+      { situacao: "presente", representanteId: null, nome: "Ana Fictícia Souza" },
+    ])
+      await recusar("PUT", editar(ligada, dados));
+    await recusar("PUT", editar(digitada, { representanteId: bia }));
+    await recusar("PUT", editar(digitada, "texto"));
+
+    // reenviar o registro como veio continua aceito
+    await pedir(
+      "PUT",
+      editar(ligada, { ...ligada, situacao: "justificada", observacaoPublica: "Avisou" }),
+    );
+    assert.equal(ler(ligada.id).situacao, "justificada");
+    assert.equal(ler(ligada.id).nome_snapshot, "Ana");
+    await pedir("PUT", editar(digitada, { nome: "Convidada Fictícia", turma: "3A" }));
+    assert.equal(ler(digitada.id).nome_snapshot, "Convidada Fictícia");
+    assert.equal(ler(digitada.id).turma_normalizada_snapshot, "3a");
+    const publica = await (await chamar(`/api/reunioes/${id}`, { jar: new Map() })).text();
+    assert.ok(publica.includes('"Ana"') && !publica.includes("Souza"));
+  } finally {
+    await portal.fechar();
+  }
+});
+
+test("duas pessoas só entram em conflito quando mudam o mesmo dado da presença", async () => {
+  const portal = await abrirPortalMemoria();
+  try {
+    const { sqlite, d1 } = portal;
+    const { id, pedir, criar, presenca, marcar, recusar, ler } = await reuniaoDeTeste(portal);
+    const { id: alvo } = await presenca();
+    const original = { situacao: "nao_informada", observacaoInterna: "", publicado: false };
+    const pedido = (dados, outro = original) => ({
+      entidade: "presencas",
+      id: alvo,
+      dados,
+      original: outro,
+    });
+    await pedir("PUT", pedido({ situacao: "presente" }));
+    const { erro, detalhes } = await recusar("PUT", pedido({ situacao: "ausente" }), 409);
+    assert.match(erro, /outra pessoa/);
+    assert.equal(detalhes.conflito, true);
+    // o mesmo valor, outro campo e um campo que a pessoa não tocou continuam aceitos
+    await pedir("PUT", pedido({ situacao: "presente" }));
+    await pedir("PUT", pedido({ observacaoInterna: "Chegou depois" }));
+    await pedir("PUT", pedido({ situacao: "nao_informada", publicado: true }));
+    const { situacao, observacao_interna, publicado } = ler(alvo);
+    assert.deepEqual([situacao, observacao_interna, publicado], ["presente", "Chegou depois", 1]);
+    await pedir("PUT", pedido({ situacao: "ausente" }, { situacao: "presente" }));
+    for (const outro of ["presente", [], null, { situacao: "inexistente" }])
+      await recusar("PUT", pedido({ situacao: "presente" }, outro));
+
+    // a marcação de uma pessoa na lista leva a situação que a tela mostrava
+    const daTela = (nova, antiga, esperado) =>
+      marcar({ ids: [alvo], situacao: nova, original: { situacao: antiga } }, esperado);
+    assert.equal((await daTela("justificada", "presente", 409)).detalhes.conflito, true);
+    assert.equal(ler(alvo).situacao, "ausente");
+    assert.equal((await daTela("ausente", "presente")).atualizadas, 0);
+    assert.equal((await daTela("justificada", "ausente")).atualizadas, 1);
+    const status = { acao: "status_presencas", id, situacao: "presente", original };
+    const segunda = await presenca();
+    const alheia = await presenca({}, (await criar({ titulo: "Outra" })).id);
+    await recusar("PUT", { ...status, ids: [alvo, segunda.id] });
+    await recusar("PUT", { ...status, todas: true });
+    await recusar("PUT", { ...status, ids: [alheia.id] });
+
+    // a outra pessoa grava depois da leitura e antes do comando deste pedido
+    const preparar = d1.prepare;
+    const atrasar = async (coluna, valor, corpo, esperado) => {
+      let interferiu = false;
+      d1.prepare = (sql) => {
+        if (!interferiu && /^UPDATE presencas_reuniao/.test(sql)) {
+          interferiu = true;
+          sqlite.prepare(`UPDATE presencas_reuniao SET ${coluna} = ? WHERE id = ?`).run(valor, alvo);
+        }
+        return preparar(sql);
+      };
+      try {
+        await pedir("PUT", corpo, esperado);
+      } finally {
+        d1.prepare = preparar;
+      }
+      assert.ok(interferiu);
+    };
+    const tela = { situacao: "justificada", observacaoPublica: "" };
+    await atrasar("situacao", "ausente", pedido({ situacao: "presente" }, tela), 409);
+    assert.equal(ler(alvo).situacao, "ausente");
+    await atrasar("situacao", "presente", pedido({ observacaoPublica: "Oi" }, tela));
+    assert.deepEqual([ler(alvo).situacao, ler(alvo).observacao_publica], ["presente", "Oi"]);
+    await atrasar("ativo", 0, pedido({ situacao: "ausente" }, { situacao: "presente" }), 400);
+    assert.equal(ler(alvo).situacao, "presente");
+    await recusar("PUT", pedido({ situacao: "ausente" }, { situacao: "presente" }));
+  } finally {
+    await portal.fechar();
+  }
+});
+
+test("marcar de novo a situação da tela avisa quando outra pessoa já mudou a presença", async () => {
+  const portal = await abrirPortalMemoria();
+  try {
+    const { sqlite, d1 } = portal;
+    const { id, pedir, presenca, marcar, recusar, ler } = await reuniaoDeTeste(portal);
+    const { id: alvo } = await presenca({ situacao: "ausente" });
+    const pedido = (situacao, antiga) => ({
+      acao: "status_presencas",
+      id,
+      ids: [alvo],
+      situacao,
+      original: { situacao: antiga },
+    });
+    const { erro, detalhes } = await recusar("PUT", pedido("presente", "presente"), 409);
+    assert.match(erro, /alterada por outra pessoa/);
+    assert.equal(detalhes.conflito, true);
+    assert.equal((await marcar(pedido("ausente", "presente"))).atualizadas, 0);
+    assert.equal((await marcar(pedido("ausente", "ausente"))).atualizadas, 0);
+    // no formulário, o mesmo valor é só um campo que a pessoa não tocou
+    await pedir("PUT", {
+      entidade: "presencas",
+      id: alvo,
+      dados: { situacao: "presente", observacaoInterna: "Nota" },
+      original: { situacao: "presente", observacaoInterna: "" },
+    });
+    assert.deepEqual([ler(alvo).situacao, ler(alvo).observacao_interna], ["ausente", "Nota"]);
+
+    // a outra pessoa grava depois que o pedido chegou, antes da leitura ou da gravação
+    const preparar = d1.prepare;
+    for (const [comando, antes, outra, pedida, esperado] of [
+      ["SELECT *", "presente", "ausente", "presente", 409],
+      ["UPDATE", "presente", "justificada", "ausente", 409],
+      ["UPDATE", "presente", "ausente", "ausente", 200],
+    ]) {
+      const definir = (valor) =>
+        sqlite.prepare("UPDATE presencas_reuniao SET situacao = ? WHERE id = ?").run(valor, alvo);
+      definir(antes);
+      let interferiu = false;
+      d1.prepare = (sql) => {
+        if (!interferiu && sql.startsWith(comando) && sql.includes("presencas_reuniao")) {
+          interferiu = true;
+          definir(outra);
+        }
+        return preparar(sql);
+      };
+      try {
+        const resposta = await pedir("PUT", pedido(pedida, antes), esperado);
+        assert.equal(resposta.atualizadas, esperado === 200 ? 0 : undefined);
+      } finally {
+        d1.prepare = preparar;
+      }
+      assert.ok(interferiu);
+      assert.equal(ler(alvo).situacao, outra);
     }
   } finally {
     await portal.fechar();
