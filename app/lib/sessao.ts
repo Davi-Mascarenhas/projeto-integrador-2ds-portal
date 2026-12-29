@@ -32,10 +32,11 @@ export type UsuarioPainel = {
   provisoria: boolean;
 };
 
-// vale por um único pedido e guarda a queda do banco ou a sessão já conferida
+// vale por um único pedido e guarda o resultado da conferência da sessão
 export const conferenciaDaSessao = new AsyncLocalStorage<{
   falha?: SessaoIndisponivel;
   usuario?: UsuarioPainel | null;
+  provisoria?: boolean;
 }>();
 
 // separa a queda do banco de uma sessão que já não vale
@@ -48,13 +49,22 @@ export class SessaoIndisponivel extends Error {
   }
 }
 
+// quem não aceita a senha provisória de propósito trata essa sessão como a de um visitante
+type OpcoesSessao = { aceitarProvisoria?: boolean };
+
 // verifica se existe uma sessão válida
-export async function obterUsuarioPainel(): Promise<UsuarioPainel | null> {
+export async function obterUsuarioPainel({
+  aceitarProvisoria = false,
+}: OpcoesSessao = {}): Promise<UsuarioPainel | null> {
   // lê o token guardado no cookie
   const armazenamento = await cookies();
   const token = armazenamento.get(NOME_COOKIE_SESSAO)?.value;
   if (!token) return null;
-  return obterUsuarioPeloToken(token);
+  const usuario = await obterUsuarioPeloToken(token);
+  if (!usuario?.provisoria || aceitarProvisoria) return usuario;
+  const conferencia = conferenciaDaSessao.getStore();
+  if (conferencia) conferencia.provisoria = true;
+  return null;
 }
 
 // confere antes de abrir o painel, porque a página começa a ser enviada antes da leitura
@@ -124,9 +134,13 @@ export async function obterUsuarioPeloToken(token: string): Promise<UsuarioPaine
 }
 
 // exige uma sessão válida antes de abrir o painel
-export async function exigirUsuarioPainel(retorno = "/painel") {
+export async function exigirUsuarioPainel(retorno: string) {
   // a página já começou a ser enviada e por isso usa a leitura feita no início do pedido
-  const usuario = conferenciaDaSessao.getStore()?.usuario ?? (await obterUsuarioPainel());
+  const usuario =
+    conferenciaDaSessao.getStore()?.usuario ??
+    (await obterUsuarioPainel({ aceitarProvisoria: true }));
+  // a senha pessoal é criada na página inicial e as outras não abrem antes dela
+  if (usuario?.provisoria && retorno !== "/painel") redirect("/painel");
   if (usuario) return usuario;
   redirect(`/login?returnTo=${encodeURIComponent(caminhoSeguro(retorno))}`);
 }

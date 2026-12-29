@@ -22,7 +22,7 @@ export async function POST(request: Request) {
   if (!origemValida(request)) return new Response("Origem inválida.", { status: 403 });
 
   // encerra só esta entrada no servidor e mantém o histórico da gestão
-  const usuario = await obterUsuarioPainel();
+  const usuario = await obterUsuarioPainel({ aceitarProvisoria: true });
   if (usuario) {
     try {
       await getD1()

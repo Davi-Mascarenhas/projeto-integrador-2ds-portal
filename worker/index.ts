@@ -137,7 +137,11 @@ const worker = {
     return ambienteDaRequisicao.run(env, async () => {
       const aviso = await avisoDePreparacao(request, api);
       if (aviso) return protegerResposta(aviso, url, politica || politicaDaPagina());
-      const conferencia: { falha?: Error; usuario?: UsuarioPainel | null } = {};
+      const conferencia: {
+        falha?: Error;
+        usuario?: UsuarioPainel | null;
+        provisoria?: boolean;
+      } = {};
       const semSessao = () => {
         console.error("Não foi possível conferir a sessão.", conferencia.falha);
         const resposta = avisoDaSessao(request, url, api);
@@ -161,6 +165,12 @@ const worker = {
         handler.fetch(request, env, ctx),
       );
       if (conferencia.falha) return semSessao();
+      // a rota recusou a senha provisória como faria com um visitante
+      if (conferencia.provisoria && resposta.status === 401)
+        return protegerResposta(
+          Response.json({ erro: "Conclua o primeiro acesso para continuar." }, { status: 403 }),
+          url,
+        );
       try {
         await concluirHistoricoAcao(historico, resposta);
       } catch (erro) {

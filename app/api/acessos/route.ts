@@ -21,7 +21,10 @@ import {
 import { lerObjetoJson, ErroJsonInvalido } from "../../lib/corpo-json";
 import {
   autorizacaoDaTroca,
+  avisarFalha,
   conferirResponsavel,
+  orientacoes,
+  prepararRegistro,
   recusar,
   salvarAcesso,
   solicitarTroca,
@@ -156,6 +159,15 @@ async function alterar(request: Request) {
           login,
         ]
       : [];
+    const acao =
+      request.method === "POST" ? "criou" : request.method === "PUT" ? "trocou a senha" : "revogou";
+    const registro = prepararRegistro(usuario, acao, cargo, id || "criado");
+    const propria = id === usuario.acessoId && request.method === "PUT";
+    const orientacao = propria ? orientacoes.propria : orientacoes.acessos;
+    // prepara a nova sessão antes para nada falhar depois da troca
+    const novaSessao = propria
+      ? await criarTokenSessao({ id, versao: versao + 1 }, usuario.entradaId)
+      : "";
     const revisar = "A operação mudou ou ainda não há três aprovações válidas para este pedido.";
 
     if (!excluindo) {
@@ -204,7 +216,7 @@ async function alterar(request: Request) {
             cargo,
             ...parametros,
           );
-        const criado = await salvarAcesso(comando, pedidoId);
+        const criado = await salvarAcesso(comando, registro, orientacao, pedidoId);
         if (!criado) return recusar(protegido ? revisar : "Esta vaga já está ocupada.");
         id = criado.id;
       } else {
@@ -225,8 +237,7 @@ async function alterar(request: Request) {
             versao,
             ...parametros,
           );
-        if (!(await salvarAcesso(comando, pedidoId))) return recusar(revisar);
-        versao += 1;
+        if (!(await salvarAcesso(comando, registro, orientacao, pedidoId))) return recusar(revisar);
       }
     } else {
       const comando = banco
@@ -236,16 +247,8 @@ async function alterar(request: Request) {
           AND ${guarda} RETURNING id`,
         )
         .bind(id, versao, ...parametros);
-      if (!(await salvarAcesso(comando, pedidoId))) return recusar(revisar);
+      if (!(await salvarAcesso(comando, registro, orientacao, pedidoId))) return recusar(revisar);
     }
-    const acao =
-      request.method === "POST" ? "criou" : request.method === "PUT" ? "trocou a senha" : "revogou";
-    await banco
-      .prepare(
-        "INSERT INTO auditoria_acessos (autor_id, autor_nome, acao, cargo, acesso_id) VALUES (?, ?, ?, ?, ?)",
-      )
-      .bind(usuario.acessoId, usuario.nome, acao, cargo, id)
-      .run();
     const respostaFinal = NextResponse.json(
       {
         id,
@@ -259,18 +262,14 @@ async function alterar(request: Request) {
         headers: { "cache-control": "private, no-store" },
       },
     );
-    if (id === usuario.acessoId && request.method === "PUT")
-      respostaFinal.cookies.set(
-        NOME_COOKIE_SESSAO,
-        await criarTokenSessao({ id, versao }, usuario.entradaId),
-        {
-          httpOnly: true,
-          sameSite: "lax",
-          secure: new URL(request.url).protocol === "https:",
-          path: "/",
-          maxAge: 28800,
-        },
-      );
+    if (novaSessao)
+      respostaFinal.cookies.set(NOME_COOKIE_SESSAO, novaSessao, {
+        httpOnly: true,
+        sameSite: "lax",
+        secure: new URL(request.url).protocol === "https:",
+        path: "/",
+        maxAge: 28800,
+      });
     if (id === usuario.acessoId && request.method === "DELETE")
       respostaFinal.cookies.set(NOME_COOKIE_SESSAO, "", {
         httpOnly: true,
@@ -290,8 +289,7 @@ async function alterar(request: Request) {
         },
         { status: 409 },
       );
-    console.error("Falha no registro de acessos", erro);
-    return Response.json({ erro: "Não foi possível alterar o acesso." }, { status: 500 });
+    return avisarFalha(erro, "Não foi possível alterar o acesso.");
   }
 }
 export const POST = alterar;

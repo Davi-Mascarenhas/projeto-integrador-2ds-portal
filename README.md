@@ -64,7 +64,7 @@ Nos formulários, a opção de preservar identidade pede confirmação e desativ
 
 Sugestões têm o limite de três envios por hora em cada navegador. No login, cinco erros exigem uma espera de 15 minutos. Mais cinco erros bloqueiam o navegador por 24 horas. Uma entrada correta reinicia esse contador. Em produção há também uma proteção de 12 tentativas por minuto para o mesmo login.
 
-Para trocar a senha geral, cada titular de **Presidente**, **Vice-presidente** e **Primeiro-secretário** precisa ativar sua senha pessoal. Em **Senha do administrador**, o administrador solicita a troca e os três titulares aprovam separadamente. Quem fez o pedido pode definir a nova senha após os três votos, dentro de sete dias. Uma recusa encerra o pedido.
+Para trocar a senha geral, cada titular de **Presidente**, **Vice-presidente** e **Primeiro-secretário** precisa ativar sua senha pessoal. Entregue a senha provisória em mãos e só ao próprio titular. Ela serve apenas para entrar e criar a senha pessoal; o restante do painel abre depois disso. Em **Senha do administrador**, o administrador solicita a troca e os três titulares aprovam separadamente. Quem fez o pedido pode definir a nova senha após os três votos, dentro de sete dias. Uma recusa encerra o pedido.
 
 O ano inicial acompanha o calendário. Use o seletor de ano para consultar o histórico ou preparar 2027 e os próximos períodos. Eventos, reuniões e interclasses também aceitam datas e edições futuras. Informe as datas de início e fim dos mandatos; representantes encerrados ou futuros não aparecem como atuais. Na virada do ano, as turmas antigas vão para o histórico. Cadastre as novas no ano corrente.
 

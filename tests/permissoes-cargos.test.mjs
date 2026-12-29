@@ -4,8 +4,9 @@ import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFile, readdir } from "node:fs/promises";
 import { cargosPainel, obterCargo } from "../app/lib/cargos.ts";
+import { cargosAprovadores } from "../app/lib/regras-acesso.ts";
 import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
-import { entrarNoTeste } from "./apoio/aprovacoes.mjs";
+import { ativarTitular, entrarNoTeste } from "./apoio/aprovacoes.mjs";
 import { anoDoPortal, dataDoPortal } from "../app/conteudo/periodos.ts";
 
 test("a administração gerencia cargos sem transferir seus privilégios e a consulta não permite mudanças", async () => {
@@ -497,7 +498,10 @@ test("a administração gerencia cargos sem transferir seus privilégios e a con
       ["vice-presidente", "viceteste"],
     ]) {
       const acesso = await criarAcesso(cargo, login);
-      const protegido = (await entrar(acesso.login, acesso.senha)).jar;
+      const titular = { login, provisoria: acesso.senha, senha: "senha.pessoal." + login };
+      titular.sessaoProvisoria = (await entrar(login, acesso.senha)).jar;
+      await ativarTitular(chamar, titular);
+      const protegido = titular.jar;
       await chamar("/api/conteudo", {
         jar: protegido,
         method: "POST",
@@ -583,7 +587,12 @@ async function prepararMapa(t) {
         },
       }),
     );
-    return entrarNoTeste(chamar, login, senha);
+    const jar = await entrarNoTeste(chamar, login, senha);
+    if (!cargosAprovadores.includes(cargo)) return jar;
+    // o titular cria a senha pessoal antes de usar o painel
+    const titular = { login, provisoria: senha, senha: "senha.pessoal." + login };
+    await ativarTitular(chamar, Object.assign(titular, { sessaoProvisoria: jar }));
+    return titular.jar;
   }
   const pedir = (jar, method, corpo, esperado = 200) =>
     json(chamar("/api/mapa", { jar, method, corpo, esperado }));

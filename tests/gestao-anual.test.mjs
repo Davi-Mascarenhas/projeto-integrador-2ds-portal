@@ -3,6 +3,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
 import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
+import { ativarTitular, entrarNoTeste } from "./apoio/aprovacoes.mjs";
 import { anoDoPortal } from "../app/conteudo/periodos.ts";
 
 const membro = {
@@ -109,6 +110,7 @@ test("a senha de um presidente não substitui a senha geral e as tentativas têm
   const { chamar, senhaAdmin } = portal;
   try {
     const senhaPresidente = "senha.presidente*2026";
+    const provisoria = "senha.provisoria*2026";
     await chamar("/api/acessos", {
       method: "POST",
       esperado: 201,
@@ -116,18 +118,15 @@ test("a senha de um presidente não substitui a senha geral e as tentativas têm
         cargo: "presidente",
         nome: "Presidente de teste",
         login: "presidente",
-        novaSenha: senhaPresidente,
+        novaSenha: provisoria,
         senhaAtual: senhaAdmin,
         confirmado: true,
       },
     });
-    const jar = new Map();
-    await chamar("/api/login", {
-      method: "POST",
-      esperado: 303,
-      jar,
-      formulario: { login: "presidente", senha: senhaPresidente, returnTo: "/painel" },
-    });
+    const titular = { login: "presidente", provisoria, senha: senhaPresidente };
+    titular.sessaoProvisoria = await entrarNoTeste(chamar, titular.login, provisoria);
+    await ativarTitular(chamar, titular);
+    const { jar } = titular;
     await chamar("/api/equipe/proximo-ano", {
       method: "POST",
       esperado: 403,

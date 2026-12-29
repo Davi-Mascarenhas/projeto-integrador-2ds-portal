@@ -753,7 +753,8 @@ test("a falha do servidor não gasta as confirmações da conta nem do navegador
   const portal = await abrirComRede(t);
   t.mock.method(console, "error", () => {});
   await telasDeSenha(portal.enviar, portal.sessao()).cargos("incorreta");
-  for (const nome of ["acessos", "cargos", "votos", "gestao"])
+  // as telas de senha avisam que o serviço está fora e que nada mudou
+  for (const [nome, falha] of [["acessos", 503], ["cargos", 500], ["votos", 503], ["gestao", 500]])
     for (const passo of [
       reservaDoNavegador,
       /SELECT \* FROM acessos_painel WHERE (id = \? AND versao|cargo = 'geral')/,
@@ -763,11 +764,11 @@ test("a falha do servidor não gasta as confirmações da conta nem do navegador
       const cookie = `${portal.sessao()}; ${comCookie(navegador)}`;
       const tela = telasDeSenha(portal.enviar, cookie)[nome];
       const voltar = falharEm(portal, passo);
-      assert.equal(await situacao(tela(portal.senhaAdmin)), 500, `${nome} ${passo}`);
+      assert.equal(await situacao(tela(portal.senhaAdmin)), falha, `${nome} ${passo}`);
       assert.equal(contagem(portal.sqlite, `navegador = '${navegador}'`), 0, `${nome} ${passo}`);
       const respostas = await emDobro(() => tela(portal.senhaAdmin));
       voltar();
-      assert.ok(respostas.includes(500), `${nome} ${passo}`);
+      assert.ok(respostas.includes(falha), `${nome} ${passo}`);
       assert.equal(contagem(portal.sqlite, "navegador LIKE 'conta:%'"), 1, `${nome} ${passo}`);
     }
   const telas = telasDeSenha(portal.enviar, portal.sessao());

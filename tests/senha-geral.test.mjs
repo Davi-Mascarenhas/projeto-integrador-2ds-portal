@@ -1,6 +1,7 @@
 // confere cada etapa no servidor compilado com dados que só existem durante o teste
 import test from "node:test";
 import assert from "node:assert/strict";
+import { readFile, readdir } from "node:fs/promises";
 import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
 import { ativarTitular, cadastrarTitulares, entrarNoTeste, votar } from "./apoio/aprovacoes.mjs";
 
@@ -343,4 +344,514 @@ test("a autorização não pode ser transferida para outro administrador ou outr
     2,
   );
   await trocar(pedidoTroca, 200);
+});
+
+// recusa só a gravação do histórico para a troca falhar no último passo
+function falharNoHistorico(t, sqlite) {
+  sqlite.exec(`CREATE TRIGGER historico_fora BEFORE INSERT ON auditoria_acessos
+    BEGIN SELECT RAISE(ABORT, 'D1_ERROR: recusado: SQLITE_CONSTRAINT'); END`);
+  const aviso = t.mock.method(console, "error", () => {});
+  return () => {
+    sqlite.exec("DROP TRIGGER historico_fora");
+    aviso.mock.restore();
+  };
+}
+const lerContas = (sqlite) =>
+  JSON.stringify(
+    ["acessos_painel", "pedidos_senha", "auditoria_acessos", "acoes_painel"].map((tabela) =>
+      sqlite.prepare("SELECT * FROM " + tabela).all(),
+    ),
+  );
+const registros = (sqlite) =>
+  sqlite
+    .prepare("SELECT autor_nome AS autor, acao, cargo, acesso_id AS alvo FROM auditoria_acessos ORDER BY id")
+    .all()
+    .map((item) => ({ ...item }));
+
+test("sem o histórico nenhuma etapa da troca vale e a sessão continua aberta", async (t) => {
+  const { chamar, cookies, senhaAdmin, base, senha, principal, trocar, sqlite } = await preparar(t);
+  // repete a mesma etapa depois da falha e confere que ela deixa um registro só
+  async function etapa(jar, method, caminho, corpo, esperado, registro) {
+    const antes = lerContas(sqlite);
+    const quantos = registros(sqlite).length;
+    const religar = falharNoHistorico(t, sqlite);
+    const falha = await chamar(caminho, { jar, method, corpo, esperado: 503 });
+    religar();
+    const texto = await falha.text();
+    assert.match(JSON.parse(texto).erro, /Nada foi alterado\./);
+    assert.doesNotMatch(texto, /D1_ERROR|"senha"/);
+    assert.equal(falha.headers.get("set-cookie")?.includes("gecep_sessao") ?? false, false);
+    assert.equal(lerContas(sqlite), antes);
+    await chamar("/painel", { jar });
+    const resposta = await chamar(caminho, { jar, method, corpo, esperado });
+    const dados = await resposta.json();
+    const novos = registros(sqlite).slice(quantos);
+    const alvo = registro.alvo ?? dados.id;
+    assert.deepEqual(novos, [{ cargo: "geral", autor: principal.nome, ...registro, alvo }]);
+    return dados;
+  }
+  const revisado = { senhaAtual: senhaAdmin, confirmado: true };
+  const titulares = [];
+  for (const cargo of ["presidente", "vice-presidente", "primeiro-secretario"]) {
+    const login = cargo.replace("-", "");
+    const criado = await etapa(
+      cookies,
+      "POST",
+      "/api/acessos",
+      { ...revisado, cargo, login, nome: cargo },
+      201,
+      { acao: "criou", cargo },
+    );
+    const jar = await entrarNoTeste(chamar, login, criado.senha);
+    const pessoal = "teste.titular." + login;
+    await etapa(
+      jar,
+      "POST",
+      "/api/senha-geral",
+      {
+        acao: "ativar",
+        confirmado: true,
+        senhaAtual: criado.senha,
+        novaSenha: pessoal,
+        repetirSenha: pessoal,
+      },
+      200,
+      { acao: "definiu a senha pessoal", autor: cargo, cargo, alvo: criado.id },
+    );
+    titulares.push({ cargo, senha: pessoal, jar: await entrarNoTeste(chamar, login, pessoal) });
+  }
+  const { pedidoId } = await etapa(
+    cookies,
+    "PUT",
+    "/api/acessos",
+    { ...base, solicitar: true },
+    201,
+    { acao: "solicitou autorização", alvo: principal.id },
+  );
+  for (const titular of titulares)
+    await etapa(
+      titular.jar,
+      "POST",
+      "/api/senha-geral",
+      { acao: "aprovar", pedidoId, senhaAtual: titular.senha, confirmado: true },
+      200,
+      { acao: "aprovou o pedido", autor: titular.cargo, alvo: principal.id },
+    );
+  await etapa(
+    cookies,
+    "PUT",
+    "/api/acessos",
+    { ...base, pedidoId, novaSenha: senha, repetirSenha: senha },
+    200,
+    { acao: "trocou a senha", alvo: principal.id },
+  );
+  // quem trocou continua conectado e a senha antiga já não entra
+  await chamar("/api/acessos");
+  await trocar(pedidoId, 403);
+  await entrarNoTeste(chamar, "admin", senha, true);
+  const depois = { senhaAtual: senha, confirmado: true };
+  const conta = { cargo: "esportes", nome: "Esportes", login: "esportes" };
+  const { id } = await etapa(cookies, "POST", "/api/acessos", { ...depois, ...conta }, 201, {
+    acao: "criou",
+    cargo: "esportes",
+  });
+  await etapa(cookies, "PUT", "/api/acessos", { ...depois, ...conta, id }, 200, {
+    acao: "trocou a senha",
+    cargo: "esportes",
+  });
+  await etapa(cookies, "DELETE", "/api/acessos", { ...depois, id }, 200, {
+    acao: "revogou",
+    cargo: "esportes",
+    alvo: id,
+  });
+});
+
+test("o mesmo pedido em duas abas vale uma vez e deixa um registro só", async (t) => {
+  const { chamar, cookies, senhaAdmin, senha, base, principal, responder, sqlite } =
+    await preparar(t);
+  // envia o mesmo corpo duas vezes sem esperar a primeira resposta
+  async function emDuasAbas(jar, method, caminho, corpo, sucesso, acao, registrosEsperados = 1) {
+    const cookie = [...jar].map(([nome, valor]) => nome + "=" + valor).join("; ");
+    const enviar = () =>
+      responder(
+        new Request("http://localhost" + caminho, {
+          method,
+          headers: { cookie, origin: "http://localhost", "content-type": "application/json" },
+          body: JSON.stringify({ confirmado: true, ...corpo }),
+        }),
+      );
+    const respostas = await Promise.all([enviar(), enviar()]);
+    assert.deepEqual(respostas.map((item) => item.status).sort(), [sucesso, 409], acao);
+    const iguais = registros(sqlite).filter((item) => item.acao === acao);
+    assert.equal(iguais.length, registrosEsperados, acao);
+    return respostas.find((item) => item.status === sucesso).json();
+  }
+  const titulares = await cadastrarTitulares(chamar, cookies, senhaAdmin, false);
+  for (const [posicao, titular] of titulares.entries()) {
+    await emDuasAbas(
+      titular.sessaoProvisoria,
+      "POST",
+      "/api/senha-geral",
+      {
+        acao: "ativar",
+        senhaAtual: titular.provisoria,
+        novaSenha: titular.senha,
+        repetirSenha: titular.senha,
+      },
+      200,
+      "definiu a senha pessoal",
+      posicao + 1,
+    );
+    titular.jar = await entrarNoTeste(chamar, titular.login, titular.senha);
+  }
+  const { pedidoId } = await emDuasAbas(
+    cookies,
+    "PUT",
+    "/api/acessos",
+    { ...base, solicitar: true },
+    201,
+    "solicitou autorização",
+  );
+  for (const [posicao, titular] of titulares.entries())
+    await emDuasAbas(
+      titular.jar,
+      "POST",
+      "/api/senha-geral",
+      { acao: "aprovar", pedidoId, senhaAtual: titular.senha },
+      200,
+      "aprovou o pedido",
+      posicao + 1,
+    );
+  await emDuasAbas(
+    cookies,
+    "PUT",
+    "/api/acessos",
+    { ...base, pedidoId, novaSenha: senha, repetirSenha: senha },
+    200,
+    "trocou a senha",
+  );
+  const conta = sqlite.prepare("SELECT versao FROM acessos_painel WHERE id = ?").get(principal.id);
+  assert.equal(conta.versao, 2);
+});
+
+// derruba a conexão no lote que grava o histórico, com ou sem a gravação concluída
+function perderResposta(t, { d1, sqlite }, gravou) {
+  const { batch } = d1;
+  const aviso = t.mock.method(console, "error", () => {});
+  let quedas = 0;
+  d1.batch = async (comandos) => {
+    const antes = registros(sqlite).length;
+    sqlite.exec("SAVEPOINT conexao");
+    const resultado = await batch(comandos).finally(() => {
+      if (registros(sqlite).length > antes) quedas += 1;
+      if (quedas && !gravou) sqlite.exec("ROLLBACK TO conexao");
+      sqlite.exec("RELEASE conexao");
+    });
+    if (quedas) throw new Error("D1_ERROR: Network connection lost.");
+    return resultado;
+  };
+  return () => {
+    d1.batch = batch;
+    aviso.mock.restore();
+    assert.equal(quedas, 1);
+  };
+}
+const duvida = {
+  propria: "Tente entrar com a senha nova e, se não funcionar, use a anterior.",
+  acessos: "Atualize a página e confira a lista de acessos e o histórico antes de repetir.",
+  pedido: "Atualize a página e confira o pedido antes de repetir.",
+};
+
+for (const gravou of [true, false])
+  test(`sem a resposta do banco o aviso não afirma nada e repetir é seguro (${gravou ? "gravou" : "não gravou"})`, async (t) => {
+    const portal = await preparar(t);
+    const { chamar, cookies, senhaAdmin, senha, base, sqlite, consultar } = portal;
+    // depois da queda repete o mesmo envio e confere que só existe um registro
+    async function etapa(jar, method, caminho, corpo, texto, acao, sucesso, repetida) {
+      const quantos = () => registros(sqlite).filter((item) => item.acao === acao).length;
+      const antes = quantos();
+      const opcoes = { jar, method, corpo: { confirmado: true, ...corpo } };
+      const voltar = perderResposta(t, portal, gravou);
+      const falha = await chamar(caminho, { ...opcoes, esperado: 503 });
+      voltar();
+      assert.equal(
+        (await falha.json()).erro,
+        `Não foi possível confirmar a alteração. ${texto}`,
+        acao,
+      );
+      assert.equal(falha.headers.get("set-cookie")?.includes("gecep_sessao") ?? false, false);
+      assert.equal(quantos(), antes + Number(gravou), acao);
+      const resposta = await chamar(caminho, { ...opcoes, esperado: gravou ? repetida : sucesso });
+      assert.equal(quantos(), antes + 1, acao);
+      return resposta.json();
+    }
+    const revisado = { senhaAtual: senhaAdmin };
+    const titulares = [];
+    for (const cargo of ["presidente", "vice-presidente", "primeiro-secretario"]) {
+      const login = cargo.replace("-", "");
+      const provisoria = "senha.provisoria." + login;
+      await etapa(
+        cookies,
+        "POST",
+        "/api/acessos",
+        { ...revisado, cargo, login, nome: cargo, novaSenha: provisoria },
+        duvida.acessos,
+        "criou",
+        201,
+        409,
+      );
+      const { itens } = await (await chamar("/api/acessos")).json();
+      assert.equal(itens.filter((item) => item.login === login).length, 1);
+      const pessoal = "teste.titular." + login;
+      await etapa(
+        await entrarNoTeste(chamar, login, provisoria),
+        "POST",
+        "/api/senha-geral",
+        { acao: "ativar", senhaAtual: provisoria, novaSenha: pessoal, repetirSenha: pessoal },
+        duvida.propria,
+        "definiu a senha pessoal",
+        200,
+        401,
+      );
+      titulares.push({ senha: pessoal, jar: await entrarNoTeste(chamar, login, pessoal) });
+    }
+    await etapa(
+      cookies,
+      "PUT",
+      "/api/acessos",
+      { ...base, solicitar: true },
+      duvida.acessos,
+      "solicitou autorização",
+      201,
+      409,
+    );
+    const { id: pedidoId } = await consultar();
+    for (const titular of titulares) {
+      await etapa(
+        titular.jar,
+        "POST",
+        "/api/senha-geral",
+        { acao: "aprovar", pedidoId, senhaAtual: titular.senha },
+        duvida.pedido,
+        "aprovou o pedido",
+        200,
+        409,
+      );
+      assert.equal((await consultar(titular.jar)).votos.find((voto) => voto.meu).aprovado, true);
+    }
+    const troca = { ...base, pedidoId, novaSenha: senha, repetirSenha: senha };
+    await etapa(
+      cookies,
+      "PUT",
+      "/api/acessos",
+      troca,
+      duvida.propria,
+      "trocou a senha",
+      200,
+      401,
+    );
+    // a senha nova entra e nem uma nova sessão usa o pedido outra vez
+    const jar = await entrarNoTeste(chamar, "admin", senha, true);
+    await chamar("/api/acessos", {
+      jar,
+      method: "PUT",
+      corpo: { ...troca, senhaAtual: senha, novaSenha: "outra.senha.geral", repetirSenha: "outra.senha.geral" },
+      esperado: 409,
+    });
+    assert.equal(
+      sqlite.prepare("SELECT versao FROM acessos_painel WHERE login = 'admin'").get().versao,
+      2,
+    );
+    assert.deepEqual(
+      sqlite.prepare("SELECT estado FROM pedidos_senha").all().map((item) => item.estado),
+      ["concluido"],
+    );
+    // uma conta comum revogada também não é revogada de novo
+    const conta = await chamar("/api/acessos", {
+      jar,
+      method: "POST",
+      esperado: 201,
+      corpo: {
+        cargo: "esportes",
+        login: "esportes",
+        nome: "Esportes",
+        senhaAtual: senha,
+        confirmado: true,
+      },
+    });
+    const comum = await conta.json();
+    await etapa(
+      jar,
+      "DELETE",
+      "/api/acessos",
+      { senhaAtual: senha, id: comum.id },
+      duvida.acessos,
+      "revogou",
+      200,
+      404,
+    );
+  });
+
+test("uma falha antes da gravação garante que nada mudou", async (t) => {
+  const { chamar, cookies, senhaAdmin, senha, base, pedir, d1, sqlite } = await preparar(t);
+  const { prepare } = d1;
+  t.mock.method(console, "error", () => {});
+  // derruba uma leitura que acontece antes do lote
+  async function falharAntes(leitura, jar, method, caminho, corpo) {
+    const antes = lerContas(sqlite);
+    const cair = async () => {
+      throw new Error("D1_ERROR: Network connection lost.");
+    };
+    const comando = { bind: () => comando, first: cair, all: cair, run: cair };
+    d1.prepare = (sql) => (leitura.test(sql) ? comando : prepare(sql));
+    const falha = await chamar(caminho, { jar, method, corpo, esperado: 503 });
+    d1.prepare = prepare;
+    assert.match((await falha.json()).erro, /Nada foi alterado\.$/);
+    assert.equal(lerContas(sqlite), antes);
+  }
+  const titulares = await cadastrarTitulares(chamar, cookies, senhaAdmin, false);
+  const [titular] = titulares;
+  await falharAntes(
+    /SELECT \* FROM acessos_painel WHERE id = \? AND versao/,
+    titular.sessaoProvisoria,
+    "POST",
+    "/api/senha-geral",
+    {
+      acao: "ativar",
+      confirmado: true,
+      senhaAtual: titular.provisoria,
+      novaSenha: titular.senha,
+      repetirSenha: titular.senha,
+    },
+  );
+  for (const item of titulares) await ativarTitular(chamar, item);
+  const pedidoId = await pedir();
+  const revisado = { confirmado: true, senhaAtual: senhaAdmin };
+  const conta = { cargo: "esportes", login: "esportes", nome: "Esportes" };
+  const aprovar = { acao: "aprovar", pedidoId, senhaAtual: titulares[0].senha, confirmado: true };
+  const novas = { novaSenha: senha, repetirSenha: senha };
+  const abrir = { ...revisado, ...conta };
+  const trocar = { ...base, ...novas, pedidoId };
+  await falharAntes(/WHERE login = \? AND id/, cookies, "POST", "/api/acessos", abrir);
+  await falharAntes(/WHERE busca = \?/, cookies, "PUT", "/api/acessos", trocar);
+  await falharAntes(/v\.key AS posicao/, titular.jar, "POST", "/api/senha-geral", aprovar);
+});
+
+// lê a pasta das rotas para uma rota nova entrar na conferência sem mudar o teste
+async function listarRotas(pasta, arquivo) {
+  const itens = await readdir(pasta, { recursive: true });
+  return itens.filter((item) => item === arquivo || item.endsWith("/" + arquivo)).sort();
+}
+
+test("a senha provisória só abre o painel, cria a senha pessoal e sai", async (t) => {
+  const { chamar, cookies, senhaAdmin, responder, sqlite, objetos } = await preparar(t);
+  objetos.set("privado.pdf", { bytes: new Uint8Array([1]), uploaded: new Date() });
+  const [titular] = await cadastrarTitulares(chamar, cookies, senhaAdmin, false);
+  const jar = titular.sessaoProvisoria;
+  const cookie = [...jar].map(([nome, valor]) => nome + "=" + valor).join("; ");
+  const pedir = (method, caminho, comSessao = true) =>
+    responder(
+      new Request("http://localhost" + caminho, {
+        method,
+        headers: {
+          origin: "http://localhost",
+          "content-type": "application/json",
+          ...(comSessao ? { cookie } : {}),
+        },
+        body: ["GET", "HEAD"].includes(method) ? undefined : "{}",
+      }),
+    );
+  // estas respondem a qualquer visitante e continuam iguais para quem está conectado
+  const publicas = [
+    "GET /api/arquivos/[chave]",
+    "GET /api/calendario",
+    "GET /api/conteudo",
+    "GET /api/documentos-oficiais",
+    "GET /api/documentos-oficiais/[chave]",
+    "GET /api/eventos",
+    "GET /api/eventos/[id]",
+    "GET /api/interclasses",
+    "GET /api/interclasses/[id]",
+    "GET /api/interclasses/[id]/jogos/[jogo]",
+    "GET /api/interclasses/[id]/partidas",
+    "GET /api/interclasses/[id]/partidas/[jogo]",
+    "GET /api/limites",
+    "GET /api/mapa",
+    "GET /api/modulos",
+    "GET /api/representantes",
+    "GET /api/representantes/[id]",
+    "GET /api/reunioes",
+    "GET /api/reunioes/[id]",
+    "POST /api/login",
+    "POST /api/mensagens",
+  ];
+  const daSenha = ["GET /api/logout", "POST /api/logout", "GET /api/senha-geral", "POST /api/senha-geral"];
+  const conferidas = [];
+  const antes = lerContas(sqlite);
+  for (const arquivo of await listarRotas("app/api", "route.ts")) {
+    const rota = "/api/" + arquivo.replace("/route.ts", "");
+    const codigo = await readFile("app/api/" + arquivo, "utf8");
+    const metodos = [
+      ...codigo.matchAll(/^export (?:async function |function |const |\{ )([A-Z]+)\b/gm),
+    ];
+    assert.ok(metodos.length, rota);
+    for (const [, metodo] of metodos) {
+      if (metodo === "HEAD") continue;
+      const nome = `${metodo} ${rota}`;
+      conferidas.push(nome);
+      if (daSenha.includes(nome)) continue;
+      const caminho = rota.replace(/\[\w+\]/g, "1");
+      if (publicas.includes(nome)) {
+        const visitante = await pedir(metodo, caminho, false);
+        const conectado = await pedir(metodo, caminho);
+        assert.equal(conectado.status, visitante.status, nome);
+        continue;
+      }
+      const resposta = await pedir(metodo, caminho);
+      assert.equal(resposta.status, 403, nome);
+      assert.equal((await resposta.json()).erro, "Conclua o primeiro acesso para continuar.", nome);
+    }
+  }
+  for (const nome of [...publicas, ...daSenha]) assert.ok(conferidas.includes(nome), nome);
+  // as mesmas consultas com rascunhos e dados internos ficam fechadas
+  for (const caminho of [
+    "/api/arquivos/privado.pdf",
+    "/api/calendario?todos=1",
+    "/api/conteudo?tipo=noticias&todos=1",
+    "/api/documentos-oficiais?todos=1",
+    "/api/eventos?todos=1",
+    "/api/eventos/1?todos=1",
+    "/api/interclasses?todos=1",
+    "/api/interclasses/1?todos=1",
+    "/api/mapa?todos=1",
+    "/api/mapa?exportar=1",
+    "/api/mapa?historico=1",
+    "/api/representantes?todos=1",
+    "/api/representantes/1?todos=1",
+    "/api/reunioes?todos=1",
+    "/api/reunioes/1?todos=1",
+  ])
+    assert.equal((await pedir("GET", caminho)).status, 403, caminho);
+  assert.equal(lerContas(sqlite), antes);
+  // só a página inicial do painel recebe a sessão provisória
+  for (const arquivo of await listarRotas("app", "page.tsx")) {
+    const codigo = await readFile("app/" + arquivo, "utf8");
+    if (arquivo === "painel/page.tsx") continue;
+    assert.doesNotMatch(
+      codigo,
+      /exigirUsuarioPainel\("\/painel"\)|aceitarProvisoria|obterUsuarioPeloToken|conferirSessaoDoPedido/,
+      arquivo,
+    );
+  }
+  assert.match(await (await chamar("/painel", { jar })).text(), /Ative sua participação/);
+  // a saída vale para a entrada provisória e a ativação aparece para a administração
+  const outra = await entrarNoTeste(chamar, titular.login, titular.provisoria);
+  const saindo = new Map(outra);
+  await chamar("/api/logout", { jar: outra, method: "POST", esperado: 303 });
+  assert.equal((await chamar("/painel", { jar: saindo, esperado: 307 })).status, 307);
+  await ativarTitular(chamar, titular);
+  await chamar("/api/conteudo?tipo=noticias&todos=1", { jar: titular.jar });
+  const { historico } = await (await chamar("/api/acessos")).json();
+  assert.equal(historico[0].acao, "definiu a senha pessoal");
+  assert.equal(historico[0].autor, titular.cargo);
 });

@@ -29,6 +29,38 @@ export function recusar(mensagem: string, status = 409) {
   return Response.json({ erro: mensagem }, { status, headers: privado });
 }
 
+// o que fazer quando a conexão cai e não dá para saber se a mudança valeu
+export const orientacoes = {
+  propria: "Tente entrar com a senha nova e, se não funcionar, use a anterior.",
+  acessos: "Atualize a página e confira a lista de acessos e o histórico antes de repetir.",
+  pedido: "Atualize a página e confira o pedido antes de repetir.",
+};
+class GravacaoIncerta extends Error {}
+// o banco cita um destes motivos quando recusa o lote e desfaz tudo
+const recusaDoBanco = /SQLITE_(CONSTRAINT|ERROR|MISMATCH|READONLY|TOOBIG)|constraint failed/i;
+
+// grava a mudança e o histórico juntos e trata qualquer outra falha como dúvida
+async function gravarJunto<T>(comandos: D1PreparedStatement[], orientacao: string) {
+  try {
+    return await getD1().batch<T>(comandos);
+  } catch (erro) {
+    if (erro instanceof Error && recusaDoBanco.test(erro.message)) throw erro;
+    throw new GravacaoIncerta(orientacao, { cause: erro });
+  }
+}
+export function avisarFalha(erro: unknown, mensagem: string) {
+  console.error("Falha ao gravar a alteração de acesso", erro);
+  return Response.json(
+    {
+      erro:
+        erro instanceof GravacaoIncerta
+          ? `Não foi possível confirmar a alteração. ${erro.message}`
+          : `${mensagem} Nada foi alterado.`,
+    },
+    { status: 503, headers: { ...privado, "retry-after": "60" } },
+  );
+}
+
 // cada pessoa confirma a própria senha com os mesmos limites do painel
 export async function conferirResponsavel(
   request: Request,
@@ -80,7 +112,7 @@ export async function solicitarTroca(
 ) {
   const banco = getD1();
   const id = crypto.randomUUID();
-  const [, insercao] = await banco.batch([
+  const comandos = [
     banco.prepare(`UPDATE pedidos_senha AS p SET estado = 'expirado'
       WHERE estado = 'aberto' AND NOT (${pedidoValido})`),
     banco
@@ -106,12 +138,13 @@ export async function solicitarTroca(
         nome,
         login,
       ),
-  ]);
+    prepararRegistro(usuario, "solicitou autorização", cargo, alvoId),
+  ];
+  const [, insercao] = await gravarJunto(comandos, orientacoes.acessos);
   if (!insercao.results.length)
     return recusar(
       "Confira se os três titulares já definiram suas senhas pessoais e se não há outro pedido aberto.",
     );
-  await registrarDecisao(usuario, "solicitou autorização", cargo, alvoId);
   return Response.json({ pedidoId: id }, { status: 201, headers: privado });
 }
 
@@ -150,7 +183,7 @@ export async function decidirPedido(usuario: UsuarioPainel, id: string, acao: st
       .prepare(
         `UPDATE pedidos_senha AS p SET estado = 'cancelado'
       WHERE id = ? AND autor_id = ? AND autor_versao = ? AND ${pedidoValido}
-      RETURNING cargo, alvo_id`,
+      RETURNING id`,
       )
       .bind(id, usuario.acessoId, usuario.versao);
   } else if (usuario.titular && (acao === "aprovar" || acao === "recusar")) {
@@ -172,30 +205,38 @@ export async function decidirPedido(usuario: UsuarioPainel, id: string, acao: st
       .prepare(
         `UPDATE pedidos_senha AS p SET ${mudanca}
       WHERE id = ? AND json_extract(votos_json, ?) = 0 AND ${pedidoValido}
-      RETURNING cargo, alvo_id`,
+      RETURNING id`,
       )
       .bind(...(acao === "aprovar" ? [caminho] : []), id, caminho);
   } else return recusar("Seu acesso não pode tomar essa decisão.", 403);
 
-  const salvo = await comando.first<{ cargo: string; alvo_id: number }>();
-  if (!salvo) return recusar("Este pedido já foi respondido, encerrado ou expirou.");
   const verbo = acao === "aprovar" ? "aprovou" : acao === "recusar" ? "recusou" : "cancelou";
-  await registrarDecisao(usuario, verbo + " o pedido", salvo.cargo, salvo.alvo_id);
+  const registro = banco
+    .prepare(
+      `INSERT INTO auditoria_acessos (autor_id, autor_nome, acao, cargo, acesso_id)
+      SELECT ?, ?, ?, cargo, NULLIF(alvo_id, 0) FROM pedidos_senha WHERE id = ? AND changes() = 1`,
+    )
+    .bind(usuario.acessoId, usuario.nome, verbo + " o pedido", id);
+  const [salvo] = await gravarJunto([comando, registro], orientacoes.pedido);
+  if (!salvo.results.length)
+    return recusar("Este pedido já foi respondido, encerrado ou expirou.");
   return Response.json({ ok: true }, { headers: privado });
 }
 
-export async function registrarDecisao(
+// vem logo depois da alteração no lote e só grava quando ela mudou uma linha
+export function prepararRegistro(
   usuario: UsuarioPainel,
   acao: string,
   cargo: string,
-  alvo: number,
+  alvo: number | "criado",
 ) {
-  await getD1()
+  const criado = alvo === "criado";
+  return getD1()
     .prepare(
-      "INSERT INTO auditoria_acessos (autor_id, autor_nome, acao, cargo, acesso_id) VALUES (?, ?, ?, ?, ?)",
+      `INSERT INTO auditoria_acessos (autor_id, autor_nome, acao, cargo, acesso_id)
+      SELECT ?, ?, ?, ?, ${criado ? "last_insert_rowid()" : "?"} WHERE changes() = 1`,
     )
-    .bind(usuario.acessoId, usuario.nome, acao, cargo, alvo || null)
-    .run();
+    .bind(usuario.acessoId, usuario.nome, acao, cargo, ...(criado ? [] : [alvo || null]));
 }
 
 // a própria escrita confere o pedido e os três votos para evitar duas trocas simultâneas
@@ -206,16 +247,22 @@ export const autorizacaoDaTroca = `EXISTS (SELECT 1 FROM pedidos_senha p
     AND (SELECT count(*) FROM json_each(p.votos_json) v
       WHERE json_extract(v.value, '$.aprovadoEm') > 0) = 3)`;
 
-// usa o pedido uma única vez no mesmo lote que troca a senha
-export async function salvarAcesso(comando: D1PreparedStatement, pedidoId: string) {
-  if (!pedidoId) return comando.first<{ id: number }>();
-  const [resultado] = await getD1().batch<{ id: number }>([
-    comando,
-    getD1()
-      .prepare(
-        "UPDATE pedidos_senha SET estado = 'concluido' WHERE id = ? AND estado = 'aberto' AND changes() = 1",
-      )
-      .bind(pedidoId),
-  ]);
+// troca a senha, grava o histórico e usa o pedido uma única vez no mesmo lote
+export async function salvarAcesso(
+  comando: D1PreparedStatement,
+  registro: D1PreparedStatement,
+  orientacao: string,
+  pedidoId = "",
+) {
+  const comandos = [comando, registro];
+  if (pedidoId)
+    comandos.push(
+      getD1()
+        .prepare(
+          "UPDATE pedidos_senha SET estado = 'concluido' WHERE id = ? AND estado = 'aberto' AND changes() = 1",
+        )
+        .bind(pedidoId),
+    );
+  const [resultado] = await gravarJunto<{ id: number }>(comandos, orientacao);
   return resultado.results[0] ?? null;
 }

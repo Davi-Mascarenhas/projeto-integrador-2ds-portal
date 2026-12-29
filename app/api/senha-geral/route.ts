@@ -6,16 +6,19 @@ import { ajudaSenha, senhaPermitida } from "../../lib/regras-acesso";
 import { prepararSenha } from "../../lib/senhas-painel";
 import { obterUsuarioPainel, type UsuarioPainel } from "../../lib/sessao";
 import {
+  avisarFalha,
   conferirResponsavel,
   consultarPedido,
   decidirPedido,
+  orientacoes,
+  prepararRegistro,
   privado,
   recusar,
-  registrarDecisao,
+  salvarAcesso,
 } from "../../lib/troca-senha";
 
 export async function GET() {
-  const usuario = await obterUsuarioPainel();
+  const usuario = await obterUsuarioPainel({ aceitarProvisoria: true });
   if (!usuario) return recusar("Entre no painel para continuar.", 401);
   if (usuario.provisoria || (usuario.cargo !== "geral" && !usuario.titular))
     return recusar("Este acesso não participa da aprovação.", 403);
@@ -37,7 +40,7 @@ export async function GET() {
 
 export async function POST(request: Request) {
   if (!origemValida(request)) return recusar("Origem inválida.", 403);
-  const usuario = await obterUsuarioPainel();
+  const usuario = await obterUsuarioPainel({ aceitarProvisoria: true });
   if (!usuario) return recusar("Entre no painel para continuar.", 401);
   if (usuario.cargo !== "geral" && !usuario.titular)
     return recusar("Este acesso não participa da aprovação.", 403);
@@ -56,7 +59,7 @@ export async function POST(request: Request) {
     if (erro instanceof ErroJsonInvalido) return recusar(erro.message, 400);
     if (erro instanceof Error && /UNIQUE constraint/i.test(erro.message))
       return recusar("Escolha outra senha pessoal.");
-    return recusar("Não foi possível registrar sua decisão.", 500);
+    return avisarFalha(erro, "Não foi possível registrar sua decisão.");
   }
 }
 
@@ -68,7 +71,7 @@ async function ativarSenha(usuario: UsuarioPainel, corpo: Record<string, unknown
   if (senha === corpo.senhaAtual || senha !== corpo.repetirSenha)
     return recusar("Escolha uma senha diferente da provisória e repita a nova senha.", 400);
   const protegida = await prepararSenha(senha);
-  const salvo = await getD1()
+  const comando = getD1()
     .prepare(
       `UPDATE acessos_painel
     SET resumo = ?, sal = ?, busca = ?, versao = versao + 1, provisoria = 0, atualizado_em = CURRENT_TIMESTAMP
@@ -81,9 +84,14 @@ async function ativarSenha(usuario: UsuarioPainel, corpo: Record<string, unknown
       usuario.acessoId,
       usuario.versao,
       usuario.cargo,
-    )
-    .first();
-  if (!salvo) return recusar("O acesso mudou. Entre novamente.");
-  await registrarDecisao(usuario, "definiu a senha pessoal", usuario.cargo, usuario.acessoId);
+    );
+  const registro = prepararRegistro(
+    usuario,
+    "definiu a senha pessoal",
+    usuario.cargo,
+    usuario.acessoId,
+  );
+  if (!(await salvarAcesso(comando, registro, orientacoes.propria)))
+    return recusar("O acesso mudou. Entre novamente.");
   return Response.json({ sair: true }, { headers: privado });
 }
