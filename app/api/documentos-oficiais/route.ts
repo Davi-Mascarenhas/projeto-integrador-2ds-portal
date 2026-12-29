@@ -5,24 +5,24 @@ import { obterAmbiente } from "../../../worker/ambiente";
 import { getD1 } from "../../../db";
 import { garantirBanco } from "../../../db/inicializar";
 import { lerObjetoJson, ErroJsonInvalido } from "../../lib/corpo-json";
-import {
-  chaveDoEndereco,
-  ErroArmazenamento,
-  ErroArquivoPrivado,
-  reservarArquivos,
-} from "../../arquivos/acesso";
+import { chaveDoEndereco, reservarArquivos } from "../../arquivos/acesso";
+import { executarArmazenamento, responderErro } from "../../lib/erros-api";
 
 // mostra apenas os documentos oficiais já em uso no site
 export async function GET(request: Request) {
-  const comHistorico = new URL(request.url).searchParams.get("todos") === "1";
-  if (comHistorico) {
-    const { resposta } = await exigirAdministradorApi("oficiais", false);
-    if (resposta) return resposta;
+  try {
+    const comHistorico = new URL(request.url).searchParams.get("todos") === "1";
+    if (comHistorico) {
+      const { resposta } = await exigirAdministradorApi("oficiais", false);
+      if (resposta) return resposta;
+    }
+    return Response.json(
+      { itens: await listarDocumentosOficiais(comHistorico) },
+      { headers: { "cache-control": "no-store" } },
+    );
+  } catch (erro) {
+    return responderErro(erro, "/api/documentos-oficiais");
   }
-  return Response.json(
-    { itens: await listarDocumentosOficiais(comHistorico) },
-    { headers: { "cache-control": "no-store" } },
-  );
 }
 
 // troca o pdf e atualiza o catálogo público no mesmo lote
@@ -31,6 +31,7 @@ export async function PUT(request: Request) {
   const { acesso, resposta } = await exigirAdministradorApi("oficiais");
   if (resposta) return resposta;
   let liberar = async () => {};
+  let gravacaoIniciada = false;
   try {
     await garantirBanco();
     const corpo = await lerObjetoJson(request);
@@ -50,12 +51,13 @@ export async function PUT(request: Request) {
       { pedido: request.url, recebido: { arquivoUrl: endereco }, salvo: atual?.arquivo_url },
       acesso.usuario!,
     );
-    const arquivo = await obterAmbiente().BUCKET?.get(chave);
+    const bucket = obterAmbiente().BUCKET;
+    const arquivo = bucket ? await executarArmazenamento(() => bucket.get(chave)) : null;
     // só a identificação pode mudar quando o pdf atual já não existe
     if (arquivo) {
       if (arquivo.httpMetadata?.contentType !== "application/pdf")
         throw new ErroJsonInvalido("Este espaço aceita apenas arquivos PDF.");
-      const bytes = new Uint8Array(await arquivo.arrayBuffer());
+      const bytes = new Uint8Array(await executarArmazenamento(() => arquivo.arrayBuffer()));
       if (new TextDecoder().decode(bytes.slice(0, 5)) !== "%PDF-")
         throw new ErroJsonInvalido("O arquivo PDF é inválido.");
     }
@@ -63,6 +65,7 @@ export async function PUT(request: Request) {
       .trim()
       .slice(0, 60);
     const titulo = corpo.chave === "estatuto" ? "Estatuto do GECEP" : "Regimento Escolar do CEP";
+    gravacaoIniciada = true;
     await getD1().batch([
       // guarda o pdf anterior no mesmo passo em que o leitor público troca de versão
       getD1()
@@ -92,15 +95,13 @@ export async function PUT(request: Request) {
     ]);
     return Response.json({ itens: await listarDocumentosOficiais(true) });
   } catch (erro) {
-    if (erro instanceof ErroArmazenamento)
-      return Response.json({ erro: erro.message }, { status: 503 });
-    if (erro instanceof ErroJsonInvalido)
-      return Response.json(
-        { erro: erro.message },
-        { status: erro instanceof ErroArquivoPrivado ? 403 : 400 },
-      );
-    console.error("Falha ao trocar o documento oficial", erro);
-    return Response.json({ erro: "Não foi possível atualizar o documento." }, { status: 500 });
+    return responderErro(erro, "/api/documentos-oficiais", {
+      escrita: gravacaoIniciada,
+      mensagemIndisponivel: gravacaoIniciada
+        ? "Não foi possível confirmar se o documento foi atualizado. Recarregue a página e confira antes de tentar novamente."
+        : undefined,
+      mensagemInterna: "Não foi possível atualizar o documento.",
+    });
   } finally {
     await liberar();
   }

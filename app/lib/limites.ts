@@ -4,6 +4,7 @@ import { garantirBanco } from "../../db/inicializar";
 import { dataDoPortal } from "../conteudo/periodos";
 import type { AcaoLimitada, EstadoLimite, SenhaConfirmada } from "./limites-tipos";
 import { ConfiguracaoPainelInvalida, segredoSessao } from "./senhas-painel";
+import { gerarCodigoOcorrencia, registrar, tipoDoErro } from "./registro";
 
 // guarda os prazos em segundos e o nome do cookie do navegador
 const HORA = 60 * 60;
@@ -214,7 +215,13 @@ async function devolver(comandos: D1PreparedStatement[]) {
   try {
     await getD1().batch(comandos);
   } catch (erro) {
-    console.error("Não foi possível devolver a tentativa.", erro);
+    registrar("servico_indisponivel", {
+      rota: "/api/limites",
+      status: 503,
+      id: gerarCodigoOcorrencia(),
+      tipoErro: tipoDoErro(erro),
+      ponto: "limites_devolver",
+    });
   }
 }
 
@@ -285,7 +292,13 @@ export async function identificarRede(request: Request, agora = Math.floor(Date.
   } catch (erro) {
     if (!(erro instanceof ConfiguracaoPainelInvalida)) throw erro;
     // sem a chave continua valendo o limite por navegador
-    console.error(erro.message);
+    registrar("falha_interna", {
+      rota: "/api/limites",
+      status: 500,
+      id: gerarCodigoOcorrencia(),
+      tipoErro: "ConfiguracaoPainelInvalida",
+      ponto: "limites_rede",
+    });
     return null;
   }
 }

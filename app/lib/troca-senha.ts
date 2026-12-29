@@ -8,6 +8,8 @@ import {
   guardarNavegador,
   identificarNavegador,
 } from "./limites";
+import { ehIndisponibilidadeServico } from "./erros-api";
+import { gerarCodigoOcorrencia, registrar, tipoDoErro } from "./registro";
 
 type Voto = { cargo: string; id: number; versao: number; aprovadoEm: number };
 type LinhaPedido = {
@@ -37,27 +39,53 @@ export const orientacoes = {
 };
 class GravacaoIncerta extends Error {}
 // o banco cita um destes motivos quando recusa o lote e desfaz tudo
-const recusaDoBanco = /SQLITE_(CONSTRAINT|ERROR|MISMATCH|READONLY|TOOBIG)|constraint failed/i;
+const recusaDoBanco =
+  /SQLITE_(CONSTRAINT|ERROR|MISMATCH|READONLY|TOOBIG)|constraint failed|no such (table|column|index|function)|syntax error/i;
+
+function ehDefeitoOuRecusa(erro: unknown) {
+  if (
+    erro instanceof TypeError ||
+    erro instanceof ReferenceError ||
+    erro instanceof RangeError ||
+    erro instanceof SyntaxError
+  )
+    return true;
+  if (!(erro instanceof Error)) return false;
+  const errcode = (erro as Error & { errcode?: unknown }).errcode;
+  if (typeof errcode === "number" && (errcode === 1 || (errcode & 0xff) === 19)) return true;
+  return recusaDoBanco.test(erro.message);
+}
 
 // grava a mudança e o histórico juntos e trata qualquer outra falha como dúvida
 async function gravarJunto<T>(comandos: D1PreparedStatement[], orientacao: string) {
   try {
     return await getD1().batch<T>(comandos);
   } catch (erro) {
-    if (erro instanceof Error && recusaDoBanco.test(erro.message)) throw erro;
+    if (ehDefeitoOuRecusa(erro)) throw erro;
     throw new GravacaoIncerta(orientacao, { cause: erro });
   }
 }
-export function avisarFalha(erro: unknown, mensagem: string) {
-  console.error("Falha ao gravar a alteração de acesso", erro);
+export function avisarFalha(erro: unknown, mensagem: string, rota = "/api/acessos") {
+  const codigo = gerarCodigoOcorrencia();
+  const causa = erro instanceof Error && erro.cause instanceof Error ? erro.cause : erro;
+  const indisponivel = erro instanceof GravacaoIncerta || ehIndisponibilidadeServico(erro);
+  const status = indisponivel ? 503 : 500;
+  registrar(indisponivel ? "servico_indisponivel" : "falha_interna", {
+    rota,
+    status,
+    id: codigo,
+    tipoErro: tipoDoErro(causa),
+    ponto: "troca_senha",
+  });
   return Response.json(
     {
       erro:
         erro instanceof GravacaoIncerta
           ? `Não foi possível confirmar a alteração. ${erro.message}`
           : `${mensagem} Nada foi alterado.`,
+      codigo,
     },
-    { status: 503, headers: { ...privado, "retry-after": "60" } },
+    { status, headers: indisponivel ? { ...privado, "retry-after": "60" } : privado },
   );
 }
 
@@ -76,13 +104,28 @@ export async function conferirResponsavel(
       typeof senha === "string" &&
       (await confirmarSenhaDoAcesso(senha, usuario.acessoId, usuario.versao)),
   );
-  if (bloqueio) return guardarNavegador(recusar(bloqueio.aviso, 429), request, navegador);
-  if (!correta)
+  if (bloqueio) {
+    registrar("limite_atingido", {
+      rota: new URL(request.url).pathname,
+      status: 429,
+      id: gerarCodigoOcorrencia(),
+      ponto: "confirmacao_senha",
+    });
+    return guardarNavegador(recusar(bloqueio.aviso, 429), request, navegador);
+  }
+  if (!correta) {
+    registrar("login_recusado", {
+      rota: new URL(request.url).pathname,
+      status: 403,
+      id: gerarCodigoOcorrencia(),
+      ponto: "confirmacao_senha",
+    });
     return guardarNavegador(
       recusar("Senha incorreta. Nada foi alterado.", 403),
       request,
       navegador,
     );
+  }
   return null;
 }
 

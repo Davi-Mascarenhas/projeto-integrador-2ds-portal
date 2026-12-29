@@ -5,6 +5,7 @@ import { garantirBanco } from "../../db/inicializar";
 import { obterAmbiente } from "../../worker/ambiente";
 import { obterCargo } from "./cargos";
 import { loginValido, normalizarLogin, senhaPermitida } from "./regras-acesso";
+import { gerarCodigoOcorrencia, registrar, tipoDoErro } from "./registro";
 
 export type AcessoSalvo = {
   id: number;
@@ -250,7 +251,13 @@ export async function autenticarSenha(loginRecebido: string, senha: string, gera
       if (!salvo) return null;
     } catch (erro) {
       // a senha já foi conferida e a regravação fica para a próxima entrada
-      console.error("Falha ao atualizar o formato da senha", erro);
+      registrar("servico_indisponivel", {
+        rota: "/api/login",
+        status: 503,
+        id: gerarCodigoOcorrencia(),
+        tipoErro: tipoDoErro(erro),
+        ponto: "senhas_atualizar_formato",
+      });
     }
   }
   return permitido;

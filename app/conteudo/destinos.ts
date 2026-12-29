@@ -1,6 +1,7 @@
 // procura somente o grupo solicitado em vez de enviar centenas de opções ao seletor
 import { getD1 } from "../../db";
 import { contemTexto } from "../lib/busca";
+import { ErroEntrada } from "../lib/entrada";
 import { anoDoPortal } from "./periodos";
 
 export const gruposDestinos = [
@@ -64,9 +65,10 @@ export async function consultarDestinos(parametros: URLSearchParams) {
     },
   };
   const config = configuracoes[grupo];
-  if (!config) throw new Error("Escolha um grupo de publicações válido.");
+  if (!config) throw new ErroEntrada("Escolha um grupo de publicações válido.");
   const ano = parametros.get("ano") || String(anoDoPortal());
-  if (ano !== "todos" && !/^(19|20|21)\d{2}$/.test(ano)) throw new Error("Informe um ano válido.");
+  if (ano !== "todos" && !/^(19|20|21)\d{2}$/.test(ano))
+    throw new ErroEntrada("Informe um ano válido.");
   const filtros = [config.publico];
   const valores: (string | number)[] = [];
   if (ano !== "todos") {
@@ -81,7 +83,7 @@ export async function consultarDestinos(parametros: URLSearchParams) {
   }
   if (grupo === "jogos") {
     const id = Number(parametros.get("campeonato"));
-    if (!Number.isSafeInteger(id) || id <= 0) throw new Error("Escolha um campeonato válido.");
+    if (!Number.isSafeInteger(id) || id <= 0) throw new ErroEntrada("Escolha um campeonato válido.");
     filtros.push("c.id = ?");
     valores.push(id);
   }

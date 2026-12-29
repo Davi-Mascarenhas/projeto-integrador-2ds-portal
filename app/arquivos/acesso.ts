@@ -14,6 +14,7 @@ import type { UsuarioPainel } from "../lib/sessao";
 import { obterAmbiente } from "../../worker/ambiente";
 import { listarUsos, possuiReferenciaPublica, usosDoArquivo, type UsoArquivo } from "./publicacao";
 import { ErroJsonInvalido } from "../lib/corpo-json";
+import { gerarCodigoOcorrencia, registrar, tipoDoErro } from "../lib/registro";
 
 export async function podeUsarArquivo(
   chave: string,
@@ -22,7 +23,16 @@ export async function podeUsarArquivo(
 ) {
   const area = areaRestrita(usuario.cargo);
   if (!area) return true;
-  const dados = metadados ?? (await obterAmbiente().BUCKET?.head(chave))?.customMetadata;
+  let dados = metadados;
+  if (!dados) {
+    const bucket = obterAmbiente().BUCKET;
+    if (!bucket) throw new ErroArmazenamento();
+    try {
+      dados = (await bucket.head(chave))?.customMetadata;
+    } catch (erro) {
+      throw new ErroArmazenamento(erro);
+    }
+  }
   return dados?.areaResponsavel === area || (await possuiReferenciaPublica(chave));
 }
 
@@ -159,7 +169,13 @@ export async function reservarArquivos(
         .bind(acao, nomes)
         .run();
     } catch (erro) {
-      console.error("Não foi possível liberar a reserva dos arquivos.", erro);
+      registrar("servico_indisponivel", {
+        rota: "/api/arquivos",
+        status: 503,
+        id: gerarCodigoOcorrencia(),
+        tipoErro: tipoDoErro(erro),
+        ponto: "arquivos_liberar_reserva",
+      });
     }
   };
   // no mesmo lote a reserva aparece para a exclusão e a exclusão aparece aqui
@@ -218,7 +234,6 @@ async function dadosDoArquivo(chave: string) {
   try {
     return await bucket.head(chave);
   } catch (erro) {
-    console.error("Não foi possível conferir o arquivo.", erro);
     throw new ErroArmazenamento(erro);
   }
 }
@@ -246,7 +261,13 @@ export async function reservarExclusao(chave: string) {
         .bind(nome, exclusaoEmCurso, reserva.expira_em)
         .run();
     } catch (erro) {
-      console.error("Não foi possível liberar a exclusão do arquivo.", erro);
+      registrar("servico_indisponivel", {
+        rota: "/api/arquivos/[chave]",
+        status: 503,
+        id: gerarCodigoOcorrencia(),
+        tipoErro: tipoDoErro(erro),
+        ponto: "arquivos_liberar_exclusao",
+      });
     }
   };
 }
@@ -299,7 +320,13 @@ export async function reservarEnvio(acessoId: number, tamanho: number) {
         .bind(tamanho, conta, acao)
         .run();
     } catch (erro) {
-      console.error("Não foi possível devolver o espaço do envio.", erro);
+      registrar("servico_indisponivel", {
+        rota: "/api/arquivos",
+        status: 503,
+        id: gerarCodigoOcorrencia(),
+        tipoErro: tipoDoErro(erro),
+        ponto: "arquivos_devolver_espaco",
+      });
     }
   };
 }

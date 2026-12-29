@@ -23,6 +23,7 @@ import { ErroMapa, objetoRecebido } from "../../mapa/validacao";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
 import { ErroJsonInvalido } from "../../lib/corpo-json";
 import { ErroEntrada } from "../../lib/entrada";
+import { responderErro as responderErroApi } from "../../lib/erros-api";
 import type { UsuarioPainel } from "../../lib/sessao";
 import {
   ErroArmazenamento,
@@ -122,7 +123,7 @@ export async function POST(request: Request) {
     if (!item) throw new Error("O banco não devolveu o registro criado.");
     return Response.json({ item }, { status: 201 });
   } catch (erro) {
-    return responderErro(erro);
+    return responderErro(erro, true);
   } finally {
     await liberar?.();
   }
@@ -153,7 +154,7 @@ export async function PUT(request: Request) {
     if (!item) throw new Error("O banco não devolveu o registro atualizado.");
     return Response.json({ item });
   } catch (erro) {
-    return responderErro(erro);
+    return responderErro(erro, true);
   } finally {
     await liberar?.();
   }
@@ -168,7 +169,7 @@ export async function DELETE(request: Request) {
     liberar = fotos?.liberar;
     return Response.json(await excluirRegistroMapa(validarEntidade(comando.entidade), comando.id));
   } catch (erro) {
-    return responderErro(erro);
+    return responderErro(erro, true);
   } finally {
     await liberar?.();
   }
@@ -310,13 +311,19 @@ function validarEntidade(valor: unknown): EntidadeMapa {
 }
 
 // transforma erros em respostas da api
-function responderErro(erro: unknown) {
+function responderErro(erro: unknown, escrita = false) {
   // mantém a mensagem e o estado dos erros esperados
   if (erro instanceof ErroMapa) {
-    return Response.json(
-      { erro: erro.message, conflitos: erro.conflitos },
-      { status: erro.status },
-    );
+    if (erro.status < 500) {
+      return Response.json(
+        { erro: erro.message, conflitos: erro.conflitos },
+        { status: erro.status },
+      );
+    }
+    return responderErroApi(erro, "/api/mapa", {
+      escrita,
+      mensagemInterna: "Não foi possível concluir a operação no mapa do colégio.",
+    });
   }
   // explica qual campo precisa ser corrigido
   if (erro instanceof ErroEntrada)
@@ -341,11 +348,10 @@ function responderErro(erro: unknown) {
       { status: 409 },
     );
   }
-  console.error("Erro na API do mapa do colégio:", erro);
-  return Response.json(
-    { erro: "Não foi possível concluir a operação no mapa do colégio." },
-    { status: 500 },
-  );
+  return responderErroApi(erro, "/api/mapa", {
+    escrita,
+    mensagemInterna: "Não foi possível concluir a operação no mapa do colégio.",
+  });
 }
 
 // cria uma resposta com a regra de cache correta

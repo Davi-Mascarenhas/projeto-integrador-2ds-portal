@@ -379,7 +379,7 @@ test("sem o histórico nenhuma etapa da troca vale e a sessão continua aberta",
     const antes = lerContas(sqlite);
     const quantos = registros(sqlite).length;
     const religar = falharNoHistorico(t, sqlite);
-    const falha = await chamar(caminho, { jar, method, corpo, esperado: 503 });
+    const falha = await chamar(caminho, { jar, method, corpo, esperado: 500 });
     religar();
     const texto = await falha.text();
     assert.match(JSON.parse(texto).erro, /Nada foi alterado\./);

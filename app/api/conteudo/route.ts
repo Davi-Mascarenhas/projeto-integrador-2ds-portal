@@ -35,7 +35,8 @@ import { paginasPublicadas, caminhoInterno } from "../../conteudo/paginas";
 
 import { noticiasPorPagina, paginasNoticiasValidas } from "../../conteudo/noticias-publicas";
 import { consultarNoticiasPainel, prepararNoticia } from "../../conteudo/noticias-gestao";
-import { ErroArmazenamento, reservarArquivos } from "../../arquivos/acesso";
+import { ErroArquivoPrivado, reservarArquivos } from "../../arquivos/acesso";
+import { responderErro } from "../../lib/erros-api";
 import { marcarRetirados } from "../../arquivos/publicacao";
 import { areaRestrita, recursoConteudo } from "../../lib/cargos";
 import { areaPermitida, escolherArea, erroArea } from "../../lib/areas-registros";
@@ -210,8 +211,8 @@ export async function POST(request: Request) {
     return Response.json({ erro: "Entre no painel para realizar esta ação." }, { status: 401 });
 
   let liberar = async () => {};
+  let gravacaoIniciada = false;
   try {
-    // prepara e valida os dados recebidos
     await garantirBanco();
     const entrada = await lerObjetoJson(request);
     const corpo = validarCorpo(entrada);
@@ -230,6 +231,7 @@ export async function POST(request: Request) {
       throw new ErroJsonInvalido("Use a aba Estatuto e Regimento para alterar os PDFs oficiais.");
     const titulo = obterTitulo(corpo.tipo, corpo.dados);
     // salva o conteúdo e devolve a linha criada
+    gravacaoIniciada = true;
     const resultado = await getD1()
       .prepare(
         `INSERT INTO conteudos (tipo, titulo, dados_json, publicado) SELECT ?, ?, ?, ? WHERE ${condicaoVagaLivre} AND ${condicaoChapaLivre} RETURNING *`,
@@ -261,7 +263,7 @@ export async function POST(request: Request) {
       );
     return Response.json({ item: resultado ? formatarLinha(resultado) : null }, { status: 201 });
   } catch (erro) {
-    return respostaErro(erro);
+    return respostaErro(erro, gravacaoIniciada);
   } finally {
     await liberar();
   }
@@ -276,6 +278,7 @@ export async function PUT(request: Request) {
     return Response.json({ erro: "Entre no painel para realizar esta ação." }, { status: 401 });
 
   let liberar = async () => {};
+  let gravacaoIniciada = false;
   try {
     // prepara o banco e lê o identificador
     await garantirBanco();
@@ -301,6 +304,7 @@ export async function PUT(request: Request) {
       if (!registro.publicado && !registro.ja_publicado)
         return Response.json({ erro: "Este registro ainda é um rascunho." }, { status: 409 });
       await protegerDocumentoOficial(id);
+      gravacaoIniciada = true;
       const item = await getD1()
         .prepare(
           `UPDATE conteudos SET publicado = 0,
@@ -371,6 +375,7 @@ export async function PUT(request: Request) {
       throw new ErroJsonInvalido("Use a aba Estatuto e Regimento para alterar os PDFs oficiais.");
     const titulo = obterTitulo(corpo.tipo, corpo.dados);
     // atualiza o registro e sua data de alteração
+    gravacaoIniciada = true;
     const d1 = getD1();
     const atualizacao = d1
       .prepare(
@@ -423,7 +428,7 @@ export async function PUT(request: Request) {
       );
     return Response.json({ item: formatarLinha(resultado) });
   } catch (erro) {
-    return respostaErro(erro);
+    return respostaErro(erro, gravacaoIniciada);
   } finally {
     await liberar();
   }
@@ -437,6 +442,7 @@ export async function DELETE(request: Request) {
   if (!usuario)
     return Response.json({ erro: "Entre no painel para realizar esta ação." }, { status: 401 });
 
+  let gravacaoIniciada = false;
   try {
     // prepara o banco e valida o identificador
     await garantirBanco();
@@ -460,6 +466,7 @@ export async function DELETE(request: Request) {
     }
     // o banco conserva os registros que já passaram pelo portal
     await protegerDocumentoOficial(id);
+    gravacaoIniciada = true;
     const d1 = getD1();
     const remocao = d1
       .prepare(
@@ -474,7 +481,7 @@ export async function DELETE(request: Request) {
       return marcarHistoricoSemAlteracao(Response.json({ removido: true }));
     return Response.json({ removido: true });
   } catch (erro) {
-    return respostaErro(erro);
+    return respostaErro(erro, gravacaoIniciada);
   }
 }
 
@@ -532,9 +539,9 @@ async function validarBotoes(tipo: TipoConteudo, dados: Record<string, unknown>)
 function validarCorpo(corpo: Record<string, unknown>, salvo: Record<string, unknown> = {}) {
   // confirma o tipo e o formato dos dados
   const tipo = corpo.tipo as TipoConteudo;
-  if (!tiposPermitidos.includes(tipo)) throw new Error("Tipo de conteúdo inválido.");
+  if (!tiposPermitidos.includes(tipo)) throw new ErroEntrada("Tipo de conteúdo inválido.");
   if (!corpo.dados || typeof corpo.dados !== "object" || Array.isArray(corpo.dados)) {
-    throw new Error("Preencha os dados do registro.");
+    throw new ErroEntrada("Preencha os dados do registro.");
   }
 
   // limpa os campos e encontra o título principal
@@ -571,7 +578,7 @@ function validarCorpo(corpo: Record<string, unknown>, salvo: Record<string, unkn
     dados.ano = anoDoRegistro(dados);
   }
   const titulo = obterTitulo(tipo, dados);
-  if (!titulo) throw new Error("Informe um título válido.");
+  if (!titulo) throw new ErroEntrada("Informe um título válido.");
 
   // encontra os campos obrigatórios vazios
   const rascunhoNoticia = tipo === "noticias" && corpo.publicado === false;
@@ -582,7 +589,8 @@ function validarCorpo(corpo: Record<string, unknown>, salvo: Record<string, unkn
   const ausentes = (rascunhoNoticia ? ["titulo"] : camposObrigatorios[tipo]).filter(
     (campo) => dados[campo] === "" || dados[campo] === undefined || dados[campo] === null,
   );
-  if (ausentes.length) throw new Error(`Preencha os campos obrigatórios: ${ausentes.join(", ")}.`);
+  if (ausentes.length)
+    throw new ErroEntrada(`Preencha os campos obrigatórios: ${ausentes.join(", ")}.`);
   if (tipo === "chapas") validarChapa(dados, salvo);
   if (
     ["noticias", "movimentos", "eventos"].includes(tipo) ||
@@ -595,18 +603,18 @@ function validarCorpo(corpo: Record<string, unknown>, salvo: Record<string, unkn
       Number.isNaN(instante.getTime()) ||
       instante.toISOString().slice(0, 10) !== data
     ) {
-      throw new Error("Informe uma data válida para a publicação.");
+      throw new ErroEntrada("Informe uma data válida para a publicação.");
     }
   }
   // valida os dados próprios das movimentações
   if (tipo === "movimentos") {
     // impede que o antigo aviso seja ativado por uma chamada direta
-    if (dados.exemplo) throw new Error("Campo exemplo inválido para movimentações.");
+    if (dados.exemplo) throw new ErroEntrada("Campo exemplo inválido para movimentações.");
     delete dados.exemplo;
     if (!String(dados.data).startsWith(`${anoDoPortal()}-`))
       throw new ErroJsonInvalido("A data do lançamento deve ser do ano atual.");
     if (!["entrada", "saida"].includes(String(dados.tipo)))
-      throw new Error("Escolha entrada ou saída.");
+      throw new ErroEntrada("Escolha entrada ou saída.");
     // o valor antigo só é mantido quando ainda pode ser entendido
     if (!semMudanca(dados.valor, salvo.valor) || centavosSalvos(dados.valor) === null)
       dados.valor = centavos(dados.valor) / 100;
@@ -617,7 +625,7 @@ function validarCorpo(corpo: Record<string, unknown>, salvo: Record<string, unkn
     dados.imagemUrl &&
     (!dados.imagemAlt || !dados.creditoImagem)
   ) {
-    throw new Error("Informe a descrição e o crédito da imagem.");
+    throw new ErroEntrada("Informe a descrição e o crédito da imagem.");
   }
 
   // devolve somente os dados aceitos
@@ -679,23 +687,18 @@ function obterTitulo(tipo: TipoConteudo, dados: Record<string, unknown>) {
 }
 
 // transforma erros em respostas da api
-function respostaErro(erro: unknown) {
+function respostaErro(erro: unknown, escrita = false) {
   if (erro instanceof Error && erro.message.includes("registro_ja_publicado")) {
     return Response.json(
       { erro: "Este registro já foi publicado. Use a opção Arquivar para retirá-lo do portal." },
       { status: 409 },
     );
   }
-  if (erro instanceof ErroArmazenamento)
-    return Response.json({ erro: erro.message }, { status: 503 });
-  if (erro instanceof ErroJsonInvalido)
+  if (erro instanceof ErroArquivoPrivado) {
     return Response.json({ erro: erro.message }, { status: 400 });
-  // usa erro de entrada ou erro interno conforme a mensagem
-  const mensagem = erro instanceof Error ? erro.message : "Não foi possível concluir a operação.";
-  const status = /inválid|informe|preencha/i.test(mensagem) ? 400 : 500;
-  if (status === 500) {
-    console.error("Erro na API de conteúdo:", erro);
-    return Response.json({ erro: "Não foi possível concluir a operação de conteúdo." }, { status });
   }
-  return Response.json({ erro: mensagem }, { status });
+  return responderErro(erro, "/api/conteudo", {
+    escrita,
+    mensagemInterna: "Não foi possível concluir a operação de conteúdo.",
+  });
 }

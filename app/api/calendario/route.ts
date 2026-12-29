@@ -5,23 +5,29 @@ import { lerObjetoJson } from "../../lib/corpo-json";
 import { obterCalendarios, obterModulos } from "../../servicos/banco";
 import { garantirBanco } from "../../../db/inicializar";
 import { validarCalendario } from "../../servicos/calendario";
+import { responderErro } from "../../lib/erros-api";
 
 export async function GET(request: Request) {
-  const todos = new URL(request.url).searchParams.get("todos") === "1";
-  if (todos) {
-    const { resposta } = await exigirAdministradorApi("calendario", false);
-    if (resposta) return resposta;
-  } else if (!(await obterModulos()).calendario)
-    return Response.json({ erro: "O calendário está desativado." }, { status: 404 });
-  return Response.json(
-    { itens: await obterCalendarios(todos) },
-    { headers: { "cache-control": "no-store" } },
-  );
+  try {
+    const todos = new URL(request.url).searchParams.get("todos") === "1";
+    if (todos) {
+      const { resposta } = await exigirAdministradorApi("calendario", false);
+      if (resposta) return resposta;
+    } else if (!(await obterModulos()).calendario)
+      return Response.json({ erro: "O calendário está desativado." }, { status: 404 });
+    return Response.json(
+      { itens: await obterCalendarios(todos) },
+      { headers: { "cache-control": "no-store" } },
+    );
+  } catch (erro) {
+    return responderErro(erro, "/api/calendario");
+  }
 }
 export async function PUT(request: Request) {
   if (!origemValida(request)) return Response.json({ erro: "Origem inválida." }, { status: 403 });
   const { resposta } = await exigirAdministradorApi("calendario");
   if (resposta) return resposta;
+  let gravacaoIniciada = false;
   try {
     const corpo = await lerObjetoJson(request);
     const calendario = validarCalendario(corpo.calendario);
@@ -37,25 +43,18 @@ export async function PUT(request: Request) {
         JSON.stringify(calendario),
         calendario.publicado ? 1 : 0,
       );
-    let atual: { ja_publicado: number } | null;
-    try {
-      atual = await gravacao.first<{ ja_publicado: number }>();
-    } catch (erro) {
-      // sem a resposta do banco não dá para tratar o pedido como recusado
-      console.error("Não foi possível salvar o calendário.", erro);
-      return Response.json(
-        { erro: "Não foi possível confirmar se o calendário foi salvo. Confira antes de repetir." },
-        { status: 503 },
-      );
-    }
+    gravacaoIniciada = true;
+    const atual = await gravacao.first<{ ja_publicado: number }>();
     return Response.json({
       item: { ...calendario, jaPublicado: calendario.publicado || Boolean(atual?.ja_publicado) },
     });
   } catch (erro) {
-    return Response.json(
-      { erro: erro instanceof Error ? erro.message : "Não foi possível salvar o calendário." },
-      { status: 400 },
-    );
+    return responderErro(erro, "/api/calendario", {
+      escrita: gravacaoIniciada,
+      mensagemIndisponivel: gravacaoIniciada
+        ? "Não foi possível confirmar se o calendário foi salvo. Confira antes de repetir."
+        : undefined,
+    });
   }
 }
 
@@ -64,34 +63,41 @@ export async function DELETE(request: Request) {
   if (!origemValida(request)) return Response.json({ erro: "Origem inválida." }, { status: 403 });
   const { resposta } = await exigirAdministradorApi("calendario");
   if (resposta) return resposta;
-  const parametros = new URL(request.url).searchParams;
-  const ano = Number(parametros.get("ano"));
-  const modalidade = parametros.get("modalidade");
-  if (
-    !Number.isInteger(ano) ||
-    ano < 1900 ||
-    ano > 2199 ||
-    (modalidade !== "anual" && modalidade !== "semestral")
-  ) {
-    return Response.json({ erro: "Informe o ano e a modalidade do calendário." }, { status: 400 });
-  }
-  await garantirBanco();
-  const removido = await getD1()
-    .prepare(
-      `DELETE FROM calendarios_escolares WHERE ano = ? AND modalidade = ?
+  try {
+    const parametros = new URL(request.url).searchParams;
+    const ano = Number(parametros.get("ano"));
+    const modalidade = parametros.get("modalidade");
+    if (
+      !Number.isInteger(ano) ||
+      ano < 1900 ||
+      ano > 2199 ||
+      (modalidade !== "anual" && modalidade !== "semestral")
+    ) {
+      return Response.json(
+        { erro: "Informe o ano e a modalidade do calendário." },
+        { status: 400 },
+      );
+    }
+    await garantirBanco();
+    const removido = await getD1()
+      .prepare(
+        `DELETE FROM calendarios_escolares WHERE ano = ? AND modalidade = ?
     AND publicado = 0 AND ja_publicado = 0 RETURNING ano`,
-    )
-    .bind(ano, modalidade)
-    .first();
-  if (removido) return Response.json({ removido: true });
-  const existe = await getD1()
-    .prepare("SELECT 1 FROM calendarios_escolares WHERE ano = ? AND modalidade = ?")
-    .bind(ano, modalidade)
-    .first();
-  return existe
-    ? Response.json(
-        { erro: "Este calendário já foi publicado. Você pode retirá-lo do público pelo painel." },
-        { status: 409 },
       )
-    : Response.json({ erro: "Calendário não encontrado." }, { status: 404 });
+      .bind(ano, modalidade)
+      .first();
+    if (removido) return Response.json({ removido: true });
+    const existe = await getD1()
+      .prepare("SELECT 1 FROM calendarios_escolares WHERE ano = ? AND modalidade = ?")
+      .bind(ano, modalidade)
+      .first();
+    return existe
+      ? Response.json(
+          { erro: "Este calendário já foi publicado. Você pode retirá-lo do público pelo painel." },
+          { status: 409 },
+        )
+      : Response.json({ erro: "Calendário não encontrado." }, { status: 404 });
+  } catch (erro) {
+    return responderErro(erro, "/api/calendario", { escrita: true });
+  }
 }

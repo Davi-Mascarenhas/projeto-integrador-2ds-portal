@@ -7,6 +7,7 @@ import {
   guardarNavegador,
   identificarNavegador,
 } from "../lib/limites";
+import { gerarCodigoOcorrencia, registrar } from "../lib/registro";
 
 export const tiposDaGestao = ["membros", "chapas"];
 
@@ -22,18 +23,32 @@ export async function confirmarProximaGestao(request: Request, senha: unknown) {
     "geral",
     async () => typeof senha === "string" && (await confirmarSenhaGeral(senha)),
   );
-  if (bloqueio)
+  if (bloqueio) {
+    registrar("limite_atingido", {
+      rota: new URL(request.url).pathname,
+      status: 429,
+      id: gerarCodigoOcorrencia(),
+      ponto: "proxima_gestao",
+    });
     return guardarNavegador(
       Response.json({ erro: bloqueio.aviso }, { status: 429 }),
       request,
       navegador,
     );
-  if (!correta)
+  }
+  if (!correta) {
+    registrar("login_recusado", {
+      rota: new URL(request.url).pathname,
+      status: 403,
+      id: gerarCodigoOcorrencia(),
+      ponto: "proxima_gestao",
+    });
     return guardarNavegador(
       Response.json({ erro: "Informe uma senha válida de Administração geral." }, { status: 403 }),
       request,
       navegador,
     );
+  }
   return null;
 }
 

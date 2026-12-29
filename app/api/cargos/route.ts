@@ -21,23 +21,29 @@ import {
   identificarNavegador,
   tempoDeEspera,
 } from "../../lib/limites";
+import { responderErro } from "../../lib/erros-api";
+import { gerarCodigoOcorrencia, registrar } from "../../lib/registro";
 
 const cabecalhos = { "cache-control": "private, no-store" };
 export async function GET() {
   const { resposta } = await exigirAdministradorApi();
   if (resposta) return resposta;
-  // uma só leitura traz os acessos salvos de todos os cargos
-  const { results } = await getD1()
-    .prepare("SELECT cargo, editar_json, consultar_json FROM permissoes_cargos")
-    .all<PermissoesSalvas>();
-  const salvas = new Map(results.map((linha) => [linha.cargo, linha]));
-  const itens = cargosPainel.map((cargo) => ({
-    ...cargo,
-    ...permissoesEfetivas(cargo.chave, salvas.get(cargo.chave)),
-    personalizado: salvas.has(cargo.chave),
-    protegido: cargosProtegidos.includes(cargo.chave),
-  }));
-  return Response.json({ itens, menus: menusGerenciaveis }, { headers: cabecalhos });
+  try {
+    // uma só leitura traz os acessos salvos de todos os cargos
+    const { results } = await getD1()
+      .prepare("SELECT cargo, editar_json, consultar_json FROM permissoes_cargos")
+      .all<PermissoesSalvas>();
+    const salvas = new Map(results.map((linha) => [linha.cargo, linha]));
+    const itens = cargosPainel.map((cargo) => ({
+      ...cargo,
+      ...permissoesEfetivas(cargo.chave, salvas.get(cargo.chave)),
+      personalizado: salvas.has(cargo.chave),
+      protegido: cargosProtegidos.includes(cargo.chave),
+    }));
+    return Response.json({ itens, menus: menusGerenciaveis }, { headers: cabecalhos });
+  } catch (erro) {
+    return responderErro(erro, "/api/cargos");
+  }
 }
 
 // exige a senha do administrador em cada salvamento ou restauração
@@ -45,6 +51,7 @@ export async function PUT(request: Request) {
   if (!origemValida(request)) return Response.json({ erro: "Origem inválida." }, { status: 403 });
   const { acesso, resposta } = await exigirAdministradorApi();
   if (resposta) return resposta;
+  let gravacaoIniciada = false;
   try {
     const corpo = await lerObjetoJson(request);
     if (corpo.confirmado !== true)
@@ -70,7 +77,13 @@ export async function PUT(request: Request) {
       () =>
         confirmarSenhaDoAcesso(String(corpo.senhaAtual || ""), usuario.acessoId, usuario.versao),
     );
-    if (bloqueio)
+    if (bloqueio) {
+      registrar("limite_atingido", {
+        rota: "/api/cargos",
+        status: 429,
+        id: gerarCodigoOcorrencia(),
+        ponto: "confirmacao_senha",
+      });
       return guardarNavegador(
         Response.json(
           {
@@ -81,7 +94,14 @@ export async function PUT(request: Request) {
         request,
         navegador,
       );
-    if (!correta)
+    }
+    if (!correta) {
+      registrar("login_recusado", {
+        rota: "/api/cargos",
+        status: 403,
+        id: gerarCodigoOcorrencia(),
+        ponto: "confirmacao_senha",
+      });
       return guardarNavegador(
         Response.json(
           { erro: "Senha do acesso geral incorreta. Nenhuma permissão foi alterada." },
@@ -90,6 +110,8 @@ export async function PUT(request: Request) {
         request,
         navegador,
       );
+    }
+    gravacaoIniciada = true;
     if (restaurar)
       await getD1()
         .prepare("DELETE FROM permissoes_cargos WHERE cargo = ?")
@@ -119,10 +141,13 @@ export async function PUT(request: Request) {
       navegador,
     );
   } catch (erro) {
-    if (erro instanceof ErroJsonInvalido)
-      return Response.json({ erro: erro.message }, { status: 400 });
-    console.error("Falha ao alterar permissões de cargo", erro);
-    return Response.json({ erro: "Não foi possível alterar as permissões." }, { status: 500 });
+    return responderErro(erro, "/api/cargos", {
+      escrita: gravacaoIniciada,
+      mensagemIndisponivel: gravacaoIniciada
+        ? "Não foi possível confirmar se as permissões foram salvas. Recarregue a página e confira antes de repetir."
+        : undefined,
+      mensagemInterna: "Não foi possível alterar as permissões.",
+    });
   }
 }
 

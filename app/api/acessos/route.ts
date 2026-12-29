@@ -30,33 +30,38 @@ import {
   solicitarTroca,
 } from "../../lib/troca-senha";
 import { criarTokenSessao, NOME_COOKIE_SESSAO } from "../../lib/sessao";
+import { responderErro } from "../../lib/erros-api";
 import { NextResponse } from "next/server";
 
 export async function GET() {
   const { acesso, resposta } = await exigirAdministradorApi();
   if (resposta) return resposta;
   const usuario = acesso.usuario!;
-  await garantirAcessos();
-  const banco = getD1();
-  const itens = await banco
-    .prepare(
-      "SELECT id, cargo, vaga, nome, login, login_ambiente AS loginAmbiente, provisoria, criado_em AS criadoEm, atualizado_em AS atualizadoEm FROM acessos_painel ORDER BY cargo, vaga",
-    )
-    .all();
-  const historico = await banco
-    .prepare(
-      "SELECT autor_nome AS autor, acao, cargo, acesso_id AS acessoId, criado_em AS criadoEm FROM auditoria_acessos ORDER BY id DESC LIMIT 30",
-    )
-    .all();
-  return Response.json(
-    {
-      itens: itens.results.filter((item) => obterCargo(String(item.cargo))),
-      cargos: cargosPainel,
-      historico: historico.results,
-      acessoAtual: usuario.acessoId,
-    },
-    { headers: { "cache-control": "private, no-store" } },
-  );
+  try {
+    await garantirAcessos();
+    const banco = getD1();
+    const itens = await banco
+      .prepare(
+        "SELECT id, cargo, vaga, nome, login, login_ambiente AS loginAmbiente, provisoria, criado_em AS criadoEm, atualizado_em AS atualizadoEm FROM acessos_painel ORDER BY cargo, vaga",
+      )
+      .all();
+    const historico = await banco
+      .prepare(
+        "SELECT autor_nome AS autor, acao, cargo, acesso_id AS acessoId, criado_em AS criadoEm FROM auditoria_acessos ORDER BY id DESC LIMIT 30",
+      )
+      .all();
+    return Response.json(
+      {
+        itens: itens.results.filter((item) => obterCargo(String(item.cargo))),
+        cargos: cargosPainel,
+        historico: historico.results,
+        acessoAtual: usuario.acessoId,
+      },
+      { headers: { "cache-control": "private, no-store" } },
+    );
+  } catch (erro) {
+    return responderErro(erro, "/api/acessos");
+  }
 }
 
 // toda alteração exige a senha do acesso geral conectado e uma revisão explícita
@@ -289,7 +294,7 @@ async function alterar(request: Request) {
         },
         { status: 409 },
       );
-    return avisarFalha(erro, "Não foi possível alterar o acesso.");
+    return avisarFalha(erro, "Não foi possível alterar o acesso.", "/api/acessos");
   }
 }
 export const POST = alterar;

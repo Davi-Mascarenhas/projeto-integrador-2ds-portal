@@ -4,6 +4,7 @@ import { podeAcessar } from "../../lib/cargos";
 import { garantirBanco } from "../../../db/inicializar";
 import { paginasBasicasPublicadas } from "../../conteudo/paginas";
 import { consultarDestinos, gruposDestinos } from "../../conteudo/destinos";
+import { responderErro } from "../../lib/erros-api";
 
 export async function GET(request: Request) {
   const { usuario } = await verificarAdministrador();
@@ -20,8 +21,8 @@ export async function GET(request: Request) {
     )
   )
     return Response.json({ erro: "Seu cargo não pode consultar estes destinos." }, { status: 403 });
-  await garantirBanco();
   try {
+    await garantirBanco();
     const parametros = new URL(request.url).searchParams;
     return Response.json(
       parametros.has("grupo")
@@ -30,9 +31,8 @@ export async function GET(request: Request) {
       { headers: { "cache-control": "private, no-store" } },
     );
   } catch (erro) {
-    return Response.json(
-      { erro: erro instanceof Error ? erro.message : "Não foi possível consultar as publicações." },
-      { status: 400 },
-    );
+    return responderErro(erro, "/api/paginas", {
+      mensagemInterna: "Não foi possível consultar as publicações.",
+    });
   }
 }

@@ -3,6 +3,8 @@ import { getD1 } from "../db";
 import { garantirBanco } from "../db/inicializar";
 import { obterAmbiente } from "../worker/ambiente";
 import { enderecoPortal } from "./lib/endereco-portal";
+import { ehIndisponibilidadeServico } from "./lib/erros-api";
+import { gerarCodigoOcorrencia, registrar, tipoDoErro } from "./lib/registro";
 import { modulosPadrao } from "./servicos/tipos";
 
 // lê os registros públicos atuais sem guardar cópia fixa
@@ -149,7 +151,14 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap | Respons
 
     return entradas;
   } catch (erro) {
-    console.error("Não foi possível gerar o sitemap.", erro);
+    const indisponivel = ehIndisponibilidadeServico(erro);
+    registrar(indisponivel ? "servico_indisponivel" : "falha_interna", {
+      rota: "/sitemap.xml",
+      status: 503,
+      id: gerarCodigoOcorrencia(),
+      tipoErro: tipoDoErro(erro),
+      ponto: "sitemap",
+    });
     return new Response("Sitemap temporariamente indisponível.", {
       status: 503,
       headers: {

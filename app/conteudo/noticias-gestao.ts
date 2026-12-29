@@ -1,5 +1,6 @@
 import { getD1 } from "../../db";
 import { contemTexto } from "../lib/busca";
+import { ErroJsonInvalido } from "../lib/corpo-json";
 import { anoDoPortal } from "./periodos";
 
 // lista somente o grupo pedido sem carregar todo o arquivo no painel
@@ -25,9 +26,9 @@ export async function consultarNoticiasPainel(parametros: URLSearchParams) {
   } else if (visao === "ativas") filtros.push("publicado = 1");
   else if (visao === "arquivadas") filtros.push("publicado = 0 AND ja_publicado = 1");
   else if (visao === "rascunhos") filtros.push("publicado = 0 AND ja_publicado = 0");
-  else throw new Error("Visão inválida.");
+  else throw new ErroJsonInvalido("Visão inválida.");
   if (visao !== "destaques") {
-    if (!/^(19|20|21)\d{2}$/.test(ano)) throw new Error("Ano inválido.");
+    if (!/^(19|20|21)\d{2}$/.test(ano)) throw new ErroJsonInvalido("Ano inválido.");
     filtros.push("substr(json_extract(dados_json, '$.data'), 1, 4) = ?");
     valores.push(ano);
   }
@@ -68,6 +69,6 @@ export function prepararNoticia(
       Number.isNaN(data.getTime()) ||
       data.toISOString().slice(0, 10) !== prazo
     )
-      throw new Error("Informe uma data válida para o fim do destaque.");
+      throw new ErroJsonInvalido("Informe uma data válida para o fim do destaque.");
   }
 }

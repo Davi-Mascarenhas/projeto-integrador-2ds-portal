@@ -10,6 +10,17 @@
   // define a versão e os recursos de compatibilidade
   "compatibility_date": "2026-05-20",
   "compatibility_flags": ["nodejs_compat"],
+  // liga só os logs emitidos pelo portal e exceções, sem log automático de cada visita (que inclui cabeçalhos e ip)
+  "observability": {
+    "enabled": true,
+    "redact_query_string": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+      "invocation_logs": false,
+      "persist": true,
+    },
+  },
   // só estes dados privados são usados pelo painel
   "secrets": { "required": ["ADMIN_LOGIN", "ADMIN_PASSWORD", "SESSION_SECRET"] },
   "vars": { "AMBIENTE": "local" },

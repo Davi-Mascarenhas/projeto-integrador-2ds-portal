@@ -1,4 +1,5 @@
 // usa datas sem horário para não deslocar os dias conforme o navegador
+import { ErroEntrada } from "../lib/entrada";
 import { tiposDia, type CalendarioEscolar, type DiaEscolar } from "./tipos";
 
 export function dataValida(data: string) {
@@ -95,7 +96,7 @@ export function completarCalendario(calendario: CalendarioEscolar): CalendarioEs
 // confere o ano inteiro antes de substituir um calendário salvo
 export function validarCalendario(valor: unknown): CalendarioEscolar {
   if (!valor || typeof valor !== "object" || Array.isArray(valor))
-    throw new Error("Informe os dados do calendário.");
+    throw new ErroEntrada("Informe os dados do calendário.");
   const recebido = completarCalendario(valor as CalendarioEscolar);
   if (
     !Number.isInteger(recebido.ano) ||
@@ -103,14 +104,14 @@ export function validarCalendario(valor: unknown): CalendarioEscolar {
     recebido.ano > 2199 ||
     !["anual", "semestral"].includes(recebido.modalidade)
   )
-    throw new Error("Escolha um ano e uma modalidade válidos.");
+    throw new ErroEntrada("Escolha um ano e uma modalidade válidos.");
   if (
     typeof recebido.publicado !== "boolean" ||
     typeof recebido.titulo !== "string" ||
     !recebido.titulo.trim() ||
     recebido.titulo.length > 150
   )
-    throw new Error("Informe o título e a publicação do calendário.");
+    throw new ErroEntrada("Informe o título e a publicação do calendário.");
   if (
     !Number.isInteger(recebido.aulasDia) ||
     recebido.aulasDia < 1 ||
@@ -119,12 +120,12 @@ export function validarCalendario(valor: unknown): CalendarioEscolar {
     recebido.frequenciaMinima < 1 ||
     recebido.frequenciaMinima > 100
   )
-    throw new Error("Informe a quantidade de aulas e a frequência mínima válidas.");
+    throw new ErroEntrada("Informe a quantidade de aulas e a frequência mínima válidas.");
   if (
     !dataValida(recebido.inicioSegundoSemestre) ||
     recebido.inicioSegundoSemestre.slice(0, 4) !== String(recebido.ano)
   )
-    throw new Error("Informe o início do segundo semestre neste ano.");
+    throw new ErroEntrada("Informe o início do segundo semestre neste ano.");
   if (
     recebido.modalidade === "anual" &&
     (![recebido.inicioSegundoTrimestre, recebido.inicioTerceiroTrimestre].every(
@@ -132,16 +133,20 @@ export function validarCalendario(valor: unknown): CalendarioEscolar {
     ) ||
       recebido.inicioTerceiroTrimestre <= recebido.inicioSegundoTrimestre)
   )
-    throw new Error(
+    throw new ErroEntrada(
       "Informe o início do segundo e do terceiro trimestre em ordem, dentro deste ano.",
     );
   const datas = datasEntre(`${recebido.ano}-01-01`, `${recebido.ano}-12-31`);
+  if (!Array.isArray(recebido.dias) || recebido.dias.length !== datas.length)
+    throw new ErroEntrada("O calendário deve conter todos os dias do ano, sem repetições.");
   if (
-    !Array.isArray(recebido.dias) ||
-    recebido.dias.length !== datas.length ||
-    new Set(recebido.dias.map((dia) => dia.data)).size !== datas.length
+    recebido.dias.some(
+      (dia) => !dia || typeof dia !== "object" || Array.isArray(dia) || typeof dia.data !== "string",
+    )
   )
-    throw new Error("O calendário deve conter todos os dias do ano, sem repetições.");
+    throw new ErroEntrada("Confira as datas e as descrições do calendário.");
+  if (new Set(recebido.dias.map((dia) => dia.data)).size !== datas.length)
+    throw new ErroEntrada("O calendário deve conter todos os dias do ano, sem repetições.");
   const dias = recebido.dias
     .map((dia): DiaEscolar => {
       if (
@@ -151,11 +156,11 @@ export function validarCalendario(valor: unknown): CalendarioEscolar {
         typeof dia.descricao !== "string" ||
         dia.descricao.length > 300
       )
-        throw new Error("Confira as datas e as descrições do calendário.");
+        throw new ErroEntrada("Confira as datas e as descrições do calendário.");
       if (dia.letivo && !["letivo", "conselho"].includes(dia.tipo))
-        throw new Error("Somente dias letivos e conselhos com aula podem contar como aula.");
+        throw new ErroEntrada("Somente dias letivos e conselhos com aula podem contar como aula.");
       if (dia.tipo === "letivo" && !dia.letivo)
-        throw new Error("Um dia letivo precisa contar como aula.");
+        throw new ErroEntrada("Um dia letivo precisa contar como aula.");
       return {
         data: dia.data,
         tipo: dia.tipo,

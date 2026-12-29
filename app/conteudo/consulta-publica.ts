@@ -9,6 +9,8 @@ import {
 import { anoDoRegistro, tiposComAno } from "./ciclos";
 import { gestaoAgendada, tiposDaGestao } from "./gestao-anual";
 import { ErroJsonInvalido } from "../lib/corpo-json";
+import { ehIndisponibilidadeServico } from "../lib/erros-api";
+import { gerarCodigoOcorrencia, registrar, tipoDoErro } from "../lib/registro";
 import { contemTexto } from "../lib/busca";
 import {
   escolherDestaques,
@@ -272,7 +274,14 @@ export async function lerSemInterromper<T>(leitura: () => Promise<T>) {
   try {
     return await leitura();
   } catch (erro) {
-    console.error("Não foi possível ler o conteúdo público.", erro);
+    const indisponivel = ehIndisponibilidadeServico(erro);
+    registrar(indisponivel ? "servico_indisponivel" : "falha_interna", {
+      rota: "/conteudo-publico",
+      status: indisponivel ? 503 : 500,
+      id: gerarCodigoOcorrencia(),
+      tipoErro: tipoDoErro(erro),
+      ponto: "conteudo_publico",
+    });
     return null;
   }
 }

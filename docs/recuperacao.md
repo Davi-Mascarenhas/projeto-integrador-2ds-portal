@@ -25,6 +25,7 @@ Preencha os nomes no começo de cada gestão e guarde a lista fora deste reposit
 | Guardar a segunda cópia | Outra pessoa da gestão ou servidor do colégio | No mesmo dia |
 | Ensaiar a restauração | Quem faz as cópias | Uma vez por semestre e depois de cada migração do banco |
 | Decidir restaurar o site publicado | Presidência, com o responsável no colégio | Só em caso de problema |
+| Acompanhar alertas e registros do servidor | Pessoa da gestão que cuida do portal e responsável no colégio | Quando chegar um alerta e uma vez por semana |
 | Manter o acesso à conta da Cloudflare | Colégio | Sempre, com duas pessoas |
 
 ## Copiar o banco
@@ -192,3 +193,40 @@ Se alguém já tiver usado `rollback` por engano, volte logo para a versão mais
 | FICOU INCOMPLETO ou PODE TER FICADO INCOMPLETO | Não abra o portal com esse banco. No computador, mude o nome da pasta `d1` e restaure de novo. Na hospedagem, crie outro banco vazio e repita os passos |
 | Esta cópia não tem o registro das migrações | Execute `npm run db:migrate:local` no computador de origem e copie de novo |
 | Informe o database_id | O `wrangler.jsonc` ainda não tem o banco da hospedagem |
+
+## Monitoramento, registros e alertas
+
+O portal liga a opção `observability` no `wrangler.jsonc` com `invocation_logs: false` e `redact_query_string: true`. Assim a Cloudflare guarda apenas os eventos emitidos pelo código do portal e eventuais exceções não tratadas, sem gerar um log automático para cada visita comum.
+
+### Amostragem e prazo de guarda
+
+- **Amostragem escolhida (`head_sampling_rate: 1`, ou seja, 100%):** como `invocation_logs` está desligado, só entram nos registros os eventos relevantes de segurança e falha e eventuais exceções — volume muito abaixo da cota incluída no plano Workers Paid (50 GB de ingestão por ciclo e 10 GB-mês de armazenamento). Manter 100% evita perder sinais raros de tentativa de invasão ou queda do banco. Para impedir que um ataque encha o log, o servidor grava no máximo uma linha por pedido e agrupa bloqueios repetidos de limite na mesma rota em janelas de um minuto.
+- **Por quanto tempo o registro fica guardado:** a Cloudflare mantém os registros pesquisáveis no painel (**Workers & Pages → portal-gecep → Logs**) por **7 dias**. Se precisar guardar evidência de um incidente por mais tempo, exporte o trecho relevante antes desse prazo.
+- **O que o portal grava:** cada linha gravada pelo portal é um JSON curto contendo apenas `evento`, `rota` (normalizada, sem IDs nem parâmetros), `status`, `id` (código da ocorrência) e, quando ajuda no diagnóstico técnico, `tipoErro`, `ponto` e `suprimidos`. O portal não escreve nome, login, senha, cookie, texto de sugestões, endereço IP nem mensagem crua de erro do banco nessas linhas.
+- **O que a Cloudflare acrescenta:** desligar `invocation_logs` evita o log automático por requisição que incluiria URL completa, nome do arquivo em `/api/arquivos/...` e cabeçalhos do pedido (como `cf-connecting-ip`). Ainda assim, junto das linhas de `console.*` do portal e de exceções não tratadas, a Cloudflare anexa metadados técnicos do Worker e da execução (campos `$workers` — como nome e versão do script, modelo de execução e tipo de evento — e `$metadata` — como `requestId`, `traceId`, `rayId` e horário), além de remover parâmetros de query (`redact_query_string: true`) e ocultar cabeçalhos sensíveis como `Cookie` e `Authorization`. Quando uma página (não uma API) falha por erro do banco durante a renderização no servidor, o framework (`vinext`) ainda registra no log a mensagem técnica do erro e o rastreamento interno (`[vinext] Server render error`), sem dados pessoais nem valores dos parâmetros da consulta.
+
+### O que cada evento significa
+
+| Evento | Quando aparece | O que fazer |
+|---|---|---|
+| `login_recusado` | Alguém errou login, senha, modo de acesso ou confirmação de senha no painel | Poucas ocorrências isoladas são normais (erro de digitação). Se houver muitas seguidas em poucos minutos, confira com a gestão se alguém está tentando entrar sem autorização e revise **Histórico de acessos** no painel |
+| `limite_atingido` | Um navegador, conta ou rede bateu no limite de login, envio de sugestões ou 500 MB/dia de arquivos | O campo `suprimidos` indica quantas repetições foram agrupadas na janela anterior. Se acontecer em `/api/mensagens` em dia de campanha escolar, confirme se é uso legítimo; se acontecer em `/api/login`, acompanhe possível tentativa de adivinhar senhas |
+| `servico_indisponivel` | O banco D1, o armazenamento R2, as migrações pendentes ou o limitador não responderam (`503`) | Confira a página de status da Cloudflare ([cloudflarestatus.com](https://www.cloudflarestatus.com/)). Se o problema começou logo após uma atualização, confira se faltou rodar `npm run db:migrate:remote`. Se persistir, siga a restauração ou volta de versão neste guia |
+| `falha_interna` | Um defeito inesperado no código ou uma recusa imprevista do banco (`500`) | Peça à pessoa que viu o erro o código da ocorrência (se houver) ou procure o `id` nos logs pelo horário. Anote `rota`, `tipoErro` e `ponto` e abra uma correção com quem mantém o código |
+
+### Alertas para criar na conta da Cloudflare
+
+Configure as notificações na conta do colégio (**Notifications → Add** no painel da Cloudflare) para avisar por e-mail as duas pessoas responsáveis pelo portal: **[conferir na hospedagem]**
+
+1. **Erros 5xx e indisponibilidade (`servico_indisponivel` e `falha_interna`):** crie um alerta para respostas `5xx` (ou aumento súbito de erros em **Workers & Pages → portal-gecep → Observability / Issues**). Avisa na hora se o banco, os arquivos ou alguma rota parar de responder.
+2. **Muitos bloqueios de limite (`limite_atingido` / `429`) e falhas de login (`login_recusado`):** crie uma consulta salva ou alerta nos logs filtrando por `evento = "limite_atingido"` ou `evento = "login_recusado"` acima do volume normal da gestão (por exemplo, mais de 10 em 15 minutos).
+3. **Falhas de execução do Worker (CPU ou memória):** ative o alerta de erros de execução/exceções do Worker `portal-gecep` para detectar rapidamente limites de CPU ou memória.
+4. **Uso e cobrança (Workers, D1 e R2):** ative o alerta de consumo/faturamento (**Billing → Usage-based billing / Notifications**) para evitar surpresas se houver pico inesperado de acessos ou envio de arquivos.
+5. **Verificação externa de disponibilidade:** opcionalmente, configure um monitor externo simples em `https://SEU-DOMINIO/` (apenas leitura pública `GET`, sem login e sem enviar dados pessoais) para avisar se o site sair do ar fora do horário de aula.
+
+### Como investigar uma ocorrência
+
+1. No painel da Cloudflare, abra **Workers & Pages → portal-gecep → Logs** (ou execute `npx wrangler tail portal-gecep --format json` no terminal).
+2. Filtre pelo código da ocorrência (`id`) ou pelo nome do evento (`servico_indisponivel`, `falha_interna`, `login_recusado`, `limite_atingido`) no horário aproximado (lembre que o painel pode mostrar UTC; o horário do Paraná é UTC-3).
+3. Leia `rota`, `status`, `tipoErro` e `ponto` para saber qual parte do portal falhou e siga a ação da tabela acima.
+4. Se o problema afetou o histórico do painel (`ponto: "historico_concluir"`), o registro pode ficar marcado como pendente em **Histórico de acessos**; confira na tela do painel se a alteração desejada foi salva antes de repetir.

@@ -20,6 +20,13 @@ import {
 } from "../app/lib/sessao";
 import { ambienteDaRequisicao, type AmbientePortal } from "./ambiente";
 import { BancoDesatualizado, conferirMigracoes } from "../db/inicializar";
+import {
+  comContextoRegistro,
+  gerarCodigoOcorrencia,
+  registrar,
+  tipoDoErro,
+} from "../app/lib/registro";
+import { ehIndisponibilidadeServico, responderErro } from "../app/lib/erros-api";
 
 // descreve os recursos recebidos pelo servidor
 interface Env extends AmbientePortal {
@@ -42,7 +49,13 @@ async function avisoDePreparacao(request: Request, api: boolean) {
   } catch (erro) {
     // outras falhas do banco continuam com cada página
     if (!(erro instanceof BancoDesatualizado)) return null;
-    console.error(erro.message);
+    registrar("servico_indisponivel", {
+      rota: new URL(request.url).pathname,
+      status: 503,
+      id: gerarCodigoOcorrencia(),
+      tipoErro: "BancoDesatualizado",
+      ponto: "migracoes",
+    });
   }
   return responderIndisponivel(
     request,
@@ -152,65 +165,105 @@ const worker = {
 
     // entrega os outros pedidos ao servidor das páginas
     const ambiente = { ...env, ENDERECO_PEDIDO: request.url };
-    return ambienteDaRequisicao.run(ambiente, async () => {
-      const aviso = await avisoDePreparacao(request, api);
-      if (aviso) return protegerResposta(aviso, url, politica || politicaDaPagina());
-      const conferencia: {
-        falha?: Error;
-        usuario?: UsuarioPainel | null;
-        provisoria?: boolean;
-      } = {};
-      const semSessao = () => {
-        console.error("Não foi possível conferir a sessão.", conferencia.falha);
-        const resposta = avisoDaSessao(request, url, api);
-        return protegerResposta(resposta, url, politica || politicaDaPagina());
-      };
-      let historico = null;
-      try {
-        historico = await conferenciaDaSessao.run(conferencia, async () => {
-          if (/^\/painel([./]|$)/.test(url.pathname))
-            conferencia.usuario = await conferirSessaoDoPedido(request);
-          return prepararHistoricoAcao(request);
-        });
-      } catch (erro) {
-        if (!conferencia.falha) {
-          console.error("Não foi possível preparar o histórico da ação.", erro);
-          return protegerResposta(avisoDoHistorico(request), url, politicaDaPagina());
+    return ambienteDaRequisicao.run(ambiente, () =>
+      comContextoRegistro(async () => {
+        const aviso = await avisoDePreparacao(request, api);
+        if (aviso) return protegerResposta(aviso, url, politica || politicaDaPagina());
+        const conferencia: {
+          falha?: Error;
+          usuario?: UsuarioPainel | null;
+          provisoria?: boolean;
+        } = {};
+        const semSessao = () => {
+          registrar("servico_indisponivel", {
+            rota: url.pathname,
+            status: 503,
+            id: gerarCodigoOcorrencia(),
+            tipoErro: tipoDoErro(conferencia.falha?.cause ?? conferencia.falha),
+            ponto: "sessao",
+          });
+          const resposta = avisoDaSessao(request, url, api);
+          return protegerResposta(resposta, url, politica || politicaDaPagina());
+        };
+        let historico = null;
+        try {
+          historico = await conferenciaDaSessao.run(conferencia, async () => {
+            if (/^\/painel([./]|$)/.test(url.pathname))
+              conferencia.usuario = await conferirSessaoDoPedido(request);
+            return prepararHistoricoAcao(request);
+          });
+        } catch (erro) {
+          if (!conferencia.falha) {
+            registrar("servico_indisponivel", {
+              rota: url.pathname,
+              status: 503,
+              id: gerarCodigoOcorrencia(),
+              tipoErro: tipoDoErro(erro),
+              ponto: "historico_preparar",
+            });
+            return protegerResposta(avisoDoHistorico(request), url, politicaDaPagina());
+          }
         }
-      }
-      // para aqui antes de a rota alterar alguma coisa
-      if (conferencia.falha) return semSessao();
-      const resposta = await conferenciaDaSessao.run(conferencia, () =>
-        handler.fetch(request, env, ctx),
-      );
-      if (conferencia.falha) return semSessao();
-      // a rota recusou a senha provisória como faria com um visitante
-      if (conferencia.provisoria && resposta.status === 401)
-        return protegerResposta(
-          Response.json({ erro: "Conclua o primeiro acesso para continuar." }, { status: 403 }),
-          url,
-        );
-      const semAlteracao = resposta.headers.get(CABECALHO_HISTORICO_SEM_ALTERACAO) === "1";
-      let respostaFinal = resposta;
-      if (semAlteracao) {
-        const cabecalhos = new Headers(resposta.headers);
-        cabecalhos.delete(CABECALHO_HISTORICO_SEM_ALTERACAO);
-        respostaFinal = new Response(resposta.body, {
-          status: resposta.status,
-          statusText: resposta.statusText,
-          headers: cabecalhos,
-        });
-      }
-      // uma falha aqui não repete a alteração já salva e a ação fica em conferência
-      try {
-        await concluirHistoricoAcao(historico, respostaFinal, semAlteracao);
-      } catch (erro) {
-        console.error("Não foi possível confirmar a ação no histórico.", erro);
-      }
-      // a confirmação de saída é a única página entregue por uma api
-      if (url.pathname === "/api/logout") politica = politicaDaPagina();
-      return protegerResposta(respostaFinal, url, politica);
-    });
+        // para aqui antes de a rota alterar alguma coisa
+        if (conferencia.falha) return semSessao();
+        let resposta: Response;
+        try {
+          resposta = await conferenciaDaSessao.run(conferencia, () =>
+            handler.fetch(request, env, ctx),
+          );
+        } catch (erro) {
+          if (conferencia.falha) return semSessao();
+          if (api) {
+            const escrita = !["GET", "HEAD", "OPTIONS"].includes(request.method);
+            return protegerResposta(
+              responderErro(erro, url.pathname, { escrita, ponto: "worker_api" }),
+              url,
+            );
+          }
+          throw erro;
+        }
+        if (conferencia.falha) return semSessao();
+        // a rota recusou a senha provisória como faria com um visitante
+        if (conferencia.provisoria && resposta.status === 401)
+          return protegerResposta(
+            Response.json({ erro: "Conclua o primeiro acesso para continuar." }, { status: 403 }),
+            url,
+          );
+        const semAlteracao = resposta.headers.get(CABECALHO_HISTORICO_SEM_ALTERACAO) === "1";
+        let respostaFinal = resposta;
+        if (semAlteracao) {
+          const cabecalhos = new Headers(resposta.headers);
+          cabecalhos.delete(CABECALHO_HISTORICO_SEM_ALTERACAO);
+          respostaFinal = new Response(resposta.body, {
+            status: resposta.status,
+            statusText: resposta.statusText,
+            headers: cabecalhos,
+          });
+        }
+        // uma falha aqui não repete a alteração já salva e a ação fica em conferência
+        try {
+          await concluirHistoricoAcao(historico, respostaFinal, semAlteracao);
+        } catch (erro) {
+          registrar(
+            ehIndisponibilidadeServico(erro) ? "servico_indisponivel" : "falha_interna",
+            {
+              rota: url.pathname,
+              status: respostaFinal.status,
+              id: gerarCodigoOcorrencia(),
+              tipoErro: tipoDoErro(erro),
+              ponto: "historico_concluir",
+            },
+          );
+        }
+        // a confirmação de saída e avisos de login em html recebem a mesma política
+        if (
+          url.pathname === "/api/logout" ||
+          (api && respostaFinal.headers.get("content-type")?.startsWith("text/html"))
+        )
+          politica = politicaDaPagina();
+        return protegerResposta(respostaFinal, url, politica);
+      }),
+    );
   },
 };
 

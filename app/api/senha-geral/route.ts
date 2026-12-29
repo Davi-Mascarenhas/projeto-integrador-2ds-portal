@@ -16,26 +16,31 @@ import {
   recusar,
   salvarAcesso,
 } from "../../lib/troca-senha";
+import { responderErro } from "../../lib/erros-api";
 
 export async function GET() {
   const usuario = await obterUsuarioPainel({ aceitarProvisoria: true });
   if (!usuario) return recusar("Entre no painel para continuar.", 401);
   if (usuario.provisoria || (usuario.cargo !== "geral" && !usuario.titular))
     return recusar("Este acesso não participa da aprovação.", 403);
-  const pedido = await consultarPedido(usuario);
-  let anterior = "";
-  // avisa quem solicitou mesmo se a resposta chegou enquanto estava fora
-  if (!pedido && usuario.cargo === "geral") {
-    const ultimo = await getD1()
-      .prepare("SELECT estado FROM pedidos_senha WHERE autor_id = ? ORDER BY rowid DESC LIMIT 1")
-      .bind(usuario.acessoId)
-      .first<{ estado: string }>();
-    if (ultimo?.estado === "recusado")
-      anterior = "Um dos titulares recusou o último pedido. Nenhuma senha foi alterada.";
-    if (ultimo?.estado === "aberto" || ultimo?.estado === "expirado")
-      anterior = "O último pedido perdeu a validade. Faça uma nova solicitação.";
+  try {
+    const pedido = await consultarPedido(usuario);
+    let anterior = "";
+    // avisa quem solicitou mesmo se a resposta chegou enquanto estava fora
+    if (!pedido && usuario.cargo === "geral") {
+      const ultimo = await getD1()
+        .prepare("SELECT estado FROM pedidos_senha WHERE autor_id = ? ORDER BY rowid DESC LIMIT 1")
+        .bind(usuario.acessoId)
+        .first<{ estado: string }>();
+      if (ultimo?.estado === "recusado")
+        anterior = "Um dos titulares recusou o último pedido. Nenhuma senha foi alterada.";
+      if (ultimo?.estado === "aberto" || ultimo?.estado === "expirado")
+        anterior = "O último pedido perdeu a validade. Faça uma nova solicitação.";
+    }
+    return Response.json({ pedido, anterior }, { headers: privado });
+  } catch (erro) {
+    return responderErro(erro, "/api/senha-geral");
   }
-  return Response.json({ pedido, anterior }, { headers: privado });
 }
 
 export async function POST(request: Request) {
@@ -59,7 +64,7 @@ export async function POST(request: Request) {
     if (erro instanceof ErroJsonInvalido) return recusar(erro.message, 400);
     if (erro instanceof Error && /UNIQUE constraint/i.test(erro.message))
       return recusar("Escolha outra senha pessoal.");
-    return avisarFalha(erro, "Não foi possível registrar sua decisão.");
+    return avisarFalha(erro, "Não foi possível registrar sua decisão.", "/api/senha-geral");
   }
 }
 

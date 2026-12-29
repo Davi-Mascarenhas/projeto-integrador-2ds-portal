@@ -1,6 +1,7 @@
 import { ErroArmazenamento, ErroArquivoPrivado, reservarArquivos } from "../../arquivos/acesso";
 import { ErroJsonInvalido } from "../../lib/corpo-json";
-import { ErroEntrada } from "../../lib/entrada";
+import { ehIndisponibilidadeServico, responderErro } from "../../lib/erros-api";
+import { gerarCodigoOcorrencia, registrar, tipoDoErro } from "../../lib/registro";
 import { getD1 } from "../../../db";
 import { areaRestrita, type RecursoPainel } from "../../lib/cargos";
 import { escolherArea } from "../../lib/areas-registros";
@@ -68,9 +69,9 @@ export async function prepararEscrita(request: Request): Promise<{
   const recurso = recursoDaChamada(request);
   const { acesso, resposta } = await exigirAdministradorApi(recurso);
   if (resposta) return { bloqueio: resposta, comando, liberar };
-  await garantirBanco();
   const usuario = acesso.usuario!;
   try {
+    await garantirBanco();
     const corpo = request.method === "DELETE" ? {} : await lerObjeto(request);
     if (recurso === "eventos" || recurso === "reunioes") {
       comando = await interpretarComando(request, recurso, corpo);
@@ -210,14 +211,16 @@ async function arquivosDaEdicao(
   };
 }
 
-// lê json como objeto e converte corpos quebrados em um erro de cliente claro
+// lê json como objeto e converte apenas erros de sintaxe em json inválido
 async function lerObjeto(request: Request) {
+  let valor: unknown;
   try {
-    return objetoRecebido(await request.json());
+    valor = await request.json();
   } catch (erro) {
-    if (erro instanceof ErroEventos) throw erro;
+    if (!(erro instanceof SyntaxError)) throw erro;
     throw new ErroEventos("Envie um corpo JSON válido.");
   }
+  return objetoRecebido(valor);
 }
 
 // informa a versão e os valores que a tela mostrava ao abrir o formulário
@@ -227,22 +230,14 @@ export function edicaoDoCorpo(corpo: Record<string, unknown>) {
 
 // evita repetir a forma pública dos erros e nunca devolve stack, sql ou segredos
 export function responderErroEventos(erro: unknown, contexto: string) {
-  if (erro instanceof ErroEventos) {
-    return Response.json(
-      { erro: erro.message, ...(erro.detalhes === undefined ? {} : { detalhes: erro.detalhes }) },
-      { status: erro.status },
-    );
-  }
-  if (erro instanceof ErroEntrada)
-    return Response.json({ erro: erro.message }, { status: erro.status });
   if (erro instanceof Error && erro.message.includes("registro_ja_publicado")) {
     return Response.json(
       { erro: "Este registro já foi publicado. Use a opção Arquivar." },
       { status: 409 },
     );
   }
-  console.error(`Falha interna em ${contexto}.`, erro);
-  return Response.json({ erro: "Não foi possível concluir a operação." }, { status: 500 });
+  const escrita = /^(POST|PUT|DELETE)\b/i.test(contexto);
+  return responderErro(erro, contexto, { escrita });
 }
 
 // confere o formato dos anexos antes de salvar uma reunião com vários documentos
@@ -275,7 +270,14 @@ export async function sincronizarVisibilidadeArquivo(dados: Record<string, unkno
       customMetadata: { ...objeto.customMetadata, visibilidade },
     });
   } catch (erro) {
-    console.error("Não foi possível atualizar a visibilidade do arquivo.", erro);
+    const indisponivel = ehIndisponibilidadeServico(erro);
+    registrar(indisponivel ? "servico_indisponivel" : "falha_interna", {
+      rota: "/api/arquivos/[chave]",
+      status: indisponivel ? 503 : 500,
+      id: gerarCodigoOcorrencia(),
+      tipoErro: tipoDoErro(erro),
+      ponto: "sincronizar_visibilidade",
+    });
   }
 }
 

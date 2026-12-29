@@ -107,8 +107,8 @@ Antes de publicar em produção, use o ambiente `homologacao` para medir o compo
 
 ### Como observar CPU e registros
 
-- No painel da Cloudflare, abra **Workers & Pages → portal-gecep-homologacao → Metrics** (para p50, p95 e p99 de CPU e duração) e **Logs** (para inspecionar cada invocação).
-- Para acompanhar ao vivo no terminal com saída estruturada:
+- No painel da Cloudflare, abra **Workers & Pages → portal-gecep-homologacao → Metrics** (para p50, p95 e p99 de CPU, duração e taxa de erros) e **Logs** (que guarda os eventos estruturados do portal e eventuais exceções por 7 dias; `invocation_logs` fica desligado no `wrangler.jsonc` para não salvar URLs completas, cabeçalhos nem IP de cada visita, conforme [docs/recuperacao.md](./recuperacao.md)).
+- Para acompanhar execuções individuais ao vivo no terminal durante o ensaio (sem persistir esses dados de requisição):
 
 ```bash
 npx wrangler tail portal-gecep-homologacao --format json
@@ -118,12 +118,12 @@ npx wrangler tail portal-gecep-homologacao --format json
 
 1. **Login e senhas:**
    - Faça o primeiro acesso com `ADMIN_LOGIN` e `ADMIN_PASSWORD`, entre novamente com a senha correta, teste uma senha errada e faça uma troca de senha no painel.
-   - Confirme nos logs que nenhum pedido de login falha com erro `1102` (limite de CPU) e anote o `cpuTime` de cada etapa.
-   - Teste o bloqueio após tentativas repetidas no mesmo login para confirmar que o binding `LIMITE_LOGIN` está ativo.
+   - Confirme em **Metrics** e no `wrangler tail` que nenhum pedido de login falha com erro `1102` (limite de CPU) e anote o `cpuTime` de cada etapa; confirme em **Logs** que a senha errada gera `login_recusado` sem o login digitado.
+   - Teste o bloqueio após tentativas repetidas no mesmo login para confirmar que o binding `LIMITE_LOGIN` está ativo e gera `limite_atingido`.
 
-2. **CPU por rota:**
+2. **CPU e estabilidade nas rotas principais:**
    - Faça entre 20 e 50 acessos em cada rota principal: `/`, `/noticias`, `/gestao`, `/eventos`, `/transparencia`, `/mapa-do-colegio`, `/api/conteudo?tipo=noticias` e `/painel` (com sessão).
-   - Registre a mediana (p50) e o p99 de CPU por rota no painel de métricas do Worker.
+   - Registre a mediana (p50) e o p99 de CPU no painel **Metrics** do Worker (e acompanhe no `wrangler tail` quando precisar conferir um pedido específico).
 
 3. **Latência percebida na rede do colégio:**
    - Meça o tempo total de resposta a partir de um computador na rede do colégio (ou conexão comum), substituindo `ENDERECO` pela URL de homologação:
@@ -222,6 +222,7 @@ curl -sS -I "http://SEU-DOMINIO/brasao-cep-v1.png" | grep -iE "^(HTTP/|location:
 4. **Painel, login e saída:** entre em `/painel` com o acesso geral, crie e exclua um rascunho de teste, teste o envio de uma imagem e de um PDF, confirme que um arquivo privado responde `401` sem login e use o botão **Sair do painel**.
 5. **Contas da gestão e troca de senha geral:** cadastre os três titulares exigidos para aprovação de senha (**Presidente**, **Vice-presidente** e **Primeiro-secretário**), entregue as senhas provisórias em mãos e peça que cada pessoa ative a própria conta.
 6. **Envio de sugestões:** envie uma mensagem de teste em `/sugestoes`, confira o protocolo e marque a mensagem como arquivada no painel.
+7. **Alertas e registros:** crie na conta da Cloudflare os alertas de erros `5xx`, limites, falhas de login e consumo descritos em [docs/recuperacao.md](./recuperacao.md) e confira nos **Logs** que os eventos chegam sem dados pessoais.
 
 ## 8. Voltar atrás (rollback e recuperação)
 

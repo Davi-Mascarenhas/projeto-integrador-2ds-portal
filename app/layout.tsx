@@ -10,6 +10,8 @@ import {
   IMAGEM_PREVIA_DIMENSOES,
   IMAGEM_PREVIA_PADRAO,
 } from "./lib/endereco-portal";
+import { ehIndisponibilidadeServico } from "./lib/erros-api";
+import { gerarCodigoOcorrencia, registrar, tipoDoErro } from "./lib/registro";
 
 // define os dados principais do portal e ativa canônico e prévia quando há domínio oficial
 export function generateMetadata(): Metadata {
@@ -43,7 +45,14 @@ async function lerModulos() {
   try {
     return await obterModulos();
   } catch (erro) {
-    console.error("Não foi possível ler as páginas ativas.", erro);
+    const indisponivel = ehIndisponibilidadeServico(erro);
+    registrar(indisponivel ? "servico_indisponivel" : "falha_interna", {
+      rota: "/layout",
+      status: indisponivel ? 503 : 500,
+      id: gerarCodigoOcorrencia(),
+      tipoErro: tipoDoErro(erro),
+      ponto: "layout_modulos",
+    });
     // sem a configuração os módulos que a gestão pode desligar ficam fora do menu
     return {
       ...modulosPadrao,

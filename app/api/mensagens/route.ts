@@ -3,8 +3,10 @@ import { garantirBanco } from "../../../db/inicializar";
 import { anoDoPortal } from "../../conteudo/periodos";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
 import { contemTexto } from "../../lib/busca";
-import { ErroJsonInvalido, lerObjetoJson } from "../../lib/corpo-json";
+import { lerObjetoJson } from "../../lib/corpo-json";
+import { responderErro } from "../../lib/erros-api";
 import { idRecebido, textoRecebido } from "../../lib/entrada";
+import { gerarCodigoOcorrencia, registrar } from "../../lib/registro";
 import {
   comandosCobrancaNoLote,
   condicaoLimite,
@@ -270,6 +272,12 @@ export async function POST(request: Request) {
       | undefined;
 
     if (!inserida) {
+      registrar("limite_atingido", {
+        rota: "/api/mensagens",
+        status: 429,
+        id: gerarCodigoOcorrencia(),
+        ponto: "mensagens_limite",
+      });
       return guardarNavegador(
         Response.json(
           { erro: limite.aviso, limite },
@@ -293,7 +301,7 @@ export async function POST(request: Request) {
       navegador,
     );
   } catch (erro) {
-    return respostaErro(erro);
+    return respostaErro(erro, true);
   }
 }
 
@@ -322,7 +330,7 @@ export async function PUT(request: Request) {
     if (!resultado) return Response.json({ erro: "Mensagem não encontrada." }, { status: 404 });
     return Response.json({ atualizado: true });
   } catch (erro) {
-    return respostaErro(erro);
+    return respostaErro(erro, true);
   }
 }
 
@@ -428,9 +436,6 @@ function validarContato(tipo: string, contato: string) {
 }
 
 // transforma erros em respostas da api
-function respostaErro(erro: unknown) {
-  if (erro instanceof ErroJsonInvalido)
-    return Response.json({ erro: erro.message }, { status: 400 });
-  console.error("Erro na API de mensagens:", erro);
-  return Response.json({ erro: "Não foi possível concluir a operação." }, { status: 500 });
+function respostaErro(erro: unknown, escrita = false) {
+  return responderErro(erro, "/api/mensagens", { escrita });
 }

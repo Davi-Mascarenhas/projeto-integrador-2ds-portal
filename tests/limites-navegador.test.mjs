@@ -168,12 +168,15 @@ test("o código da rede muda à meia-noite do paraná e depende da chave do serv
     async () => assert.notEqual(await rede("2026-08-10T12:00:00-03:00"), primeiro),
     { SESSION_SECRET: "outra chave do servidor usada somente neste teste" },
   );
-  // sem a chave vale só o limite por navegador e o aviso não revela a rede
+  // sem a chave vale só o limite por navegador e o aviso estruturado não revela a rede
   const avisos = t.mock.method(console, "error", () => {});
   await comBanco(async () => assert.equal(await rede("2026-08-10T12:00:00-03:00"), null), {
     SESSION_SECRET: "",
   });
-  assert.match(avisos.mock.calls[0].arguments.join(" "), /SESSION_SECRET/);
+  const registrado = JSON.parse(avisos.mock.calls[0].arguments[0]);
+  assert.equal(registrado.evento, "falha_interna");
+  assert.equal(registrado.tipoErro, "ConfiguracaoPainelInvalida");
+  assert.equal(registrado.ponto, "limites_rede");
   assert.doesNotMatch(avisos.mock.calls[0].arguments.join(" "), /203/);
 });
 
@@ -639,9 +642,11 @@ test("a falha do servidor devolve todas as vagas do envio de mensagens", async (
   portal.sqlite.exec("DROP TRIGGER falha_original");
   assert.equal(resposta.status, 500);
   assert.equal((await resposta.json()).erro, "Não foi possível concluir a operação.");
-  const final = registros.mock.calls.at(-1).arguments;
-  assert.equal(final[0], "Erro na API de mensagens:");
-  assert.match(final[1].message, /erro original/);
+  const final = JSON.parse(registros.mock.calls.at(-1).arguments[0]);
+  assert.equal(final.evento, "falha_interna");
+  assert.equal(final.rota, "/api/mensagens");
+  assert.equal(final.status, 500);
+  assert.doesNotMatch(registros.mock.calls.at(-1).arguments[0], /erro original/);
 });
 
 test("a falha do servidor no login não conta como erro de senha", async (t) => {
@@ -671,14 +676,15 @@ test("a falha do servidor no login não conta como erro de senha", async (t) => 
     erros += 1;
     limiteFalha = !passo;
     const voltar = passo ? falharEm(portal, passo) : () => {};
+    const esperado = passo ? 500 : 503;
     // continuam valendo só os erros de senha feitos antes
-    assert.equal(await situacao(entrar()), 500, String(passo));
+    assert.equal(await situacao(entrar()), esperado, String(passo));
     assert.equal(contagem(portal.sqlite, `navegador = '${navegador}'`), 1, String(passo));
     assert.equal(contagem(portal.sqlite, "navegador LIKE 'rede:%'"), erros, String(passo));
     const respostas = await emDobro(entrar);
     voltar();
     limiteFalha = false;
-    assert.ok(respostas.includes(500), String(passo));
+    assert.ok(respostas.includes(esperado), String(passo));
     assert.equal(contagem(portal.sqlite, "navegador LIKE 'rede:%'"), erros, String(passo));
   }
   cookie = comCookie(novoNavegador());
@@ -723,7 +729,7 @@ test("um login que falha atrasado não libera o navegador bloqueado depois", asy
       assert.equal(bloqueio.tentativas, total);
       const daRede = contagem(portal.sqlite, "navegador LIKE 'rede:%'");
       falhar();
-      assert.equal(await pendente, 500);
+      assert.equal(await pendente, 503);
       assert.deepEqual(linhaDe(portal.sqlite, navegador), bloqueio);
       // a vaga da rede volta quando ela ainda está no mesmo período
       assert.equal(
@@ -753,8 +759,8 @@ test("a falha do servidor não gasta as confirmações da conta nem do navegador
   const portal = await abrirComRede(t);
   t.mock.method(console, "error", () => {});
   await telasDeSenha(portal.enviar, portal.sessao()).cargos("incorreta");
-  // as telas de senha avisam que o serviço está fora e que nada mudou
-  for (const [nome, falha] of [["acessos", 503], ["cargos", 500], ["votos", 503], ["gestao", 500]])
+  // defeitos internos nas telas de senha respondem 500 sem consumir tentativas
+  for (const [nome, falha] of [["acessos", 500], ["cargos", 500], ["votos", 500], ["gestao", 500]])
     for (const passo of [
       reservaDoNavegador,
       /SELECT \* FROM acessos_painel WHERE (id = \? AND versao|cargo = 'geral')/,
