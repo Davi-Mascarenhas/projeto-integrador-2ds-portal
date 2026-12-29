@@ -207,6 +207,8 @@ export default function ChaveInterativa({
   const zoomEncaixe = medidasVisor
     ? calcularZoomDaChave(medidasVisor.largura, medidasVisor.altura, largura, altura)
     : 1;
+  // no editor mantém cada linha clicável de turma (42 px) com pelo menos 24 px
+  const zoomMinimo = trocar ? Math.max(zoomEncaixe, 24.5 / 42) : zoomEncaixe;
   const zoomFase =
     foco && medidasVisor
       ? calcularZoomDaChave(
@@ -216,7 +218,7 @@ export default function ChaveInterativa({
           foco.altura,
         )
       : zoomEncaixe;
-  const zoom = Math.max(zoomEncaixe, zoomEscolhido ?? zoomFase);
+  const zoom = Math.max(zoomMinimo, zoomEscolhido ?? zoomFase);
   const temColunas = colunas.length > 0;
 
   // reserva espaço para centralizar a fase mesmo quando a chave cabe na largura
@@ -280,7 +282,7 @@ export default function ChaveInterativa({
 
   function ajustarZoom(fator: number) {
     const proximo = Math.min(1.4, zoom * fator);
-    if (proximo <= zoomEncaixe) enquadrarChave();
+    if (proximo <= zoomMinimo) enquadrarChave();
     else {
       guardarCentro();
       setFaseEmFoco(null);
@@ -395,18 +397,20 @@ export default function ChaveInterativa({
             <button
               type="button"
               aria-label="Diminuir zoom"
-              disabled={zoom <= zoomEncaixe}
+              disabled={zoom <= zoomMinimo}
               onClick={() => ajustarZoom(1 / 1.25)}
             >
               −
             </button>
             <button
               type="button"
-              aria-label="Enquadrar a chave inteira"
               title="Enquadrar a chave inteira"
               onClick={enquadrarChave}
             >
-              {Math.round(zoom * 100)}%
+              <span aria-hidden="true">{Math.round(zoom * 100)}%</span>
+              <span className="somente-leitor">
+                Enquadrar a chave inteira ({Math.round(zoom * 100)}%)
+              </span>
             </button>
             <button
               type="button"
@@ -591,16 +595,26 @@ export default function ChaveInterativa({
                             <span className="ic-equipe-inicial" aria-hidden="true">
                               {nome === "A definir" ? "·" : nome.slice(0, 2).toUpperCase()}
                             </span>
-                            <span className="ic-equipe-nome">{folga && !id ? "Folga" : nome}</span>
-                            <strong>
-                              {temPlacar
-                                ? lado === "a"
-                                  ? jogo.placarA
-                                  : jogo.placarB
-                                : ganhou
-                                  ? "✓"
-                                  : "—"}
-                            </strong>
+                            <span className="ic-equipe-nome">{folga && !id ? "Folga" : nome}</span>{" "}
+                            {temPlacar ? (
+                              <>
+                                <strong>{lado === "a" ? jogo.placarA : jogo.placarB}</strong>
+                                {ganhou && (
+                                  <span className="somente-leitor">
+                                    {folga ? ", classificado" : ", vencedor"}
+                                  </span>
+                                )}
+                              </>
+                            ) : ganhou ? (
+                              <>
+                                <strong aria-hidden="true">✓</strong>
+                                <span className="somente-leitor">
+                                  {folga ? "Classificado" : "Vencedor"}
+                                </span>
+                              </>
+                            ) : (
+                              <strong>—</strong>
+                            )}
                           </>
                         );
                         // permite trocar as posições antes dos jogos começarem
@@ -700,9 +714,9 @@ export default function ChaveInterativa({
                           type="button"
                           className="ic-abrir-jogo"
                           onClick={() => abrirJogo(jogo)}
-                          aria-label={`${nomeEquipe(jogo, "a")} contra ${nomeEquipe(jogo, "b")}. Abrir detalhes do jogo`}
                         >
                           {conteudo}
+                          <span className="somente-leitor"> Abrir detalhes</span>
                         </button>
                       ) : (
                         conteudo

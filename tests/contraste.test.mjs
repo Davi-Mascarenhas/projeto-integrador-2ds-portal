@@ -284,6 +284,84 @@ test("rodapé, menu do painel e etiquetas de transparência têm contraste adequ
   );
 });
 
+test("parágrafos em seção cinza, números de valores e editor de chaves atingem 4,5:1", () => {
+  const baseCss = lerCss("app/estilos/base.css");
+  const painelEventosCss = lerCss("app/painel-eventos.css");
+  const variaveis = extrairVariaveisRoot(baseCss);
+  const cinzaClaro = variaveis.get("--cinza-claro") ?? "#f3f5f6";
+
+  const regrasBase = extrairRegras(baseCss);
+  const regrasPainel = extrairRegras(painelEventosCss);
+
+  const lerCor = (regras, seletor, propriedade = "color") => {
+    const regra = regras.find((r) => dividirSeletores(r.seletor).includes(seletor));
+    assert.ok(regra, `regra ${seletor} não encontrada`);
+    const valor = resolverValor(
+      regra.corpo.match(new RegExp(`(?:^|;)\\s*${propriedade}\\s*:\\s*([^;]+)`))?.[1] ?? "",
+      variaveis,
+    );
+    assert.ok(valor, `propriedade ${propriedade} ausente em ${seletor}`);
+    return valor.trim();
+  };
+
+  // .cabecalho-secao p sobre fundo cinza e branco (Início, Transparência e demais seções)
+  const corCabecalhoP = lerCor(regrasBase, ".cabecalho-secao p");
+  for (const fundo of [cinzaClaro, "#ffffff"]) {
+    assert.ok(
+      razaoContraste(corCabecalhoP, fundo, fundo) >= 4.5,
+      `.cabecalho-secao p (${corCabecalhoP}) sobre ${fundo} deve ter >= 4,5:1`,
+    );
+  }
+
+  // .grade-valores article > span sobre fundo branco (Transparência e O GECEP)
+  const corValorSpan = lerCor(regrasBase, ".grade-valores article > span");
+  assert.ok(
+    razaoContraste(corValorSpan, "#ffffff") >= 4.5,
+    `.grade-valores article > span (${corValorSpan}) sobre #ffffff deve ter >= 4,5:1`,
+  );
+
+  // botões e números das etapas do editor de chaves sobre o fundo da barra .pev-etapas
+  const fundoEtapas = lerCor(regrasPainel, ".pev-etapas", "background");
+  const corEtapaBotao = lerCor(regrasPainel, ".pev-etapas button");
+  assert.ok(
+    razaoContraste(corEtapaBotao, fundoEtapas, fundoEtapas) >= 4.5,
+    `.pev-etapas button (${corEtapaBotao}) sobre ${fundoEtapas} deve ter >= 4,5:1`,
+  );
+
+  const corEtapaConcluida = lerCor(regrasPainel, ".pev-etapas button.concluida span");
+  const fundoEtapaConcluida = lerCor(
+    regrasPainel,
+    ".pev-etapas button.concluida span",
+    "background",
+  );
+  assert.ok(
+    razaoContraste(corEtapaConcluida, fundoEtapaConcluida, fundoEtapaConcluida) >= 4.5,
+    `.pev-etapas button.concluida span (${corEtapaConcluida} sobre ${fundoEtapaConcluida}) deve ter >= 4,5:1`,
+  );
+
+  // small e p do fieldset de regras de sorteio sobre seu fundo claro
+  const fundoFieldset = lerCor(regrasPainel, ".ic-regras-sorteio", "background");
+  const corSmallFieldset = lerCor(regrasPainel, ".ic-limitar-series small");
+  const corPFieldset = lerCor(regrasPainel, ".ic-regras-sorteio p");
+  for (const [nome, cor] of [
+    [".ic-limitar-series small", corSmallFieldset],
+    [".ic-regras-sorteio p", corPFieldset],
+  ]) {
+    assert.ok(
+      razaoContraste(cor, fundoFieldset, fundoFieldset) >= 4.5,
+      `${nome} (${cor}) sobre ${fundoFieldset} deve ter >= 4,5:1`,
+    );
+  }
+
+  // números decorativos dos cartões do Início ficam ocultos para leitores de tela
+  const inicioTsx = readFileSync(new URL("../app/page.tsx", import.meta.url), "utf8");
+  assert.match(
+    inicioTsx,
+    /<span aria-hidden="true">\{area\.numero\}<\/span>/,
+    "números decorativos de .cartao-area devem ter aria-hidden='true'",
+  );
+});
+
 test("foco visível usa --foco com halo branco e cobre o seletor de status das mensagens", () => {
   const baseCss = lerCss("app/estilos/base.css");
   const variaveis = extrairVariaveisRoot(baseCss);

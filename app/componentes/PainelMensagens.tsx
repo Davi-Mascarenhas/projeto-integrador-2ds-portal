@@ -164,13 +164,19 @@ export default function PainelMensagens({
           <span className="rotulo-secao">
             {somenteConsulta ? "SOMENTE CONSULTA" : "PARTICIPAÇÃO"}
           </span>
-          <h2>Mensagens recebidas</h2>
+          <h1>Mensagens recebidas</h1>
           <p>Consulte as novas participações e acompanhe cada etapa do atendimento.</p>
         </div>
         {erroLista && !mensagens.length ? (
-          <strong aria-label="Total indisponível">—</strong>
+          <strong>
+            <span aria-hidden="true">—</span>
+            <span className="somente-leitor">Total indisponível</span>
+          </strong>
         ) : (
-          <strong aria-label={`${total} mensagens encontradas`}>{total}</strong>
+          <strong>
+            {total}
+            <span className="somente-leitor"> mensagens encontradas</span>
+          </strong>
         )}
       </div>
       {/* os filtros preservam o protocolo e sempre começam pelas novas */}

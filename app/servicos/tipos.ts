@@ -31,6 +31,15 @@ export const tiposDia = {
   ferias: "Férias",
   sem_aula: "Sem aula",
 };
+export const abreviacoesDia: Record<keyof typeof tiposDia, string> = {
+  letivo: "aula",
+  feriado: "feriado",
+  recesso: "rec.",
+  planejamento: "plan.",
+  conselho: "cons.",
+  ferias: "férias",
+  sem_aula: "sem",
+};
 export type DiaEscolar = {
   data: string;
   tipo: keyof typeof tiposDia;

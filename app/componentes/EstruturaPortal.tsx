@@ -133,19 +133,27 @@ export default function EstruturaPortal({
   // permite devolver o foco ao botão ao fechar o menu móvel com escape
   const botaoMenuCelular = useRef<HTMLButtonElement>(null);
 
-  // fecha o menu com escape mesmo quando o foco ainda está no botão do cabeçalho
+  // fecha submenu (inclusive aberto só pelo ponteiro) ou menu móvel com escape
   useEffect(() => {
-    if (!menuAberto) return;
+    if (!menuAberto && !submenuAberto) return;
     function fecharComEscape(evento: KeyboardEvent) {
       if (evento.key !== "Escape") return;
       evento.preventDefault();
+      if (submenuAberto) {
+        const item = document.querySelector<HTMLLIElement>(".item-menu.submenu-aberto");
+        const focoDentro = item?.contains(document.activeElement);
+        setSubmenuAberto(null);
+        if (focoDentro) {
+          item?.querySelector<HTMLButtonElement>(".botao-submenu")?.focus();
+        }
+        return;
+      }
       setMenuAberto(false);
-      setSubmenuAberto(null);
       botaoMenuCelular.current?.focus();
     }
     document.addEventListener("keydown", fecharComEscape);
     return () => document.removeEventListener("keydown", fecharComEscape);
-  }, [menuAberto]);
+  }, [menuAberto, submenuAberto]);
 
   // limpa os menus ao mudar entre a navegação de celular e a de computador
   useEffect(() => {
@@ -191,24 +199,24 @@ export default function EstruturaPortal({
       <div className="barra-governo">
         <div className="barra-governo-conteudo" aria-hidden="true" />
         {/* botões de acessibilidade */}
-        <div className="atalhos-acessibilidade" role="group" aria-label="Opções de acessibilidade">
+        <div className="atalhos-acessibilidade" role="region" aria-label="Opções de acessibilidade">
           <button
             type="button"
             onClick={() => setTextoMaior(true)}
             aria-pressed={textoMaior}
-            aria-label="Aumentar o texto"
             title="Aumentar o texto"
           >
-            A+
+            <span aria-hidden="true">A+</span>
+            <span className="somente-leitor">Aumentar o texto</span>
           </button>
           <button
             type="button"
             onClick={() => setTextoMaior(false)}
             aria-pressed={!textoMaior}
-            aria-label="Diminuir o texto para o tamanho normal"
             title="Diminuir o texto para o tamanho normal"
           >
-            A
+            <span aria-hidden="true">A</span>
+            <span className="somente-leitor">Diminuir o texto para o tamanho normal</span>
           </button>
         </div>
       </div>
@@ -453,9 +461,11 @@ export default function EstruturaPortal({
       </footer>
 
       {/* botão de cima */}
-      <a className="botao-voltar-topo" href="#topo" aria-label="Voltar ao início da página">
-        ↑
-      </a>
+      <div role="region" aria-label="Atalho para voltar ao topo">
+        <a className="botao-voltar-topo" href="#topo" aria-label="Voltar ao início da página">
+          ↑
+        </a>
+      </div>
     </div>
   );
 }

@@ -3087,7 +3087,7 @@ function EtapaChave({
       </div>
 
       {!!fases.length && (
-        <div className="ic-fases-editor" aria-label="Editar fases do campeonato">
+        <div className="ic-fases-editor" role="group" aria-label="Editar fases do campeonato">
           {[...fases]
             .sort((a, b) => a.ordem - b.ordem)
             .map((item) => (
@@ -3426,7 +3426,7 @@ function EntradaTurmas({
           maxLength={12000}
         />
       </label>
-      <div className="ic-turmas" aria-label="Turmas que serão adicionadas">
+      <div className="ic-turmas" role="group" aria-label="Turmas que serão adicionadas">
         {turmas.slice(0, 128).map((turma, indice) => (
           <span
             className={padraoTurmaInterclasse.test(turma) ? undefined : "ic-turma-invalida"}

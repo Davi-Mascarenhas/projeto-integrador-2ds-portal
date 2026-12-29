@@ -25,9 +25,11 @@ export function depoisDoAviso(acao: () => void) {
 export default function AvisoErro({
   texto,
   classe = "erro-painel",
+  papel = true,
 }: {
   texto?: string;
   classe?: string;
+  papel?: boolean;
 }) {
   const aviso = useRef<HTMLParagraphElement>(null);
   useEffect(() => {
@@ -47,7 +49,13 @@ export default function AvisoErro({
   }, [texto]);
   if (!texto) return null;
   return (
-    <p className={classe} role="alert" tabIndex={-1} ref={aviso} data-aviso-erro>
+    <p
+      className={classe}
+      role={papel ? "alert" : undefined}
+      tabIndex={-1}
+      ref={aviso}
+      data-aviso-erro
+    >
       {texto}
     </p>
   );

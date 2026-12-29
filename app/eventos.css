@@ -876,12 +876,14 @@ a.partida-chave:focus-visible {
   color: #67777e;
 }
 
+.lista-partidas-publicas h2,
 .lista-partidas-publicas h3 {
   margin: 17px 0 8px;
   color: #304952;
   font-size: 1.125rem;
 }
 
+.lista-partidas-publicas h2 span,
 .lista-partidas-publicas h3 span {
   color: var(--texto-suave);
   font-weight: 400;
@@ -1392,7 +1394,7 @@ a.partida-chave:focus-visible {
   max-width: 100%;
 }
 
-main .ic-lista-jogo :is(h3, p) {
+main .ic-lista-jogo :is(h2, h3, p) {
   overflow-wrap: anywhere;
 }
 

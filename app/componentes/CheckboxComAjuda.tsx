@@ -52,10 +52,23 @@ export default function CheckboxComAjuda({
 }: InputHTMLAttributes<HTMLInputElement> & { explicacao: string }) {
   const id = useId();
   const ancora = useRef<HTMLSpanElement>(null);
+  const dica = useRef<HTMLSpanElement>(null);
+  const temporizador = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [passando, setPassando] = useState(false);
   const [fixado, setFixado] = useState(false);
   const [posicao, setPosicao] = useState({ top: 0, left: 0, transform: "none" });
   const aberto = passando || fixado;
+  function cancelarFechamento() {
+    if (temporizador.current) {
+      clearTimeout(temporizador.current);
+      temporizador.current = null;
+    }
+  }
+  function agendarFechamento() {
+    cancelarFechamento();
+    // dá tempo de atravessar o espaço entre o ícone e a dica sem ela sumir
+    temporizador.current = setTimeout(() => setPassando(false), 180);
+  }
   function posicionar() {
     const caixa = ancora.current?.getBoundingClientRect();
     if (!caixa) return;
@@ -65,17 +78,24 @@ export default function CheckboxComAjuda({
       transform: caixa.bottom + 300 < window.innerHeight ? "none" : "translateY(-100%)",
     });
   }
+  useEffect(() => () => cancelarFechamento(), []);
   useEffect(() => {
     if (!aberto) return;
     const fechar = () => {
+      cancelarFechamento();
       setFixado(false);
       setPassando(false);
     };
     const fora = (evento: PointerEvent) => {
-      if (!ancora.current?.contains(evento.target as Node)) fechar();
+      const alvo = evento.target as Node;
+      if (!ancora.current?.contains(alvo) && !dica.current?.contains(alvo)) fechar();
     };
     const teclado = (evento: KeyboardEvent) => {
-      if (evento.key === "Escape") fechar();
+      if (evento.key === "Escape") {
+        evento.preventDefault();
+        evento.stopPropagation();
+        fechar();
+      }
     };
     document.addEventListener("pointerdown", fora);
     document.addEventListener("keydown", teclado);
@@ -92,11 +112,16 @@ export default function CheckboxComAjuda({
     <span
       className="checkbox-com-ajuda"
       ref={ancora}
-      onMouseEnter={() => {
+      onPointerEnter={(evento) => {
+        if (evento.pointerType !== "mouse") return;
+        cancelarFechamento();
         posicionar();
         setPassando(true);
       }}
-      onMouseLeave={() => setPassando(false)}
+      onPointerLeave={(evento) => {
+        if (evento.pointerType !== "mouse") return;
+        agendarFechamento();
+      }}
     >
       <input
         {...props}
@@ -110,6 +135,7 @@ export default function CheckboxComAjuda({
         aria-expanded={aberto}
         aria-controls={aberto ? id : undefined}
         onFocus={() => {
+          cancelarFechamento();
           posicionar();
           setPassando(true);
         }}
@@ -117,6 +143,7 @@ export default function CheckboxComAjuda({
         onClick={(evento) => {
           evento.preventDefault();
           evento.stopPropagation();
+          cancelarFechamento();
           posicionar();
           setFixado(!fixado);
           if (fixado) setPassando(false);
@@ -126,7 +153,19 @@ export default function CheckboxComAjuda({
       </button>
       {aberto &&
         createPortal(
-          <span id={id} role="tooltip" className="descricao-checkbox" style={posicao}>
+          <span
+            id={id}
+            ref={dica}
+            role="tooltip"
+            className="descricao-checkbox"
+            style={posicao}
+            onPointerEnter={(evento) => {
+              if (evento.pointerType === "mouse") cancelarFechamento();
+            }}
+            onPointerLeave={(evento) => {
+              if (evento.pointerType === "mouse") agendarFechamento();
+            }}
+          >
             {explicacao}
           </span>,
           document.body,

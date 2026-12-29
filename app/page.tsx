@@ -190,7 +190,7 @@ export default async function Home() {
             {/* cria um cartão para cada área */}
             {areasPortal.map((area) => (
               <Link prefetch={false} href={area.destino} className="cartao-area" key={area.titulo}>
-                <span>{area.numero}</span>
+                <span aria-hidden="true">{area.numero}</span>
                 <h3>{area.titulo}</h3>
                 <p>{area.texto}</p>
                 <b>Entrar nesta área ›</b>

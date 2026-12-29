@@ -9,6 +9,7 @@ import { useConsultaPublica } from "../eventos/useConsultaPublica";
 import CabecalhoPagina from "./CabecalhoPagina";
 import { SeletorAnoConsulta } from "./SeletorAno";
 import { EstadoCarregando, EstadoErro, EstadoVazio } from "./EstadoConsultaPublica";
+import TabelaRolavel from "./TabelaRolavel";
 import {
   enderecoContatoRepresentante,
   nomesContatosRepresentante,
@@ -392,7 +393,10 @@ export function PaginaRepresentantes({
           </section>
         }
         {mostrarTabela && (
-          <div id="tabela-completa-representantes" className="tabela-responsiva">
+          <TabelaRolavel
+            id="tabela-completa-representantes"
+            nome={anterior ? `Representantes de ${ano}` : "Tabela completa de representantes"}
+          >
             <table className="tabela-eventos tabela-representantes">
               <caption>
                 {anterior ? `Representantes de ${ano}` : "Representantes publicados"}
@@ -461,7 +465,7 @@ export function PaginaRepresentantes({
                 })}
               </tbody>
             </table>
-          </div>
+          </TabelaRolavel>
         )}
         {(dados?.paginacao.totalPaginas ?? 1) > 1 && (
           <nav className="paginacao-eventos" aria-label="Páginas de representantes">

@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { anoDoPortal } from "../conteudo/periodos";
 import AvisoErro, { useErro } from "./AvisoErro";
@@ -15,7 +15,7 @@ export default function PeriodoGestao({
   alterar: (ano: number, senha: string) => void;
 }) {
   const atual = anoDoPortal();
-  const [aberto, setAberto] = useState(false);
+  const [acionador, setAcionador] = useState<HTMLButtonElement | null>(null);
   return (
     <div className="campo-largo periodo-gestao">
       <span>Ano da gestão</span>
@@ -26,7 +26,9 @@ export default function PeriodoGestao({
           <button
             type="button"
             className="pev-botao"
-            onClick={() => (ano === atual + 1 ? alterar(atual, "") : setAberto(true))}
+            onClick={(evento) =>
+              ano === atual + 1 ? alterar(atual, "") : setAcionador(evento.currentTarget)
+            }
           >
             {ano === atual + 1
               ? `Usar a gestão de ${atual}`
@@ -35,14 +37,15 @@ export default function PeriodoGestao({
           <p>A publicação ficará no ano escolhido. A página da gestão abre sempre no ano atual.</p>
         </details>
       )}
-      {aberto &&
+      {acionador &&
         createPortal(
           <ConfirmarAno
             ano={atual + 1}
-            fechar={() => setAberto(false)}
+            acionador={acionador}
+            fechar={() => setAcionador(null)}
             confirmar={(senha) => {
               alterar(atual + 1, senha);
-              setAberto(false);
+              setAcionador(null);
             }}
           />,
           document.body,
@@ -54,10 +57,12 @@ export default function PeriodoGestao({
 // mantém a senha só durante o cadastro e nunca a grava nos dados da publicação
 function ConfirmarAno({
   ano,
+  acionador,
   confirmar,
   fechar,
 }: {
   ano: number;
+  acionador: HTMLButtonElement | null;
   confirmar: (senha: string) => void;
   fechar: () => void;
 }) {
@@ -66,11 +71,30 @@ function ConfirmarAno({
   const [senha, setSenha] = useState("");
   const [erro, setErro] = useErro();
   const [ocupado, setOcupado] = useState(false);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const elemento = janela.current!;
+    const origem =
+      acionador ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null);
     elemento.showModal();
-    return () => elemento.close();
-  }, []);
+    return () => {
+      elemento.close();
+      if (
+        origem &&
+        origem.isConnected &&
+        origem.getClientRects().length > 0 &&
+        !(origem as HTMLButtonElement).disabled
+      ) {
+        origem.focus({ preventScroll: true });
+        return;
+      }
+      // se o botão de origem sumiu da tela, leva o foco ao título da seção
+      const tituloSecao = document.querySelector<HTMLElement>(".conteudo-painel h1, main h1");
+      if (tituloSecao) {
+        if (!tituloSecao.hasAttribute("tabindex")) tituloSecao.tabIndex = -1;
+        tituloSecao.focus({ preventScroll: true });
+      }
+    };
+  }, [acionador]);
   async function autorizar() {
     setOcupado(true);
     setErro("");

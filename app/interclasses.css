@@ -821,6 +821,7 @@ button.ic-equipe {
   justify-content: space-between;
 }
 
+.ic-lista-jogo h2,
 .ic-lista-jogo h3 {
   font-size: 1.0625rem;
   color: #254b63;

@@ -3,7 +3,7 @@
 // explica as opções de marcar sem alterar seu funcionamento
 import CheckboxComAjuda, { descricaoCheckbox } from "./CheckboxComAjuda";
 
-import { FormEvent, useEffect, useRef, useState } from "react";
+import { FormEvent, useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   configuracaoPainel,
   tiposConteudoPainel,
@@ -63,7 +63,7 @@ import { confirmarSaida, useAvisoMudancas } from "./painel-eventos-comum";
 import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
 import SessaoEncerrada from "./SessaoEncerrada";
 import { enviando } from "../lib/envios";
-import { requisitar, textoDoErro } from "../lib/requisicao";
+import { ErroRequisicao, requisitar, textoDoErro } from "../lib/requisicao";
 
 // define os valores aceitos nos campos
 type ValorCampo = string | number | boolean;
@@ -101,7 +101,16 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
           ] as const
         ).find(([recurso]) => pode(recurso))?.[1]
       : undefined;
-  const [secaoSenhas, setSecaoSenhas] = useState<"registro" | "troca" | null>(null);
+  const [secaoSenhas, setSecaoSenhas] = useState<"registro" | "troca" | null>(
+    !primeiroTipo &&
+      !pode("paginas") &&
+      !primeiraSecao &&
+      !pode("mapa") &&
+      !pode("mensagens") &&
+      usuario.titular
+      ? "troca"
+      : null,
+  );
   const senhasAbertas = Boolean(secaoSenhas);
   const conteudoPainel = useRef<HTMLDivElement>(null);
   const [historicoAberto, setHistoricoAberto] = useState(false);
@@ -144,6 +153,8 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   const [tentativa, setTentativa] = useState(0);
   // mostra qual registro está sendo alterado na lista
   const [acaoLista, setAcaoLista] = useState<{ id: number; excluir: boolean } | null>(null);
+  // guarda falha de arquivar/excluir que chegou depois de trocar de seção
+  const [avisoAcao, setAvisoAcao] = useState<{ itemId: number; texto: string } | null>(null);
   // guarda os campos do formulário
   const [formulario, setFormulario] = useState<Record<string, ValorCampo> | null>(null);
   const [contatosEquipe, setContatosEquipe] = useState<ContatoEquipe[]>([]);
@@ -176,12 +187,36 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     return () => document.removeEventListener("keydown", segurarEsc, true);
   }, []);
 
+  // identifica a seção atual para saber quando uma ação da lista terminou após trocar de seção
+  const secaoAtual = cargosAbertos
+    ? "cargos"
+    : historicoAberto
+      ? "historico"
+      : secaoSenhas
+        ? `senhas:${secaoSenhas}`
+        : secaoServico
+          ? `servico:${secaoServico}`
+          : mapaAberto
+            ? "mapa"
+            : mensagensAbertas
+              ? "mensagens"
+              : secaoEventos
+                ? `eventos:${secaoEventos}`
+                : tipo === "documentos"
+                  ? `documentos:${abaDocumentos}`
+                  : `conteudo:${tipo}`;
+  const secaoRef = useRef(secaoAtual);
+  useLayoutEffect(() => {
+    secaoRef.current = secaoAtual;
+  }, [secaoAtual]);
+
   // escolhe a configuração da seção
   const configuracao = configuracaoPainel[tipo];
 
   // carrega os registros da seção atual
   useEffect(() => {
     if (
+      usuario.provisoria ||
       tipo === "noticias" ||
       cargosAbertos ||
       senhasAbertas ||
@@ -214,6 +249,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
     tipo,
     usuario.cargo,
     usuario.permissoes,
+    usuario.provisoria,
     cargosAbertos,
     senhasAbertas,
     historicoAberto,
@@ -334,6 +370,8 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   async function prepararTroca() {
     if (salvando) return false;
     if (!(await confirmarSaida(estadoSujo))) return false;
+    setErro("");
+    setAvisoAcao(null);
     setConteudoSujo(false);
     setPainelFilhoSujo(false);
     setSenhaProximaGestao("");
@@ -537,6 +575,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   async function excluir(item: RegistroConteudo) {
     if (
       salvando ||
+      Boolean(acaoLista) ||
       !(await confirmarNoPainel(
         "Excluir registro?",
         `Excluir “${item.titulo}”? Esta ação não pode ser desfeita.`,
@@ -545,17 +584,31 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
       ))
     )
       return;
-    setSalvando(true);
+    const secaoOrigem = secaoRef.current;
     setAcaoLista({ id: item.id, excluir: true });
     setErro("");
+    setAvisoAcao((atual) => (atual?.itemId === item.id ? null : atual));
     try {
       await requisitar(`/api/conteudo?id=${item.id}`, { method: "DELETE" });
-      setItens((atuais) => atuais.filter((registro) => registro.id !== item.id));
+      if (secaoRef.current === secaoOrigem) {
+        setItens((atuais) =>
+          atuais.filter((registro) => !(registro.id === item.id && registro.tipo === item.tipo)),
+        );
+      }
     } catch (falha) {
-      setErro(textoDoErro(falha, "Não foi possível excluir o registro."));
+      if (secaoRef.current === secaoOrigem) {
+        setErro(textoDoErro(falha, "Não foi possível excluir o registro."));
+      } else if (!(falha instanceof ErroRequisicao && falha.codigo === "sessao")) {
+        const motivo = textoDoErro(falha, "");
+        setAvisoAcao({
+          itemId: item.id,
+          texto: motivo
+            ? `Não foi possível excluir “${item.titulo}”. ${motivo}`
+            : `Não foi possível excluir “${item.titulo}”.`,
+        });
+      }
     } finally {
-      setSalvando(false);
-      setAcaoLista(null);
+      setAcaoLista((atual) => (atual?.id === item.id ? null : atual));
     }
   }
 
@@ -563,6 +616,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
   async function arquivar(item: RegistroConteudo) {
     if (
       salvando ||
+      Boolean(acaoLista) ||
       !(await confirmarNoPainel(
         "Arquivar registro?",
         `“${item.titulo}” sairá do portal e continuará guardado no painel.`,
@@ -571,9 +625,10 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
       ))
     )
       return;
-    setSalvando(true);
+    const secaoOrigem = secaoRef.current;
     setAcaoLista({ id: item.id, excluir: false });
     setErro("");
+    setAvisoAcao((atual) => (atual?.itemId === item.id ? null : atual));
     try {
       const resultado = await requisitar<{ item?: RegistroConteudo }>("/api/conteudo", {
         method: "PUT",
@@ -582,14 +637,29 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
       });
       if (!resultado.item) throw new Error("resposta sem o registro");
       const atualizado = resultado.item;
-      setItens((atuais) =>
-        atuais.map((registro) => (registro.id === atualizado.id ? atualizado : registro)),
-      );
+      if (secaoRef.current === secaoOrigem) {
+        setItens((atuais) =>
+          atuais.map((registro) =>
+            registro.id === atualizado.id && registro.tipo === atualizado.tipo
+              ? atualizado
+              : registro,
+          ),
+        );
+      }
     } catch (falha) {
-      setErro(textoDoErro(falha, "Não foi possível tirar o registro do público."));
+      if (secaoRef.current === secaoOrigem) {
+        setErro(textoDoErro(falha, "Não foi possível tirar o registro do público."));
+      } else if (!(falha instanceof ErroRequisicao && falha.codigo === "sessao")) {
+        const motivo = textoDoErro(falha, "");
+        setAvisoAcao({
+          itemId: item.id,
+          texto: motivo
+            ? `Não foi possível arquivar “${item.titulo}”. ${motivo}`
+            : `Não foi possível arquivar “${item.titulo}”.`,
+        });
+      }
     } finally {
-      setSalvando(false);
-      setAcaoLista(null);
+      setAcaoLista((atual) => (atual?.id === item.id ? null : atual));
     }
   }
 
@@ -663,6 +733,26 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                       ? "oficiais"
                       : "documentos"
                   : recursoConteudo(tipo));
+  const nomeSecaoAtual =
+    secaoServico === "paginas"
+      ? "Páginas e módulos"
+      : secaoServico === "calendario-escolar"
+        ? "Calendário escolar"
+        : mapaAberto
+          ? "Mapa e ensalamento"
+          : mensagensAbertas
+            ? "Mensagens recebidas"
+            : secaoEventos === "eventos-internos"
+              ? "Eventos internos"
+              : secaoEventos === "interclasses"
+                ? "Interclasses e campeonatos"
+                : secaoEventos === "reunioes"
+                  ? "Reuniões, atas e presenças"
+                  : secaoEventos === "representantes"
+                    ? "Representantes"
+                    : secaoEventos === "turmas"
+                      ? "Turmas"
+                      : configuracao.nome;
   const somenteConsulta = !pode(recursoAtual, true);
   const anoAtual = anoDoPortal();
   const itensDaSecao = itens.filter((item) => item.tipo === tipo);
@@ -720,31 +810,33 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
               usam somente o painel relacional para não criar duas fontes */}
           {tiposConteudoPainel
             .filter((nomeTipo) => nomeTipo !== "eventos" && permiteConteudo(nomeTipo))
-            .map((nomeTipo) => (
-              <button
-                type="button"
-                className={
-                  !cargosAbertos &&
-                  !senhasAbertas &&
-                  !historicoAberto &&
-                  !mensagensAbertas &&
-                  !mapaAberto &&
-                  !secaoEventos &&
-                  secaoServico !== "paginas" &&
-                  (tipo === nomeTipo || (nomeTipo === "membros" && tipo === "chapas"))
-                    ? "ativo"
-                    : ""
-                }
-                onClick={() => trocarTipo(nomeTipo)}
-                key={nomeTipo}
-              >
-                {configuracaoPainel[nomeTipo].nome}
-              </button>
-            ))}
+            .map((nomeTipo) => {
+              const ativo =
+                !cargosAbertos &&
+                !senhasAbertas &&
+                !historicoAberto &&
+                !mensagensAbertas &&
+                !mapaAberto &&
+                !secaoEventos &&
+                secaoServico !== "paginas" &&
+                (tipo === nomeTipo || (nomeTipo === "membros" && tipo === "chapas"));
+              return (
+                <button
+                  type="button"
+                  className={ativo ? "ativo" : ""}
+                  aria-current={ativo ? "page" : undefined}
+                  onClick={() => trocarTipo(nomeTipo)}
+                  key={nomeTipo}
+                >
+                  {configuracaoPainel[nomeTipo].nome}
+                </button>
+              );
+            })}
           {pode("paginas") && (
             <button
               type="button"
               className={secaoServico === "paginas" ? "ativo" : ""}
+              aria-current={secaoServico === "paginas" ? "page" : undefined}
               onClick={() => void abrirServico("paginas")}
             >
               Páginas e módulos
@@ -755,6 +847,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
             <button
               type="button"
               className={secaoEventos === "eventos-internos" ? "ativo" : ""}
+              aria-current={secaoEventos === "eventos-internos" ? "page" : undefined}
               onClick={() => abrirSecaoEventos("eventos-internos")}
             >
               Eventos internos
@@ -764,6 +857,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
             <button
               type="button"
               className={secaoEventos === "interclasses" ? "ativo" : ""}
+              aria-current={secaoEventos === "interclasses" ? "page" : undefined}
               onClick={() => abrirSecaoEventos("interclasses")}
             >
               Interclasses e campeonatos
@@ -773,6 +867,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
             <button
               type="button"
               className={secaoEventos === "reunioes" ? "ativo" : ""}
+              aria-current={secaoEventos === "reunioes" ? "page" : undefined}
               onClick={() => abrirSecaoEventos("reunioes")}
             >
               Reuniões, atas e presenças
@@ -782,6 +877,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
             <button
               type="button"
               className={secaoEventos === "representantes" ? "ativo" : ""}
+              aria-current={secaoEventos === "representantes" ? "page" : undefined}
               onClick={() => abrirSecaoEventos("representantes")}
             >
               Representantes
@@ -791,13 +887,19 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
             <button
               type="button"
               className={secaoEventos === "turmas" ? "ativo" : ""}
+              aria-current={secaoEventos === "turmas" ? "page" : undefined}
               onClick={() => abrirSecaoEventos("turmas")}
             >
               Turmas
             </button>
           )}
           {pode("mapa") && (
-            <button type="button" className={mapaAberto ? "ativo" : ""} onClick={abrirMapa}>
+            <button
+              type="button"
+              className={mapaAberto ? "ativo" : ""}
+              aria-current={mapaAberto ? "page" : undefined}
+              onClick={abrirMapa}
+            >
               Mapa e ensalamento
             </button>
           )}
@@ -805,6 +907,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
             <button
               type="button"
               className={mensagensAbertas ? "ativo" : ""}
+              aria-current={mensagensAbertas ? "page" : undefined}
               onClick={abrirMensagens}
             >
               Mensagens recebidas
@@ -816,6 +919,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
               <button
                 type="button"
                 className={cargosAbertos ? "ativo" : ""}
+                aria-current={cargosAbertos ? "page" : undefined}
                 onClick={async () => {
                   if (cargosAbertos) {
                     rolarParaSecaoNoCelular();
@@ -835,6 +939,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
               <button
                 type="button"
                 className={secaoSenhas === "registro" ? "ativo" : ""}
+                aria-current={secaoSenhas === "registro" ? "page" : undefined}
                 onClick={() => abrirSenhas("registro")}
               >
                 Registro de senhas
@@ -842,6 +947,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
               <button
                 type="button"
                 className={historicoAberto ? "ativo" : ""}
+                aria-current={historicoAberto ? "page" : undefined}
                 onClick={async () => {
                   if (historicoAberto) {
                     rolarParaSecaoNoCelular();
@@ -866,6 +972,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
               <button
                 type="button"
                 className={secaoSenhas === "troca" ? "ativo" : ""}
+                aria-current={secaoSenhas === "troca" ? "page" : undefined}
                 onClick={() => abrirSenhas("troca")}
               >
                 Senha do administrador
@@ -918,7 +1025,19 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
       </dialog>
       {/* conteúdo da seção escolhida */}
       <div ref={conteudoPainel} className="conteudo-painel">
-        {!cargosAbertos &&
+        {/* região fixa para falhas de arquivar/excluir que chegam depois de trocar de seção */}
+        <div role="alert" aria-atomic="true">
+          {avisoAcao && (
+            <div className="erro-painel erro-lista">
+              <span>{avisoAcao.texto}</span>
+              <button type="button" onClick={() => setAvisoAcao(null)}>
+                Fechar aviso
+              </button>
+            </div>
+          )}
+        </div>
+        {!usuario.provisoria &&
+          !cargosAbertos &&
           !historicoAberto &&
           !senhasAbertas &&
           !secaoEventos &&
@@ -944,7 +1063,8 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
             </div>
           )}
         {/* painel do mapa ou das mensagens */}
-        {!cargosAbertos &&
+        {!usuario.provisoria &&
+          !cargosAbertos &&
           !historicoAberto &&
           !senhasAbertas &&
           !secaoEventos &&
@@ -986,6 +1106,29 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
           <PainelHistoricoAcessos />
         ) : senhasAbertas && usuario.titular ? (
           <PainelDoTitular provisoria={usuario.provisoria} />
+        ) : usuario.provisoria ? (
+          <section className="consulta-painel">
+            <header className="topo-painel">
+              <div>
+                <span className="rotulo-secao">PRIMEIRO ACESSO</span>
+                <h1>{nomeSecaoAtual}</h1>
+                <p>Conclua o primeiro acesso para continuar.</p>
+              </div>
+            </header>
+            <div className="pedido-senha">
+              <p>
+                Substitua a senha provisória por uma senha pessoal antes de usar esta seção do
+                painel.
+              </p>
+              <button
+                type="button"
+                className="botao-primario"
+                onClick={() => void abrirSenhas("troca")}
+              >
+                Definir senha pessoal
+              </button>
+            </div>
+          </section>
         ) : senhasAbertas && usuario.cargo === "geral" ? (
           <PainelSenhas
             key={secaoSenhas}
@@ -1397,7 +1540,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                       <div className="acoes-item-painel">
                         <button
                           type="button"
-                          disabled={salvando}
+                          disabled={salvando || Boolean(acaoLista)}
                           onClick={() => editarRegistro(item)}
                         >
                           Editar
@@ -1405,7 +1548,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                         {item.publicado && (
                           <button
                             type="button"
-                            disabled={salvando}
+                            disabled={salvando || Boolean(acaoLista)}
                             onClick={() => void arquivar(item)}
                           >
                             {acaoLista?.id === item.id && !acaoLista.excluir
@@ -1417,7 +1560,7 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                           tiposConteudoRemoviveis.includes(item.tipo)) && (
                           <button
                             type="button"
-                            disabled={salvando}
+                            disabled={salvando || Boolean(acaoLista)}
                             onClick={() => void excluir(item)}
                           >
                             {acaoLista?.id === item.id && acaoLista.excluir

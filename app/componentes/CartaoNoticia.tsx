@@ -5,11 +5,15 @@ import type { NoticiaGecep } from "../conteudo/tipos";
 export default function CartaoNoticia({
   noticia,
   prioritaria = false,
+  nivelTitulo = "h3",
 }: {
   noticia: NoticiaGecep;
   // só para a foto que já aparece na primeira tela
   prioritaria?: boolean;
+  // permite manter a ordem de títulos em páginas sem cabeçalho de seção
+  nivelTitulo?: "h2" | "h3";
 }) {
+  const Titulo = nivelTitulo;
   // escolhe o endereço da notícia
   const link = noticia.id ? `/noticias/${noticia.id}` : noticia.link || "/noticias";
   // verifica se o endereço é externo
@@ -40,7 +44,7 @@ export default function CartaoNoticia({
       <div className="corpo-noticia">
         <time dateTime={noticia.data}>{formatarData(noticia.data)}</time>
         <small>{noticia.categoria}</small>
-        <h3>
+        <Titulo>
           <a
             href={link}
             target={externo ? "_blank" : undefined}
@@ -48,7 +52,7 @@ export default function CartaoNoticia({
           >
             {noticia.titulo}
           </a>
-        </h3>
+        </Titulo>
         <p>{noticia.resumo}</p>
         <a
           href={link}

@@ -1,7 +1,7 @@
 "use client";
 
 // consulta o arquivo por ano e permite abrir um registro sem perder a busca
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { anoDoPortal } from "../conteudo/periodos";
 import { textoDoErro } from "../lib/requisicao";
 import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
@@ -50,10 +50,28 @@ export default function ArquivoAnual({
   const [aviso, setAviso] = useState("");
   const tituloId = useId();
   const janela = useRef<HTMLDialogElement>(null);
-  useEffect(() => {
+  useLayoutEffect(() => {
     const dialogo = janela.current;
+    const origem = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     dialogo?.showModal();
-    return () => dialogo?.close();
+    return () => {
+      dialogo?.close();
+      if (
+        origem &&
+        origem.isConnected &&
+        origem.getClientRects().length > 0 &&
+        !(origem as HTMLButtonElement).disabled
+      ) {
+        origem.focus({ preventScroll: true });
+        return;
+      }
+      // se o botão de origem sumiu da tela, leva o foco ao título da seção
+      const tituloSecao = document.querySelector<HTMLElement>(".conteudo-painel h1, main h1");
+      if (tituloSecao) {
+        if (!tituloSecao.hasAttribute("tabindex")) tituloSecao.tabIndex = -1;
+        tituloSecao.focus({ preventScroll: true });
+      }
+    };
   }, []);
   useEffect(() => {
     if (!janela.current) return;

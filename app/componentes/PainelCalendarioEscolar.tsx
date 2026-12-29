@@ -252,7 +252,7 @@ export default function PainelCalendarioEscolar({
     <section className="servicos-painel">
       <header className="topo-painel">
         <div>
-          <h2>Calendário escolar</h2>
+          <h1 className="titulo-calendario-painel">Calendário escolar</h1>
           <p>
             Selecione um ano e a modalidade. Clique nos dias ou selecione um intervalo para aplicar
             uma marcação.

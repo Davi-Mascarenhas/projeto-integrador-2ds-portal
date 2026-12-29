@@ -152,7 +152,9 @@ function CartaoJogoResumo({ jogo }: { jogo: JogoPublico }) {
     <Link prefetch={false} className="cartao-resumo-central" href={destino}>
       <SeloSituacao situacao={jogo.situacao} />
       <h3>
-        {participanteA || "Participante a definir"} <span aria-label="contra">×</span>{" "}
+        {participanteA || "Participante a definir"}{" "}
+        <span aria-hidden="true">×</span>
+        <span className="somente-leitor">contra</span>{" "}
         {participanteB || "Participante a definir"}
       </h3>
       {temTexto(jogo.faseNome || jogo.fase) && <p>{jogo.faseNome || jogo.fase}</p>}

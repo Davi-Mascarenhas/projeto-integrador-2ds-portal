@@ -185,6 +185,7 @@
   letter-spacing: 0.8px;
 }
 
+.corpo-noticia h2,
 .corpo-noticia h3 {
   margin: 8px 0 10px;
   color: #33464e;
@@ -287,6 +288,7 @@
   font-size: 0.75rem;
 }
 
+.corpo-noticia h2 a,
 .corpo-noticia h3 a {
   display: block;
   color: inherit;
@@ -294,6 +296,8 @@
   line-height: inherit;
 }
 
+.corpo-noticia h2 a:hover,
+.corpo-noticia h2 a:focus-visible,
 .corpo-noticia h3 a:hover,
 .corpo-noticia h3 a:focus-visible {
   text-decoration: underline;
@@ -345,6 +349,7 @@
     padding: 1rem 0 0;
   }
 
+  .cartao-noticia .corpo-noticia h2,
   .cartao-noticia .corpo-noticia h3 {
     font-size: 1.25rem;
     line-height: 1.4;

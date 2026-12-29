@@ -32,6 +32,16 @@ export default function FormularioParticipacao() {
   const [anonimo, setAnonimo] = useState(false);
   const [confirmandoAnonimato, setConfirmandoAnonimato] = useState(false);
   const dialogo = useRef<HTMLDialogElement>(null);
+  const confirmacao = useRef<HTMLParagraphElement>(null);
+  // leva o foco para a confirmação com protocolo assim que o envio conclui
+  useEffect(() => {
+    if (!protocolo) return;
+    const quadro = requestAnimationFrame(() => {
+      confirmacao.current?.focus({ preventScroll: true });
+      confirmacao.current?.scrollIntoView({ block: "center" });
+    });
+    return () => cancelAnimationFrame(quadro);
+  }, [protocolo]);
   // consulta o limite mesmo depois de recarregar a página
   const { limite, liberarEm, carregando, erroConsulta, atualizar, receberLimite } =
     useLimiteNavegador("mensagens");
@@ -121,6 +131,7 @@ export default function FormularioParticipacao() {
           <input
             type="text"
             name="nome"
+            autoComplete="name"
             placeholder="Como podemos chamar você?"
             required={!anonimo}
             disabled={anonimo}
@@ -302,16 +313,19 @@ export default function FormularioParticipacao() {
       <button type="submit" disabled={envioDesativado}>
         {enviando ? "Enviando..." : carregando ? "Aguarde..." : "Enviar participação"}
       </button>
-      {/* confirmação com protocolo */}
-      {protocolo && (
-        <p className="confirmacao-formulario" role="status">
-          Mensagem enviada. Guarde o protocolo <strong>{protocolo}</strong>. Para falar sobre esta
-          mensagem, informe esse número à gestão do GECEP. O site não tem consulta de protocolo. Se
-          você não se identificou, quem receber o protocolo saberá que a mensagem é sua.
-        </p>
-      )}
-      {/* mensagem de erro */}
-      <AvisoErro texto={erro} classe="erro-formulario" />
+      {/* regiões de aviso já existem na página antes do envio */}
+      <div role="status" aria-live="polite" aria-atomic="true">
+        {protocolo && (
+          <p ref={confirmacao} tabIndex={-1} className="confirmacao-formulario">
+            Mensagem enviada. Guarde o protocolo <strong>{protocolo}</strong>. Para falar sobre esta
+            mensagem, informe esse número à gestão do GECEP. O site não tem consulta de protocolo.
+            Se você não se identificou, quem receber o protocolo saberá que a mensagem é sua.
+          </p>
+        )}
+      </div>
+      <div role="alert" aria-atomic="true">
+        <AvisoErro texto={erro} classe="erro-formulario" papel={false} />
+      </div>
     </form>
   );
 }

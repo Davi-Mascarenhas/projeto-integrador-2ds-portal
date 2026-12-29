@@ -1,8 +1,20 @@
 "use client";
 
 // mostra o mesmo mês para o estudante e para quem organiza os dias no painel
-import { diaDaSemana, formatarDia, hojeNoParana } from "../servicos/calendario";
-import { tiposDia, type DiaEscolar } from "../servicos/tipos";
+import { useEffect, useRef, useState } from "react";
+import { diaDaSemana, hojeNoParana } from "../servicos/calendario";
+import { abreviacoesDia, tiposDia, type DiaEscolar } from "../servicos/tipos";
+
+// completa o número visível do dia com mês e ano para leitura e comando de voz
+function complementoData(data: string) {
+  const texto = new Intl.DateTimeFormat("pt-BR", {
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${data}T12:00:00Z`));
+  return texto.replace(/^\d+/, "");
+}
 
 export default function GradeMesEscolar({
   anoLimite,
@@ -22,6 +34,19 @@ export default function GradeMesEscolar({
   mudarMes: (mes: string) => void;
 }) {
   const primeiro = `${mes}-01`;
+  const tituloMes = new Intl.DateTimeFormat("pt-BR", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  }).format(new Date(`${primeiro}T12:00:00Z`));
+  const mesAnterior = useRef(mes);
+  const [anuncioMes, setAnuncioMes] = useState("");
+  useEffect(() => {
+    if (mesAnterior.current !== mes) {
+      mesAnterior.current = mes;
+      setAnuncioMes(tituloMes);
+    }
+  }, [mes, tituloMes]);
   const total = new Date(`${primeiro}T12:00:00Z`);
   total.setUTCMonth(total.getUTCMonth() + 1, 0);
   const datas = Array.from(
@@ -35,6 +60,9 @@ export default function GradeMesEscolar({
   }
   return (
     <div className="mes-escolar">
+      <span className="somente-leitor" role="status" aria-live="polite" aria-atomic="true">
+        {anuncioMes}
+      </span>
       <div className="mes-escolar-topo">
         <button
           type="button"
@@ -44,13 +72,7 @@ export default function GradeMesEscolar({
         >
           ‹
         </button>
-        <h2>
-          {new Intl.DateTimeFormat("pt-BR", {
-            month: "long",
-            year: "numeric",
-            timeZone: "UTC",
-          }).format(new Date(`${primeiro}T12:00:00Z`))}
-        </h2>
+        <h2>{tituloMes}</h2>
         <button
           type="button"
           aria-label="Próximo mês"
@@ -71,25 +93,24 @@ export default function GradeMesEscolar({
         ))}
         {datas.map((data) => {
           const dia = dias.find((item) => item.data === data);
+          const abreviacao = dia ? abreviacoesDia[dia.tipo] : "";
+          const detalhes = `${complementoData(data)}, ${dia ? tiposDia[dia.tipo] : "sem calendário escolar"}${dia?.letivo ? ", com aulas" : ""}${contagens[data] ? `, ${contagens[data]} ${contagens[data] === 1 ? "compromisso" : "compromissos"}` : ""}`;
           return (
             <button
               type="button"
               key={data}
               className={`tipo-dia-${dia?.tipo || "sem_aula"} ${dia?.letivo ? "conta-aula" : ""} ${data === hojeNoParana() ? "dia-hoje" : ""}`}
               aria-pressed={selecionados.includes(data)}
-              aria-label={`${formatarDia(data)}, ${dia ? tiposDia[dia.tipo] : "sem calendário escolar"}${dia?.letivo ? ", com aulas" : ""}${contagens[data] ? `, ${contagens[data]} compromissos` : ""}`}
               onClick={() => selecionar(data)}
             >
               <span>{Number(data.slice(-2))}</span>
-              {contagens[data] ? (
+              <span className="somente-leitor">{detalhes}</span>
+              {Boolean(contagens[data]) && (
                 <b className="ponto-agenda" aria-hidden="true">
                   {contagens[data]}
                 </b>
-              ) : (
-                <small aria-hidden="true">
-                  {dia?.letivo ? "aula" : dia?.tipo === "feriado" ? "feriado" : ""}
-                </small>
               )}
+              <small aria-hidden="true">{abreviacao}</small>
             </button>
           );
         })}
@@ -98,13 +119,15 @@ export default function GradeMesEscolar({
   );
 }
 
-// mantém as cores acompanhadas de nomes para não depender apenas da visão
+// mantém as cores acompanhadas das mesmas abreviações e nomes das células
 export function LegendaCalendario() {
   return (
     <div className="legenda-escolar">
       {Object.entries(tiposDia).map(([chave, nome]) => (
         <span key={chave}>
-          <i className={`tipo-dia-${chave}`} />
+          <i className={`tipo-dia-${chave}`} aria-hidden="true">
+            {abreviacoesDia[chave as keyof typeof tiposDia]}
+          </i>
           {nome}
         </span>
       ))}

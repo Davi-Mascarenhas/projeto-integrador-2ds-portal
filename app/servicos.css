@@ -18,6 +18,13 @@
   margin: 8px 0 14px;
 }
 
+.servicos-painel .topo-painel .titulo-calendario-painel {
+  color: var(--azul-escuro);
+  font-size: 1.5rem;
+  font-weight: inherit;
+  margin: 8px 0 14px;
+}
+
 .servico-bloco p,
 .servicos-painel p {
   line-height: 1.65;
@@ -183,9 +190,10 @@
 }
 
 .grade-mes-escolar button {
+  min-width: 0;
   min-height: 74px;
   border: 2px solid transparent;
-  padding: 9px 5px;
+  padding: 9px 4px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -202,7 +210,10 @@
 
 .grade-mes-escolar button small {
   font-size: 0.65rem;
+  line-height: 1.15;
   min-height: 13px;
+  max-width: 100%;
+  white-space: nowrap;
 }
 
 .grade-mes-escolar button[aria-pressed="true"] {
@@ -269,10 +280,16 @@
 }
 
 .ponto-agenda {
-  min-width: 19px;
-  height: 19px;
-  padding: 2px 4px;
-  font-size: 0.65rem;
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  min-width: 18px;
+  height: 18px;
+  display: grid;
+  place-items: center;
+  padding: 0 4px;
+  font-size: 0.625rem;
+  line-height: 1;
   border-radius: 50%;
   background: var(--azul-escuro);
   color: white;
@@ -294,10 +311,16 @@
 }
 
 .legenda-escolar i {
-  display: block;
-  width: 13px;
-  height: 13px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 28px;
+  padding: 2px 5px;
   border: 1px solid #bccbd2;
+  color: #344955;
+  font-style: normal;
+  font-size: 0.65rem;
+  line-height: 1.2;
 }
 
 .detalhes-dia {
@@ -883,7 +906,7 @@
 
   .grade-mes-escolar button {
     min-height: 64px;
-    padding: 7px 2px;
+    padding: 7px 1px;
   }
 
   .mes-escolar-topo h2 {
@@ -895,6 +918,15 @@
   }
 
   .grade-mes-escolar button small {
+    font-size: 0.55rem;
+  }
+
+  .ponto-agenda {
+    top: 2px;
+    right: 2px;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 2px;
     font-size: 0.55rem;
   }
 
@@ -936,6 +968,21 @@
 
   .lista-modulos > .modulo-filho {
     padding-left: 14px;
+  }
+}
+
+@media (max-width: 390px) {
+  .grade-mes-escolar button {
+    padding: 6px 0;
+  }
+
+  .grade-mes-escolar button > span {
+    font-size: 0.875rem;
+  }
+
+  .grade-mes-escolar button small {
+    font-size: 0.5rem;
+    letter-spacing: -0.02em;
   }
 }
 

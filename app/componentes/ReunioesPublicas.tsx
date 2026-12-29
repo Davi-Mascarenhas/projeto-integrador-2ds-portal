@@ -32,6 +32,7 @@ import {
   EstadoVazio,
   PaginacaoPublica,
 } from "./EstadoConsultaPublica";
+import TabelaRolavel from "./TabelaRolavel";
 
 function rotuloTurno(valor: string) {
   return (
@@ -708,7 +709,7 @@ function ListaPresencas({ presencas }: { presencas: PresencaPublica[] }) {
           }
         />
       ) : (
-        <div className="tabela-responsiva">
+        <TabelaRolavel nome="Presenças publicadas nesta reunião">
           <table className="tabela-eventos tabela-presencas">
             <caption>Presenças publicadas nesta reunião</caption>
             <thead>
@@ -740,7 +741,7 @@ function ListaPresencas({ presencas }: { presencas: PresencaPublica[] }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </TabelaRolavel>
       )}
     </section>
   );

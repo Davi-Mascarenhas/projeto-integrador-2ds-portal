@@ -6,6 +6,7 @@ import type { RegistroConteudo } from "../conteudo/tipos";
 import { useConsultaPublica } from "../eventos/useConsultaPublica";
 import { formatarData } from "../eventos/modelo-publico";
 import { EstadoCarregando, EstadoErro, EstadoVazio } from "./EstadoConsultaPublica";
+import TabelaRolavel from "./TabelaRolavel";
 
 const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
@@ -77,7 +78,7 @@ export default function ArquivoMovimentos({ voltar }: { voltar: () => void }) {
         )}
       </div>
       {!!itens.length && (
-        <div className="tabela-responsiva">
+        <TabelaRolavel nome={`Lançamentos de ${ano}`}>
           <table className="tabela-movimentos">
             <caption>Lançamentos de {ano}</caption>
             <thead>
@@ -115,7 +116,7 @@ export default function ArquivoMovimentos({ voltar }: { voltar: () => void }) {
               ))}
             </tbody>
           </table>
-        </div>
+        </TabelaRolavel>
       )}
     </section>
   );

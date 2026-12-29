@@ -29,7 +29,7 @@ export default function ListaNoticias({
     if (!novas) return;
     const atual = document.activeElement;
     if (atual && atual !== document.body && atual !== botaoMais.current) return;
-    const titulos = grade.current?.querySelectorAll<HTMLElement>("h3 a");
+    const titulos = grade.current?.querySelectorAll<HTMLElement>("h2 a");
     if (titulos?.length)
       titulos[Math.min(novas.inicio, titulos.length - 1)].focus({ preventScroll: true });
   }, [novas]);
@@ -81,6 +81,7 @@ export default function ListaNoticias({
           <CartaoNoticia
             noticia={noticia}
             prioritaria={noticia.id !== undefined && noticia.id === iniciais?.itens[0]?.id}
+            nivelTitulo="h2"
             key={noticia.id ?? noticia.titulo}
           />
         ))}

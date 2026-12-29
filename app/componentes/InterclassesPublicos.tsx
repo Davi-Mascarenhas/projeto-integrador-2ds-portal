@@ -46,6 +46,7 @@ import {
   EstadoVazio,
   PaginacaoPublica,
 } from "./EstadoConsultaPublica";
+import TabelaRolavel from "./TabelaRolavel";
 
 type RespostaInterclasse = {
   item: InterclassePublico;
@@ -196,7 +197,9 @@ function CartaoResultadoRecente({
         {campeonato.nome || "Interclasse"}
       </span>
       <h3>
-        {nomeJogo(jogo, "a")} <span aria-label="contra">×</span> {nomeJogo(jogo, "b")}
+        {nomeJogo(jogo, "a")}{" "}
+        <span aria-hidden="true">×</span>
+        <span className="somente-leitor">contra</span> {nomeJogo(jogo, "b")}
       </h3>
       {temPlacar(jogo) && (
         <strong className="placar-resultado-recente">
@@ -380,6 +383,7 @@ export function ListaInterclasses({
               campeonatosEmAndamento.length > 0 && (
                 <div
                   className="ic-filtro-esportes"
+                  role="group"
                   aria-label="Filtrar campeonatos em andamento por esporte"
                 >
                   <button
@@ -855,7 +859,7 @@ function ListaPartidas({
   );
   return (
     <>
-      <div className="ic-filtro-esportes" aria-label="Filtrar jogos">
+      <div className="ic-filtro-esportes" role="group" aria-label="Filtrar jogos">
         {[
           ["", "Todos os jogos"],
           ["proximos", "Próximos jogos"],
@@ -885,9 +889,11 @@ function ListaPartidas({
               </span>
               <small>{jogo.faseNome || jogo.fase}</small>
             </div>
-            <h3>
-              {nomeJogo(jogo, "a")} <span>×</span> {nomeJogo(jogo, "b")}
-            </h3>
+            <h2>
+              {nomeJogo(jogo, "a")}{" "}
+              <span aria-hidden="true">×</span>
+              <span className="somente-leitor">contra</span> {nomeJogo(jogo, "b")}
+            </h2>
             {temPlacar(jogo) && (
               <strong className="placar-lista">
                 {jogo.placarA} × {jogo.placarB}
@@ -924,7 +930,7 @@ function TabelaClassificacao({ linhas }: { linhas: ClassificacaoPublica[] }) {
       />
     );
   return (
-    <div className="tabela-responsiva">
+    <TabelaRolavel nome="Classificação do campeonato">
       <table className="tabela-eventos">
         <caption>Classificação do campeonato</caption>
         <thead>
@@ -956,7 +962,7 @@ function TabelaClassificacao({ linhas }: { linhas: ClassificacaoPublica[] }) {
           ))}
         </tbody>
       </table>
-    </div>
+    </TabelaRolavel>
   );
 }
 

@@ -6,6 +6,7 @@ import type { MovimentoGecep } from "../conteudo/tipos";
 import { useConsultaPublica } from "../eventos/useConsultaPublica";
 import { SeletorAnoConsulta } from "./SeletorAno";
 import { EstadoErro } from "./EstadoConsultaPublica";
+import TabelaRolavel from "./TabelaRolavel";
 
 // abre no exercício atual e deixa consultar os anteriores
 export default function TransparenciaInterativa({
@@ -128,7 +129,7 @@ function MovimentosDoAno({
       </div>
 
       {/* tabela das movimentações */}
-      <div className="tabela-responsiva">
+      <TabelaRolavel nome={`Movimentações financeiras de ${ano}`}>
         <table className="tabela-movimentos">
           <thead>
             <tr>
@@ -176,7 +177,7 @@ function MovimentosDoAno({
             ))}
           </tbody>
         </table>
-      </div>
+      </TabelaRolavel>
     </>
   );
 }
