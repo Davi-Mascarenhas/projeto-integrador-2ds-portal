@@ -1,5 +1,6 @@
 // procura somente o grupo solicitado em vez de enviar centenas de opções ao seletor
 import { getD1 } from "../../db";
+import { contemTexto } from "../lib/busca";
 import { anoDoPortal } from "./periodos";
 
 export const gruposDestinos = [
@@ -74,8 +75,9 @@ export async function consultarDestinos(parametros: URLSearchParams) {
   }
   const busca = (parametros.get("busca") || "").trim().slice(0, 120);
   if (busca) {
-    filtros.push(`${config.busca} LIKE ? ESCAPE '\\'`);
-    valores.push(`%${busca.replace(/[\\%_]/g, "\\$&")}%`);
+    const condicao = contemTexto([config.busca], busca);
+    filtros.push(condicao.sql);
+    valores.push(...condicao.valores);
   }
   if (grupo === "jogos") {
     const id = Number(parametros.get("campeonato"));

@@ -1,6 +1,7 @@
 import { getD1 } from "../../../db";
 import { garantirBanco } from "../../../db/inicializar";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
+import { contemTexto } from "../../lib/busca";
 import { ErroJsonInvalido, lerObjetoJson } from "../../lib/corpo-json";
 import {
   consumirTentativa,
@@ -48,14 +49,21 @@ export async function GET(request: Request) {
     const paginaSolicitada = inteiroPositivo(parametrosUrl.get("pagina"));
     // abre pelas novas e permite consultar cada etapa ou todas juntas
     const condicoes = [filtro === "todas" ? "1 = 1" : "status = ?"];
-    const parametros: string[] = filtro === "todas" ? [] : [filtro];
+    const parametros: (string | number)[] = filtro === "todas" ? [] : [filtro];
 
     // adiciona a busca por protocolo
-    if (busca) {
-      condicoes.push(
-        "UPPER('GECEP-' || substr(criado_em, 1, 4) || '-' || printf('%05d', id)) LIKE ?",
+    const completo = lerProtocolo(busca);
+    if (completo) {
+      // o protocolo inteiro vai direto à mensagem e confere o ano
+      condicoes.push("id = ? AND substr(criado_em, 1, 4) = ?");
+      parametros.push(completo.id, completo.ano);
+    } else if (busca) {
+      const { sql, valores } = contemTexto(
+        ["'GECEP-' || substr(criado_em, 1, 4) || '-' || printf('%05d', id)"],
+        busca,
       );
-      parametros.push(`%${busca}%`);
+      condicoes.push(sql);
+      parametros.push(...valores);
     }
 
     // conta o total de mensagens encontradas
@@ -256,6 +264,15 @@ function formatarProtocolo(id: number, criadoEm?: string) {
   const anoCriacao = criadoEm?.match(/^\d{4}/)?.[0];
   const ano = anoCriacao ?? String(new Date().getFullYear());
   return `GECEP-${ano}-${String(id).padStart(5, "0")}`;
+}
+
+// separa o ano e o identificador de um protocolo inteiro
+function lerProtocolo(busca: string) {
+  const [, ano, numero] = busca.match(/^GECEP-(\d{4})-(\d{5,})$/) ?? [];
+  const id = Number(numero);
+  // zeros a mais ou números grandes demais não são de um protocolo
+  if (!ano || !Number.isSafeInteger(id) || String(id).padStart(5, "0") !== numero) return null;
+  return { id, ano };
 }
 
 // limpa o texto usado para buscar um protocolo

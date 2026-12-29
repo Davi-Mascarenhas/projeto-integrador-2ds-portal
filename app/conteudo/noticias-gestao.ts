@@ -1,4 +1,5 @@
 import { getD1 } from "../../db";
+import { contemTexto } from "../lib/busca";
 import { anoDoPortal } from "./periodos";
 
 // lista somente o grupo pedido sem carregar todo o arquivo no painel
@@ -32,11 +33,9 @@ export async function consultarNoticiasPainel(parametros: URLSearchParams) {
   }
   const busca = (parametros.get("busca") || "").trim().slice(0, 180);
   if (busca) {
-    filtros.push(
-      "(titulo LIKE ? ESCAPE '\\' OR json_extract(dados_json, '$.resumo') LIKE ? ESCAPE '\\')",
-    );
-    const termo = `%${busca.replace(/[\\%_]/g, "\\$&")}%`;
-    valores.push(termo, termo);
+    const condicao = contemTexto(["titulo", "json_extract(dados_json, '$.resumo')"], busca);
+    filtros.push(condicao.sql);
+    valores.push(...condicao.valores);
   }
   const where = filtros.join(" AND ");
   const [lista, contagem] = await getD1().batch([

@@ -1,7 +1,7 @@
 import type { Metadata } from "next";
 import CabecalhoPagina from "../componentes/CabecalhoPagina";
 import ListaNoticias from "../componentes/ListaNoticias";
-import { lerNoticiasIniciais, lerUltimoAno } from "../conteudo/consulta-publica";
+import { lerNoticiasIniciais } from "../conteudo/consulta-publica";
 import { anoInicial } from "../conteudo/periodos";
 
 // define os dados da página de notícias
@@ -22,7 +22,6 @@ export default async function PaginaNoticias({
   // recebe o texto de busca e o ano enviados pela url
   const parametros = await searchParams;
   const iniciais = await lerNoticiasIniciais(parametros.busca, anoInicial(parametros.ano));
-  const ultimoAno = await lerUltimoAno({ noticias: iniciais });
 
   return (
     <main id="conteudo">
@@ -37,7 +36,6 @@ export default async function PaginaNoticias({
           iniciais={iniciais}
           buscaInicial={parametros.busca}
           anoEscolhido={parametros.ano}
-          ultimoAno={ultimoAno}
         />
       </section>
     </main>

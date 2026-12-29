@@ -1,57 +1,40 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef } from "react";
 import CartaoNoticia from "./CartaoNoticia";
 import { EstadoAnoNovo, EstadoCarregando, EstadoErro } from "./EstadoConsultaPublica";
-import { useConteudoPublico } from "../conteudo/useConteudoPublico";
+import { useNoticiasPublicas } from "../conteudo/useNoticiasPublicas";
 import SeletorAno from "./SeletorAno";
 import { anoAnteriorPublicado, anoDoPortal, anoInicial } from "../conteudo/periodos";
-import { filtrarNoticias, noticiasNaAbertura } from "../conteudo/noticias-publicas";
-import type { NoticiaGecep } from "../conteudo/tipos";
+import type { PaginaNoticias } from "../conteudo/noticias-publicas";
 
 // mostra e filtra todas as notícias
 export default function ListaNoticias({
   iniciais,
   buscaInicial = "",
   anoEscolhido,
-  ultimoAno = null,
 }: {
-  iniciais: NoticiaGecep[] | null;
+  iniciais: PaginaNoticias | null;
   buscaInicial?: string;
   anoEscolhido?: string;
-  ultimoAno?: number | null;
 }) {
   // começa com a busca que veio do cabeçalho
-  const [busca, setBusca] = useState(buscaInicial);
-  const [ano, setAno] = useState(() => anoInicial(anoEscolhido));
-  // usa as notícias publicadas que vieram com a página
-  const {
-    dados: noticiasPublicadas,
-    carregando,
-    erro,
-    recarregar,
-  } = useConteudoPublico("noticias", iniciais);
+  const consulta = useNoticiasPublicas(iniciais, buscaInicial, anoInicial(anoEscolhido));
+  const { ano, busca, noticias, completa, carregando, falha, novas } = consulta;
+  const grade = useRef<HTMLDivElement>(null);
+  const botaoMais = useRef<HTMLButtonElement>(null);
 
-  // guarda a consulta de abertura para saber se o servidor já trouxe tudo dela
-  const [abertura] = useState({
-    ano,
-    busca,
-    completa: iniciais !== null && iniciais.length < noticiasNaAbertura,
-  });
+  // leva o foco à primeira notícia nova, sem tirar a pessoa de outro campo
+  useEffect(() => {
+    if (!novas) return;
+    const atual = document.activeElement;
+    if (atual && atual !== document.body && atual !== botaoMais.current) return;
+    const titulos = grade.current?.querySelectorAll<HTMLElement>("h3 a");
+    if (titulos?.length)
+      titulos[Math.min(novas.inicio, titulos.length - 1)].focus({ preventScroll: true });
+  }, [novas]);
 
-  // filtra as notícias pelo ano e pelo texto digitado
-  const filtradas = filtrarNoticias(noticiasPublicadas, ano, busca);
-  // só conta os resultados quando a lista está inteira
-  const completa =
-    (!carregando && !erro) ||
-    (abertura.completa && ano === abertura.ano && busca === abertura.busca);
-  // a lista incompleta ainda não mostra todos os anos
-  const anterior =
-    ano === String(anoDoPortal()) &&
-    anoAnteriorPublicado(
-      carregando ? [] : noticiasPublicadas.map((noticia) => Number(noticia.data.slice(0, 4))),
-      ultimoAno,
-    );
+  const anterior = ano === String(anoDoPortal()) && anoAnteriorPublicado(consulta.anos);
 
   return (
     <>
@@ -59,8 +42,8 @@ export default function ListaNoticias({
       <SeletorAno
         id="ano-noticias"
         ano={ano}
-        datas={noticiasPublicadas.map((noticia) => noticia.data)}
-        alterar={setAno}
+        datas={consulta.anos.map(String)}
+        alterar={consulta.mudarAno}
       />
       <div className="filtro-noticias">
         <label htmlFor="busca-noticias">Buscar nas notícias</label>
@@ -69,45 +52,76 @@ export default function ListaNoticias({
             id="busca-noticias"
             type="search"
             value={busca}
-            onChange={(evento) => setBusca(evento.target.value)}
+            onChange={(evento) => consulta.mudarBusca(evento.target.value)}
             placeholder="Digite um projeto, assunto ou palavra"
           />
-          <button type="button" onClick={() => setBusca("")}>
+          <button type="button" onClick={() => consulta.mudarBusca("")}>
             Limpar
           </button>
         </div>
         {busca && completa && (
           <p>
-            {filtradas.length} resultado(s) para “{busca}”
+            {consulta.total} resultado(s) para “{busca}”
           </p>
         )}
-        {carregando && !erro && <p>Atualizando notícias...</p>}
+        {carregando && !falha && <p>Atualizando notícias...</p>}
       </div>
-      {erro &&
+      {falha &&
         (carregando ? (
           <EstadoCarregando />
         ) : (
-          <EstadoErro mensagem={erro} tentarNovamente={recarregar} />
+          <EstadoErro
+            mensagem="Não foi possível atualizar os dados. Tente novamente em alguns instantes."
+            tentarNovamente={consulta.tentar}
+          />
         ))}
       {/* resultado da busca */}
-      <div className="grade-noticias grade-noticias-completa">
-        {filtradas.map((noticia) => (
+      <div className="grade-noticias grade-noticias-completa" ref={grade}>
+        {noticias.map((noticia) => (
           <CartaoNoticia
             noticia={noticia}
-            prioritaria={noticia.id !== undefined && noticia.id === iniciais?.[0]?.id}
+            prioritaria={noticia.id !== undefined && noticia.id === iniciais?.itens[0]?.id}
             key={noticia.id ?? noticia.titulo}
           />
         ))}
       </div>
+      {/* restante do arquivo e aviso para o leitor de tela */}
+      <p className="somente-leitor" role="status">
+        {novas &&
+          `Mais ${novas.quantidade} ${novas.quantidade === 1 ? "notícia carregada" : "notícias carregadas"}. ${noticias.length} de ${consulta.total} na tela.`}
+      </p>
+      {consulta.temMais && (
+        <div className="mais-noticias">
+          {consulta.falhaMais && (
+            <p className="erro-painel" role="alert">
+              Não foi possível carregar mais notícias.
+            </p>
+          )}
+          {/* o mesmo botão tenta de novo e assim não perde o foco */}
+          <button
+            type="button"
+            className="botao-secundario"
+            ref={botaoMais}
+            onClick={consulta.verMais}
+            aria-disabled={consulta.carregandoMais}
+          >
+            {consulta.carregandoMais
+              ? "Carregando…"
+              : consulta.falhaMais
+                ? "Tentar novamente"
+                : "Ver mais notícias"}
+          </button>
+        </div>
+      )}
       {/* aviso de busca sem resultado */}
-      {filtradas.length === 0 &&
-        !erro &&
+      {noticias.length === 0 &&
+        !falha &&
         completa &&
         (anterior ? (
           <EstadoAnoNovo
             titulo={`As notícias de ${ano} ainda não foram publicadas`}
             botao={`Ver notícias de ${anterior}`}
-            escolher={() => setAno(String(anterior))}
+            escolher={() => consulta.mudarAno(String(anterior))}
             seletor="ano-noticias"
           />
         ) : (

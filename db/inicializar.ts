@@ -48,7 +48,7 @@ export function garantirBanco() {
 }
 
 // informe aqui o arquivo de cada nova migração
-export const ultimaMigracao: string = "0027_cadastros_sem_repeticao.sql";
+export const ultimaMigracao: string = "0028_mensagens_por_situacao.sql";
 // mude o final quando só a carga inicial precisar rodar de novo
 const versaoPreparada = `portal-${ultimaMigracao.slice(0, 4)}-v1`;
 
@@ -158,6 +158,9 @@ async function prepararEstrutura(d1: BancoD1) {
       criado_em TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
     )`),
     d1.prepare("CREATE INDEX IF NOT EXISTS mensagens_status_idx ON mensagens (status)"),
+    d1.prepare(
+      "CREATE INDEX IF NOT EXISTS mensagens_status_criado_em_idx ON mensagens (status, criado_em)",
+    ),
     d1.prepare(`CREATE TABLE IF NOT EXISTS categorias_mapa (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       grupo TEXT NOT NULL,

@@ -8,7 +8,9 @@ import {
 } from "../mapa/turmas-publicadas";
 import { anoDoRegistro, tiposComAno } from "./ciclos";
 import { gestaoAgendada, tiposDaGestao } from "./gestao-anual";
-import { escolherDestaques, filtrarNoticias, noticiasNaAbertura } from "./noticias-publicas";
+import { ErroJsonInvalido } from "../lib/corpo-json";
+import { contemTexto } from "../lib/busca";
+import { escolherDestaques, noticiasPorPagina, type PaginaNoticias } from "./noticias-publicas";
 import { ordenarConteudosMaisRecentes } from "./ordenacao";
 import { destinoDaCentralRemovida } from "./paginas";
 import { anoDoPortal, pertenceAoAno, situacaoDoAno } from "./periodos";
@@ -99,11 +101,12 @@ const camposPublicos: { [T in TipoConteudo]: readonly (keyof DadosPorTipo[T])[] 
 };
 
 // ordena pela data do conteúdo ou pela data de criação
-export const ordemMaisRecente = `ORDER BY COALESCE(
+const dataDaOrdem = `COALESCE(
   NULLIF(json_extract(dados_json, '$.data'), ''),
   NULLIF(json_extract(dados_json, '$.dataDocumento'), ''),
   criado_em
-) DESC, criado_em DESC, id DESC`;
+)`;
+export const ordemMaisRecente = `ORDER BY ${dataDaOrdem} DESC, criado_em DESC, id DESC`;
 
 // escolhe a data que coloca cada tipo no seu ano
 export function colunaDoAno(tipo: TipoConteudo) {
@@ -216,11 +219,13 @@ export async function ultimoAnoPublicado(tipo: TipoConteudo): Promise<number | n
 
 // reúne só os anos em que o público encontra alguma coisa
 export async function anosComRegistros(
-  area: "movimentos" | "turmas" | "representantes",
+  area: "movimentos" | "noticias" | "turmas" | "representantes",
 ): Promise<number[]> {
   await garantirBanco();
   const atual = anoDoPortal();
   const consultas = {
+    noticias: `SELECT CAST(${colunaDoAno("noticias")} AS INTEGER) AS ano FROM conteudos
+      WHERE tipo = 'noticias' AND publicado = 1`,
     movimentos: `SELECT CAST(${colunaDoAno("movimentos")} AS INTEGER) AS ano FROM conteudos
       WHERE tipo = 'movimentos' AND publicado = 1`,
     turmas: `SELECT t.ano FROM turmas_atividades t
@@ -230,11 +235,13 @@ export async function anosComRegistros(
   };
   const { results } = await getD1()
     .prepare(
-      `SELECT DISTINCT ano FROM (${consultas[area]}) WHERE ano BETWEEN 1900 AND ? ORDER BY ano DESC`,
+      `SELECT DISTINCT ano FROM (${consultas[area]}) WHERE ano BETWEEN 1900 AND ?`,
     )
-    .bind(atual)
+    // as notícias com data adiante já aparecem para o público
+    .bind(area === "noticias" ? 2199 : atual)
     .all<{ ano: number }>();
-  return results.map((linha) => linha.ano);
+  // ordenar aqui evita ler as linhas duas vezes no banco
+  return results.map((linha) => linha.ano).sort((a, b) => b - a);
 }
 
 // null avisa à página que a leitura falhou
@@ -296,14 +303,74 @@ export function lerDestaquesIniciais() {
   );
 }
 
-// começa pelas mais recentes e deixa o restante para o navegador completar
+// lê do banco só uma página; com o ponto de partida ela segue da última notícia recebida
+export async function listarNoticiasPublicas({
+  pagina,
+  busca,
+  ano,
+  apos = "",
+}: {
+  pagina: number;
+  busca: string;
+  ano: string;
+  apos?: string;
+}): Promise<PaginaNoticias> {
+  await garantirBanco();
+  const filtros = ["tipo = 'noticias' AND publicado = 1"];
+  const valores: (string | number)[] = [];
+  if (ano !== "todos") {
+    filtros.push(`${colunaDoAno("noticias")} = ?`);
+    valores.push(ano);
+  }
+  const termo = busca.trim();
+  if (termo) {
+    // junta os campos para achar também um trecho que passa de um para o outro
+    const texto = ["titulo", "resumo", "categoria"]
+      .map((campo) => `COALESCE(json_extract(dados_json, '$.${campo}'), '')`)
+      .join(" || ' ' || ");
+    const condicao = contemTexto([texto], termo);
+    filtros.push(condicao.sql);
+    valores.push(...condicao.valores);
+  }
+  const where = filtros.join(" AND ");
+  const [, data, id] = apos.match(/^(.{1,40})_(\d{1,15})$/) ?? [];
+  if (apos && !id) throw new ErroJsonInvalido("Informe uma página válida.");
+  const d1 = getD1();
+  // uma linha a mais mostra se ainda existe outra página
+  const [lista, contagem] = await d1.batch<LinhaConteudo & { posicao: string; total: number }>([
+    d1
+      .prepare(
+        `SELECT *, ${dataDaOrdem} AS posicao FROM conteudos
+        WHERE ${where}${id ? ` AND (${dataDaOrdem}, id) < (?, ?)` : ""}
+        ORDER BY posicao DESC, id DESC LIMIT ${noticiasPorPagina + 1} OFFSET ?`,
+      )
+      .bind(...valores, ...(id ? [data, Number(id), 0] : [(pagina - 1) * noticiasPorPagina])),
+    d1.prepare(`SELECT COUNT(*) AS total FROM conteudos WHERE ${where}`).bind(...valores),
+  ]);
+  const linhas = lista.results.slice(0, noticiasPorPagina);
+  const ultima = linhas.at(-1);
+  return {
+    itens: prepararCartoes(
+      linhas.map((linha) => ({
+        ...(formatarLinha(linha).dados as unknown as NoticiaGecep),
+        id: linha.id,
+      })),
+    ),
+    total: Number(contagem.results[0]?.total || 0),
+    pagina,
+    porPagina: noticiasPorPagina,
+    proximo:
+      ultima && lista.results.length > linhas.length ? `${ultima.posicao}_${ultima.id}` : null,
+  };
+}
+
+// abre pelas mais recentes e deixa as outras para o botão de ver mais
 export function lerNoticiasIniciais(busca = "", ano = String(anoDoPortal())) {
   return lerSemInterromper(async () => {
-    const noticias = filtrarNoticias(
-      await listarConteudoPublico("noticias", ano === "todos" ? ano : Number(ano)),
-      ano,
-      busca,
-    );
-    return prepararCartoes(noticias.slice(0, noticiasNaAbertura));
+    const [pagina, anos] = await Promise.all([
+      listarNoticiasPublicas({ pagina: 1, busca, ano }),
+      anosComRegistros("noticias"),
+    ]);
+    return { ...pagina, anos };
   });
 }

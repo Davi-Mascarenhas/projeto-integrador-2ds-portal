@@ -215,10 +215,11 @@ test("muitas notícias não deixam as páginas pesadas", async (t) => {
   const antiga = await html("/noticias?busca=N%C3%9AMERO%207.");
   assert.equal(contar(antiga, 'class="cartao-noticia"'), 1);
   assert.ok(antiga.includes("Notícia número 7."));
-  // com a lista incompleta a contagem espera a resposta do navegador
+  // a contagem é a do acervo mesmo com só a primeira página na tela
   const parcial = await html("/noticias?busca=n%C3%BAmero");
   assert.equal(contar(parcial, 'class="cartao-noticia"'), 12);
-  assert.doesNotMatch(parcial, /resultado\(s\)|Nenhuma notícia corresponde/);
+  assert.match(parcial.replaceAll("<!-- -->", ""), /300 resultado\(s\) para “número”/);
+  assert.doesNotMatch(parcial, /Nenhuma notícia corresponde/);
 });
 
 test("notícias da mesma data mantêm a ordem do portal no servidor", async (t) => {

@@ -10,6 +10,7 @@ import {
   formatarLinha,
   anosComRegistros,
   lerRegistrosPublicos,
+  listarNoticiasPublicas,
   ordemMaisRecente,
   type LinhaConteudo,
 } from "../../conteudo/consulta-publica";
@@ -113,6 +114,19 @@ export async function GET(request: Request) {
     if (mostrarTodos) {
       const itens = await listarConteudoPainel(tipo, url.searchParams);
       return Response.json({ itens }, { headers: { "cache-control": "no-store" } });
+    }
+
+    // o arquivo de notícias recebe só os cartões de uma página
+    if (tipo === "noticias" && url.searchParams.has("pagina")) {
+      const pagina = Math.floor(Number(url.searchParams.get("pagina"))) || 1;
+      const resultado = await listarNoticiasPublicas({
+        pagina: Math.max(1, Math.min(100000, pagina)),
+        busca: url.searchParams.get("busca") || "",
+        ano: anoPedido || "todos",
+        apos: url.searchParams.get("apos") || "",
+      });
+      if (url.searchParams.get("anos") === "1") resultado.anos = await anosComRegistros("noticias");
+      return Response.json(resultado, { headers: { "cache-control": "no-store" } });
     }
 
     // a api pública usa a mesma leitura das páginas

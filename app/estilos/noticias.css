@@ -78,6 +78,24 @@
   gap: 18px;
 }
 
+.mais-noticias {
+  margin-top: 28px;
+  text-align: center;
+}
+
+.mais-noticias .erro-painel {
+  margin-bottom: 14px;
+}
+
+.mais-noticias button {
+  cursor: pointer;
+}
+
+.mais-noticias button[aria-disabled="true"] {
+  opacity: 0.65;
+  cursor: wait;
+}
+
 .cartao-noticia {
   min-width: 0;
   overflow: hidden;

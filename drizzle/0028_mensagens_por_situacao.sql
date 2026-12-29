@@ -1,0 +1,1 @@
+CREATE INDEX `mensagens_status_criado_em_idx` ON `mensagens` (`status`,`criado_em`);

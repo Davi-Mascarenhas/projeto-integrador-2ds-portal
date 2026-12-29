@@ -1,6 +1,7 @@
 // permite consultar as entradas apenas pela administração geral
 import { getD1 } from "../../../db";
 import { exigirAdministradorApi } from "../../lib/autorizacao";
+import { contemTexto } from "../../lib/busca";
 
 export async function GET(request: Request) {
   const { resposta } = await exigirAdministradorApi();
@@ -40,9 +41,10 @@ export async function GET(request: Request) {
     );
   }
   const busca = (parametros.get("busca") || "").trim().slice(0, 100);
-  const filtro = busca ? "WHERE e.nome LIKE ? ESCAPE '\\' OR e.cargo LIKE ? ESCAPE '\\'" : "";
-  const termo = `%${busca.replace(/[\\%_]/g, "\\$&")}%`;
-  const valores = busca ? [termo, termo] : [];
+  const { sql, valores } = busca
+    ? contemTexto(["e.nome", "e.cargo"], busca)
+    : { sql: "", valores: [] };
+  const filtro = sql && `WHERE ${sql}`;
   const [itens, contagem] = await banco.batch([
     banco
       .prepare(

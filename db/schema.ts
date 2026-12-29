@@ -115,8 +115,11 @@ export const mensagens = sqliteTable(
       .notNull()
       .default(sql`CURRENT_TIMESTAMP`),
   },
-  // cria o índice usado para filtrar pelo estado
-  (tabela) => [index("mensagens_status_idx").on(tabela.status)],
+  // cria os índices usados para filtrar pelo estado e abrir pelas mais recentes
+  (tabela) => [
+    index("mensagens_status_idx").on(tabela.status),
+    index("mensagens_status_criado_em_idx").on(tabela.status, tabela.criadoEm),
+  ],
 );
 
 // opções editáveis usadas nos filtros do mapa

@@ -10,6 +10,7 @@ import {
 import { condicaoMandatoVigente } from "./mandato";
 import { nomePublico } from "./modelo-publico";
 import { getD1 } from "../../db";
+import { contemTexto } from "../lib/busca";
 import { lerMembrosGecep, prepararMembrosGecep } from "./membros-gecep";
 import { combinarHorario, normalizarTextoBusca, normalizarTurma } from "./normalizacao";
 import { planejarChaveMataMata, quantidadeParesProximos, validarLigacaoPartida } from "./chave";
@@ -285,15 +286,9 @@ export async function listarEventos(
     2,
   );
   const publico = textoFiltro(parametros.get("publico"), 120);
-  if (publico) adicionarLike(filtros, "e.publico_destinado", publico);
+  if (publico) adicionarBusca(filtros, ["e.publico_destinado"], publico);
   const busca = textoFiltro(parametros.get("busca"), 120);
-  if (busca) {
-    filtros.sql.push(
-      "(e.titulo LIKE ? ESCAPE '\\' OR e.subtitulo LIKE ? ESCAPE '\\' OR e.descricao_curta LIKE ? ESCAPE '\\')",
-    );
-    const termo = `%${escaparLike(busca)}%`;
-    filtros.valores.push(termo, termo, termo);
-  }
+  if (busca) adicionarBusca(filtros, ["e.titulo", "e.subtitulo", "e.descricao_curta"], busca);
   const where = clausulaWhere(filtros);
   const d1 = getD1();
   const [linhas, contagem] = await d1.batch([
@@ -588,15 +583,10 @@ export async function listarRepresentantes(
       anterior ? condicaoRepresentanteAnterior() : condicaoRepresentantePublicado(),
     );
   const busca = normalizarTextoBusca(textoFiltro(parametros.get("busca"), 120));
-  if (busca && todos) {
-    filtros.sql.push(
-      "(r.nome_normalizado LIKE ? ESCAPE '\\' OR r.turma_normalizada LIKE ? ESCAPE '\\')",
-    );
-    const termo = `%${escaparLike(busca)}%`;
-    filtros.valores.push(termo, termo);
-  }
+  if (busca && todos)
+    adicionarBusca(filtros, ["r.nome_normalizado", "r.turma_normalizada"], busca);
   const turma = normalizarTurma(parametros.get("turma"));
-  if (turma) adicionarLike(filtros, "r.turma_normalizada", turma);
+  if (turma) adicionarBusca(filtros, ["r.turma_normalizada"], turma);
   if (parametros.has("turmaId"))
     adicionarIgual(filtros, "r.turma_atividade_id", idPositivo(parametros.get("turmaId"), "turma"));
   adicionarIgualSePresente(filtros, "r.turno", parametros.get("turno"), 20);
@@ -1283,13 +1273,10 @@ function filtrarPeriodo(
   filtros.valores.push(ano);
 }
 
-function adicionarLike(filtros: Filtros, coluna: string, valor: string) {
-  filtros.sql.push(`${coluna} LIKE ? ESCAPE '\\'`);
-  filtros.valores.push(`%${escaparLike(valor)}%`);
-}
-
-function escaparLike(valor: string) {
-  return valor.replace(/[\\%_]/g, (caractere) => `\\${caractere}`);
+function adicionarBusca(filtros: Filtros, colunas: string[], valor: string) {
+  const { sql, valores } = contemTexto(colunas, valor);
+  filtros.sql.push(sql);
+  filtros.valores.push(...valores);
 }
 
 function clausulaWhere(filtros: Filtros) {
@@ -1510,13 +1497,7 @@ export async function listarCampeonatos(
   adicionarIgualSePresente(filtros, "c.categoria", parametros.get("categoria"), 100);
   adicionarIgualSePresente(filtros, "c.turno", parametros.get("turno"), 20);
   const busca = textoFiltro(parametros.get("busca"), 120);
-  if (busca) {
-    filtros.sql.push(
-      "(c.nome LIKE ? ESCAPE '\\' OR c.edicao LIKE ? ESCAPE '\\' OR c.modalidade LIKE ? ESCAPE '\\')",
-    );
-    const termo = `%${escaparLike(busca)}%`;
-    filtros.valores.push(termo, termo, termo);
-  }
+  if (busca) adicionarBusca(filtros, ["c.nome", "c.edicao", "c.modalidade"], busca);
   const where = clausulaWhere(filtros);
   const d1 = getD1();
   const [linhas, contagem] = await d1.batch([
@@ -3169,15 +3150,9 @@ export async function listarReunioes(
   adicionarIgualSePresente(filtros, "r.tipo", parametros.get("tipo"), 40);
   adicionarIgualSePresente(filtros, "r.turno", parametros.get("turno"), 20);
   const nivel = textoFiltro(parametros.get("nivel") ?? parametros.get("nivelEnsino"), 120);
-  if (nivel) adicionarLike(filtros, "r.niveis_ensino", nivel);
+  if (nivel) adicionarBusca(filtros, ["r.niveis_ensino"], nivel);
   const busca = textoFiltro(parametros.get("busca"), 120);
-  if (busca) {
-    filtros.sql.push(
-      "(r.titulo LIKE ? ESCAPE '\\' OR r.descricao_curta LIKE ? ESCAPE '\\' OR r.resumo LIKE ? ESCAPE '\\')",
-    );
-    const termo = `%${escaparLike(busca)}%`;
-    filtros.valores.push(termo, termo, termo);
-  }
+  if (busca) adicionarBusca(filtros, ["r.titulo", "r.descricao_curta", "r.resumo"], busca);
   const where = clausulaWhere(filtros);
   const d1 = getD1();
   const [linhas, contagem] = await d1.batch([
