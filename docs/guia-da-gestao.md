@@ -338,11 +338,11 @@ No painel, as notícias publicadas no ano anterior continuam em **Ver notícias 
 
 A troca dos titulares depende dos próprios titulares atuais. **Se um deles sair sem participar, o painel não oferece outro caminho.** Faça isto ainda em dezembro ou enquanto todos puderem entrar:
 
-1. Peça a quem cuida do portal uma [cópia do banco e dos arquivos](recuperacao.md)
+1. Peça a quem cuida do portal uma cópia do banco e dos arquivos antes de começar as trocas
 2. Troque um titular por vez. Em **Registro de senhas**, solicite a alteração, espere as três aprovações e conclua
 3. Entregue a senha provisória ao novo titular e espere ele criar a senha pessoal. Só então comece o próximo
 4. Por último, troque a senha do acesso geral, com a aprovação dos novos titulares
-5. Passe a guarda da conta da hospedagem e das cópias, conforme [Quem faz o quê](recuperacao.md#quem-faz-o-quê)
+5. Passe a guarda da conta da hospedagem, das senhas do servidor e das cópias para a nova gestão e os responsáveis no colégio
 
 ### Contas
 

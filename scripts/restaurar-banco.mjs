@@ -64,7 +64,10 @@ async function explicarFalha(destino, erro) {
   return new Error(
     `A restauração falhou e ${destino.nome} ${sobra > 0 ? "FICOU INCOMPLETO" : "PODE TER FICADO INCOMPLETO"}.\n` +
       "Não use o portal com esse banco. Nada foi apagado, e o arquivo da cópia continua inteiro.\n" +
-      `Restaure em outro banco vazio. O passo a passo está em docs/recuperacao.md.\nMotivo: ${motivo}`,
+      (destino.remoto
+        ? "Crie outro banco vazio na hospedagem, atualize wrangler.jsonc e tente restaurar de novo (mais detalhes em docs-dev/recuperacao.md, se você tiver a pasta)."
+        : "Renomeie .wrangler/state/v3/d1 para guardar o estado atual e restaure de novo em um banco vazio (mais detalhes em docs-dev/recuperacao.md, se você tiver a pasta).") +
+      `\nMotivo: ${motivo}`,
   );
 }
 
@@ -86,7 +89,9 @@ export async function restaurarBanco(
     }
     if ((await listarObjetos(destino)).length)
       throw new Error(
-        "O banco de destino já tem dados ou tabelas. A restauração só aceita um banco vazio. Nada foi alterado. Veja docs/recuperacao.md.",
+        destino.remoto
+          ? "O banco de destino já tem dados ou tabelas. A restauração só aceita um banco vazio. Nada foi alterado. Crie um banco vazio na hospedagem, atualize wrangler.jsonc e rode de novo (mais detalhes em docs-dev/recuperacao.md, se você tiver a pasta)."
+          : "O banco de destino já tem dados ou tabelas. A restauração só aceita um banco vazio. Nada foi alterado. Pare o portal, renomeie .wrangler/state/v3/d1 para guardar o banco atual e rode de novo (mais detalhes em docs-dev/recuperacao.md, se você tiver a pasta).",
       );
     informar("Restaurando. Pode levar alguns minutos. Não feche esta janela.");
     try {
@@ -136,7 +141,11 @@ async function principal(argumentos) {
     const contagens = await restaurarBanco(texto, destino, { informar: console.log });
     const linhas = contagens.reduce((total, item) => total + item.destino, 0);
     console.log(`Restauração conferida em ${destino.nome}: ${contagens.length} tabelas e ${linhas} registros.`);
-    console.log("Confira também os arquivos enviados pelo painel. Veja docs/recuperacao.md.");
+    console.log(
+      destino.remoto
+        ? "Confira também os arquivos enviados pelo painel e, se precisar devolvê-los, envie a cópia do R2 com rclone antes de publicar (mais detalhes em docs-dev/recuperacao.md, se você tiver a pasta)."
+        : "Confira também os arquivos enviados pelo painel: se precisar restaurá-los, renomeie .wrangler/state/v3/r2 e coloque a cópia no lugar antes de abrir o portal (mais detalhes em docs-dev/recuperacao.md, se você tiver a pasta).",
+    );
   } finally {
     await destino.fechar();
   }

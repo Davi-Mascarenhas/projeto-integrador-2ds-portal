@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
@@ -631,7 +632,7 @@ test("com o banco indisponível o sitemap responde 503 e nunca um sitemap vazio"
   }
 });
 
-test("wrangler.jsonc e docs/publicacao.md mantêm homologação sem ENDERECO_PORTAL e aceitam produção ausente ou válida", async () => {
+test("wrangler.jsonc mantém homologação sem ENDERECO_PORTAL e aceita produção ausente ou válida", async () => {
   const producao = unstable_readConfig({ config: "wrangler.jsonc", env: "producao" });
   const homologacao = unstable_readConfig({ config: "wrangler.jsonc", env: "homologacao" });
   if (producao.vars.ENDERECO_PORTAL !== undefined) {
@@ -645,8 +646,14 @@ test("wrangler.jsonc e docs/publicacao.md mantêm homologação sem ENDERECO_POR
     );
   }
   assert.equal(homologacao.vars.ENDERECO_PORTAL, undefined);
+});
 
-  const guia = await readFile("docs/publicacao.md", "utf8");
+test("docs-dev/publicacao.md orienta ENDERECO_PORTAL em produção e homologação", async (t) => {
+  if (!existsSync("docs-dev/publicacao.md")) {
+    t.skip("docs-dev/ não está presente nesta cópia (pasta local fora do GitHub)");
+    return;
+  }
+  const guia = await readFile("docs-dev/publicacao.md", "utf8");
   assert.match(guia, /ENDERECO_PORTAL/);
   assert.match(guia, /env\.producao/);
   assert.match(guia, /homologação/i);

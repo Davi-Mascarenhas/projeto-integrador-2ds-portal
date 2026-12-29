@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
@@ -1140,8 +1141,12 @@ test("wrangler.jsonc ativa observability com amostragem, ocultação de query st
   }
 });
 
-test("docs/recuperacao.md documenta alertas, eventos, retenção e ações para a gestão", async () => {
-  const guia = await readFile("docs/recuperacao.md", "utf8");
+test("docs-dev/recuperacao.md documenta alertas, eventos, retenção e ações para a gestão", async (t) => {
+  if (!existsSync("docs-dev/recuperacao.md")) {
+    t.skip("docs-dev/ não está presente nesta cópia (pasta local fora do GitHub)");
+    return;
+  }
+  const guia = await readFile("docs-dev/recuperacao.md", "utf8");
   for (const termo of [
     "login_recusado",
     "limite_atingido",
@@ -1152,6 +1157,6 @@ test("docs/recuperacao.md documenta alertas, eventos, retenção e ações para 
     "invocation_logs",
     "amostragem",
   ]) {
-    assert.match(guia, new RegExp(termo, "i"), `docs/recuperacao.md deve explicar ${termo}`);
+    assert.match(guia, new RegExp(termo, "i"), `docs-dev/recuperacao.md deve explicar ${termo}`);
   }
 });

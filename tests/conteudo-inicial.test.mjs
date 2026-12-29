@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { mkdtemp, readdir, readFile, rm, mkdir, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -268,11 +269,15 @@ test("/documentos substitui texto provisório de atas por aviso verdadeiro com l
   assert.match(html, /href="\/eventos\/reunioes"/);
 });
 
-test("docs/conteudo-inicial.md lista todo o conteúdo inicial e docs/publicacao.md aponta para ele", async () => {
-  const guia = await readFile("docs/conteudo-inicial.md", "utf8");
+test("docs-dev/conteudo-inicial.md lista todo o conteúdo inicial e docs-dev/publicacao.md aponta para ele", async (t) => {
+  if (!existsSync("docs-dev/conteudo-inicial.md") || !existsSync("docs-dev/publicacao.md")) {
+    t.skip("docs-dev/ não está presente nesta cópia (pasta local fora do GitHub)");
+    return;
+  }
+  const guia = await readFile("docs-dev/conteudo-inicial.md", "utf8");
 
   assert.match(guia, /Aprovado por \/ data/);
-  assert.match(guia, /docs\/licencas\.md|\.\/licencas\.md/);
+  assert.match(guia, /\.\.\/docs\/licencas\.md/);
   assert.match(guia, /arquivar/i);
   assert.match(guia, /2026/);
   assert.match(guia, /2027/);
@@ -294,7 +299,7 @@ test("docs/conteudo-inicial.md lista todo o conteúdo inicial e docs/publicacao.
     assert.ok(guia.includes(canal.link), `faltou link do canal: ${canal.link}`);
   }
 
-  const publicacao = await readFile("docs/publicacao.md", "utf8");
+  const publicacao = await readFile("docs-dev/publicacao.md", "utf8");
   const secao1 = publicacao.match(/## 1\.[\s\S]*?(?=\n## 2\.)/)?.[0] ?? "";
   assert.match(secao1, /conteudo-inicial\.md/);
 });

@@ -79,6 +79,14 @@ npm run dev
 
 6. Abra o endereço mostrado no terminal, normalmente `http://127.0.0.1:5173`. O painel fica em `/painel`. Marque **Acesso geral** para entrar com o login e a senha que você definiu
 
+Para testar também em outros aparelhos da mesma rede (como um celular), inicie o servidor aberto para a rede local:
+
+```bash
+npm run dev -- --host 0.0.0.0
+```
+
+Abra o endereço `Network` mostrado no terminal (por exemplo, `http://192.168.x.x:5173`). Use essa opção apenas em redes confiáveis; no modo padrão (`npm run dev`), o servidor responde só neste computador.
+
 O portal cria as tabelas e os dados iniciais no primeiro acesso. O banco e os arquivos locais ficam em `.wrangler/state`; preserve essa pasta para não perder os cadastros. `ADMIN_PASSWORD` só cria a primeira senha: depois, as senhas são trocadas no painel.
 
 > O repositório é público. Nunca envie `.dev.vars`, `.wrangler`, cópias do banco ou dados de estudantes.
@@ -87,7 +95,8 @@ O portal cria as tabelas e os dados iniciais no primeiro acesso. O banco e os ar
 
 | Comando | Para que serve |
 |---|---|
-| `npm run dev` | Abre o portal para desenvolvimento |
+| `npm run dev` | Abre o portal para desenvolvimento (somente neste computador) |
+| `npm run dev -- --host 0.0.0.0` | Abre o portal para desenvolvimento acessível pela rede local |
 | `npm run build` | Compila o portal |
 | `npm run start` | Abre a versão compilada em `http://127.0.0.1:3000` |
 | `npm run lint` | Confere o estilo e os erros comuns do código |
@@ -98,7 +107,7 @@ O portal cria as tabelas e os dados iniciais no primeiro acesso. O banco e os ar
 | `npm run db:migrate:local` | Guarda uma cópia e aplica as migrações no banco local |
 | `npm run deploy:verificar` | Simula a publicação sem enviar nada |
 
-Os comandos para restaurar o banco, criar migrações e publicar estão nos guias do fim desta página.
+O passo a passo de restauração, criação de migrações e publicação fica guardado com quem mantém o portal.
 
 ## Estrutura de pastas
 
@@ -111,7 +120,7 @@ Os comandos para restaurar o banco, criar migrações e publicar estão nos guia
 | `scripts/` | Comandos de cópia, restauração, migração e testes |
 | `tests/` | Testes automáticos e testes de tela |
 | `public/` | Imagens e ícones do site |
-| `docs/` | Guias do projeto |
+| `docs/` | Guia da gestão, imagens e licenças |
 
 ## Testes
 
@@ -128,15 +137,11 @@ Antes do primeiro teste de tela, instale o navegador com `npx playwright install
 
 ## Publicação
 
-O portal foi preparado para a Cloudflare, com um ambiente de homologação e outro de produção. A publicação depende da conta do colégio, do plano pago, do domínio e das autorizações de imagem, e o funcionamento na hospedagem ainda precisa ser conferido. O passo a passo está em [docs/publicacao.md](docs/publicacao.md).
+O portal foi preparado para a Cloudflare, com ambientes de homologação e produção. A publicação depende da conta do colégio, do plano pago, do domínio e das autorizações de imagem, e o passo a passo completo fica guardado com quem mantém o portal.
 
 ## Guias
 
 - [Guia da gestão](docs/guia-da-gestao.md): como usar o painel e o que conferir em janeiro
-- [Arquitetura](docs/arquitetura.md): como o código e o banco se organizam e como criar uma migração
-- [Publicação](docs/publicacao.md): da conta na Cloudflare à conferência do site
-- [Cópia e recuperação](docs/recuperacao.md): cópias, restauração, registros e alertas
-- [Conteúdo inicial](docs/conteudo-inicial.md): o que a gestão precisa aprovar antes da abertura
 - [Licenças e imagens](docs/licencas.md): dependências, mídias e autorizações pendentes
 
 ## Origem e licença

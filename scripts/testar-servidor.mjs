@@ -119,12 +119,15 @@ async function testarProtecaoFsLocal() {
     await writeFile(join(pasta, ".wrangler/teste-privado.txt"), "privado-wrangler\n");
     await mkdir(join(pasta, "copias"), { recursive: true });
     await writeFile(join(pasta, "copias/teste-copia.sql"), "SELECT 1;\n");
+    await mkdir(join(pasta, "docs-dev"), { recursive: true });
+    await writeFile(join(pasta, "docs-dev/teste-interno.md"), "privado-docs-dev\n");
     await writeFile(arquivoExterno, "segredo-externo\n");
 
     const caminhos = [
       join(pasta, ".dev.vars"),
       join(pasta, ".wrangler/teste-privado.txt"),
       join(pasta, "copias/teste-copia.sql"),
+      join(pasta, "docs-dev/teste-interno.md"),
       arquivoExterno,
     ];
     for (const caminho of caminhos) {
@@ -132,7 +135,10 @@ async function testarProtecaoFsLocal() {
       const resposta = await fetch(`${endereco}${urlFs}`);
       const corpo = await resposta.text();
       assert.equal(resposta.status, 403, `${urlFs} deveria responder 403`);
-      assert.doesNotMatch(corpo, new RegExp(`${senhaTeste}|privado-wrangler|SELECT 1|segredo-externo`));
+      assert.doesNotMatch(
+        corpo,
+        new RegExp(`${senhaTeste}|privado-wrangler|SELECT 1|privado-docs-dev|segredo-externo`),
+      );
     }
   } finally {
     await rm(pastaExterna, { recursive: true, force: true });

@@ -57,6 +57,7 @@ export default defineConfig(async ({ mode }) => {
           "**/.git/**",
           "**/.wrangler/**",
           "**/copias/**",
+          "**/docs-dev/**",
           "**/*.sqlite*",
         ],
       },

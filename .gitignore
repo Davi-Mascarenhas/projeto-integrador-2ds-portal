@@ -14,6 +14,9 @@ next-env.d.ts
 # cópias do banco com contas e mensagens
 /copias/
 
+# guias internos de manutenção e publicação
+/docs-dev/
+
 # configurações privadas e modelo sem dados sensíveis
 .env*
 .dev.vars*

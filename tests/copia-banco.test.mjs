@@ -337,7 +337,11 @@ async function copiaMigrada(alterar = "") {
 test("uma queda no meio avisa se o banco ficou incompleto e não apaga nada", async () => {
   const copia = await copiaMigrada();
   for (const [opcoes, padrao, sobra] of [
-    [{ falharEm: 60 }, /FICOU INCOMPLETO[\s\S]*Não use[\s\S]*docs\/recuperacao\.md[\s\S]*queda simulada/, true],
+    [
+      { falharEm: 60 },
+      /FICOU INCOMPLETO[\s\S]*Não use[\s\S]*Renomeie[\s\S]*docs-dev\/recuperacao\.md[\s\S]*queda simulada/,
+      true,
+    ],
     [{ falharEm: 60, atomico: true }, /Nada foi gravado[\s\S]*queda simulada/, false],
   ]) {
     const sqlite = new DatabaseSync(":memory:");

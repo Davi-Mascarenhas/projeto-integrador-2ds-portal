@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { existsSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import test from "node:test";
 import yaml from "js-yaml";
@@ -323,11 +324,15 @@ test("lista de licenças é gerada a partir do lock sem diferença", async () =>
   assert.ok(atual.includes("@esbuild-kit/core-utils"));
 });
 
-test("guia de publicação cobre HTTPS, homologação, medições, recuperacao e pendências do colégio", async () => {
-  const guia = await readFile("docs/publicacao.md", "utf8");
+test("guia de publicação cobre HTTPS, homologação, medições, recuperacao e pendências do colégio", async (t) => {
+  if (!existsSync("docs-dev/publicacao.md")) {
+    t.skip("docs-dev/ não está presente nesta cópia (pasta local fora do GitHub)");
+    return;
+  }
+  const guia = await readFile("docs-dev/publicacao.md", "utf8");
   assert.ok(guia.includes("Always Use HTTPS"));
   assert.match(guia, /http:\/\//);
-  assert.ok(guia.includes("docs/recuperacao.md"));
+  assert.ok(guia.includes("docs-dev/recuperacao.md"));
   assert.ok(guia.includes("app/conteudo/privacidade.ts"));
   assert.ok(guia.includes("homologacao"));
   assert.ok(guia.includes("workers_dev"));

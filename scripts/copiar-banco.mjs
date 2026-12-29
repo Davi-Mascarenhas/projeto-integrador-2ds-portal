@@ -107,7 +107,11 @@ async function principal(argumentos) {
     const arquivo = await salvarCopia(nome, texto);
     console.log(`Cópia conferida e salva em: ${arquivo}`);
     console.log("Ela contém contas e mensagens. Guarde em local protegido e não envie ao GitHub.");
-    console.log("Os arquivos enviados pelo painel não fazem parte desta cópia. Veja docs/recuperacao.md.");
+    console.log(
+      origem.remoto
+        ? "Os arquivos enviados pelo painel não fazem parte desta cópia. Copie também o espaço R2 com rclone para o mesmo local protegido (mais detalhes em docs-dev/recuperacao.md, se você tiver a pasta)."
+        : "Os arquivos enviados pelo painel não fazem parte desta cópia. Com o portal parado, copie também a pasta .wrangler/state/v3/r2 para o mesmo local protegido (mais detalhes em docs-dev/recuperacao.md, se você tiver a pasta).",
+    );
   } finally {
     await origem.fechar();
   }

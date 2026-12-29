@@ -153,6 +153,7 @@ test("servidor local do Vite permite só pastas do projeto e recusa arquivos sen
     path.join(raiz, ".dev.vars"),
     path.join(raiz, ".wrangler/state/v3/d1/miniflare-D1DatabaseObject/db.sqlite"),
     path.join(raiz, "copias/backup.sql"),
+    path.join(raiz, "docs-dev/publicacao.md"),
     path.join(raiz, "package.json"),
     arquivoExterno,
   ]) {

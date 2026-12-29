@@ -169,7 +169,7 @@ function orientarGatilhos(erros) {
   return [
     ...(diferente
       ? [
-          "O portal não troca sozinho um gatilho diferente. Guarde uma cópia do banco, compare a definição com a do projeto e só então retire o gatilho. O passo a passo está em docs/recuperacao.md.",
+          "O portal não troca sozinho um gatilho diferente. Guarde uma cópia com npm run db:copiar, compare a definição no banco (sqlite_master) com drizzle/*.sql e, se a regra do projeto for a certa, retire o gatilho com DROP TRIGGER, abra o portal local uma vez e rode npm run db:migrate:local de novo (mais detalhes em docs-dev/recuperacao.md, se você tiver a pasta).",
         ]
       : []),
     ...(erros.some((erro) => /^Gatilho (ausente|antigo)/.test(erro))
@@ -214,7 +214,7 @@ const dadosPendentes = [
     rascunhos: true,
     consulta: (foiPublicado) => `SELECT 1 ${eventoSemCopia} AND NOT (${foiPublicado})`,
     aviso:
-      "Há rascunho de evento antigo que não está na área de eventos, e o banco não mostra se ele foi excluído ou se a migração 0004 não terminou. Se a gestão excluiu o rascunho, rode npm run db:migrate:local -- --manter-exclusoes. Se ninguém excluiu, veja em docs/recuperacao.md como trazer o rascunho de volta.",
+      "Há rascunho de evento antigo que não está na área de eventos, e o banco não mostra se ele foi excluído ou se a migração 0004 não terminou. Se a gestão excluiu o rascunho, rode npm run db:migrate:local -- --manter-exclusoes. Se ninguém excluiu, abra o portal local uma vez com npm run dev para copiar o rascunho, pare e rode npm run db:migrate:local de novo (mais detalhes em docs-dev/recuperacao.md, se você tiver a pasta).",
   },
   {
     migracao: "0007_amusing_toad_men.sql",

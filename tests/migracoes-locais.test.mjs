@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFile } from "node:child_process";
+import { existsSync } from "node:fs";
 import { cp, mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -1005,7 +1006,7 @@ test("o migrador orienta de um jeito o gatilho que falta e de outro o que está 
     alterar("conteudos_json_update");
     const diferente = recusa();
     assert.match(diferente, /Gatilho diferente: conteudos_json_update/);
-    assert.match(diferente, /cópia[^]*compare[^]*retire[^]*docs\/recuperacao\.md/i);
+    assert.match(diferente, /cópia[^]*compare[^]*retire[^]*DROP TRIGGER[^]*docs-dev\/recuperacao\.md/i);
     assert.match(diferente, /não troca/);
     // a prévia não troca uma regra desconhecida em silêncio
     await bancoDaPrevia(banco);
@@ -1023,7 +1024,14 @@ test("o migrador orienta de um jeito o gatilho que falta e de outro o que está 
   } finally {
     banco.close();
   }
-  const guia = await readFile("docs/recuperacao.md", "utf8");
+});
+
+test("docs-dev/recuperacao.md orienta sobre gatilho diferente e rascunho de evento", async (t) => {
+  if (!existsSync("docs-dev/recuperacao.md")) {
+    t.skip("docs-dev/ não está presente nesta cópia (pasta local fora do GitHub)");
+    return;
+  }
+  const guia = await readFile("docs-dev/recuperacao.md", "utf8");
   assert.match(guia, /DROP TRIGGER/);
   assert.match(guia, /--manter-exclusoes/);
 });
