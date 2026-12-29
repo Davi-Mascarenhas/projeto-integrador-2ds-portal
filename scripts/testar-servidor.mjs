@@ -321,27 +321,64 @@ async function testarLimitesNavegador(cookieAdministrador, senha) {
   assert.ok(!bloqueioLogin.headers.getSetCookie().some((item) => item.startsWith("gecep_sessao=")));
 }
 
+// devolve as últimas linhas úteis do registro sem expor senhas ou segredos
+function resumirRegistro(texto) {
+  const limpas = texto
+    .replace(/\r/g, "")
+    .split("\n")
+    .map((linha) => linha.trimEnd())
+    .filter(Boolean)
+    .slice(-12)
+    .map((linha) =>
+      linha
+        .replace(
+          /\b(ADMIN_PASSWORD|SESSION_SECRET|gecep_sessao|cookie|authorization)\s*[:=]\s*[^\s;]+/gi,
+          "$1=[oculto]",
+        )
+        .replaceAll(senhaTeste, "[oculto]"),
+    );
+  return limpas.length ? limpas.join("\n") : "(sem saída do servidor)";
+}
+
 // espera o servidor responder
 async function esperarServidor() {
-  // tenta acessar o servidor por um tempo limitado
-  for (let tentativa = 0; tentativa < 80; tentativa += 1) {
-    // encerra quando o processo já falhou
-    if (servidor.exitCode !== null) throw new Error("O servidor foi encerrado antes de iniciar.");
+  const prazoFinal = Date.now() + 60_000;
+  let ultimoMotivo = "o endereço local ainda não apareceu";
+  // tenta acessar o servidor dentro do prazo total sem atrasar máquinas rápidas
+  while (Date.now() < prazoFinal) {
+    // encerra imediatamente quando o processo já falhou
+    if (servidor.exitCode !== null) {
+      throw new Error(
+        `O servidor foi encerrado antes de iniciar (código ${servidor.exitCode}).\nÚltimas linhas do registro:\n${resumirRegistro(registro)}`,
+      );
+    }
+    // espera a porta do nosso processo para nunca usar outro site que já esteja aberto
+    if (!registro.includes("Local:")) {
+      await new Promise((resolver) => setTimeout(resolver, 250));
+      continue;
+    }
+    const restante = prazoFinal - Date.now();
+    if (restante <= 0) break;
     try {
-      // espera a porta do nosso processo para nunca usar outro site que já esteja aberto
-      if (!registro.includes("Local:")) {
-        await new Promise((resolver) => setTimeout(resolver, 250));
-        continue;
-      }
-      const resposta = await fetch(`${endereco}/`, { signal: AbortSignal.timeout(600) });
+      const resposta = await fetch(`${endereco}/`, {
+        signal: AbortSignal.timeout(Math.min(10_000, restante)),
+      });
       if (resposta.ok) return;
-    } catch {
-      // aguarda a próxima tentativa
+      ultimoMotivo = `HTTP ${resposta.status}`;
+    } catch (erro) {
+      ultimoMotivo = erro instanceof Error ? erro.message : String(erro);
+    }
+    if (servidor.exitCode !== null) {
+      throw new Error(
+        `O servidor foi encerrado antes de iniciar (código ${servidor.exitCode}).\nÚltimas linhas do registro:\n${resumirRegistro(registro)}`,
+      );
     }
     // cria um pequeno intervalo entre tentativas
     await new Promise((resolver) => setTimeout(resolver, 250));
   }
-  throw new Error("O servidor local não respondeu dentro do tempo esperado.");
+  throw new Error(
+    `O servidor local não respondeu dentro do tempo esperado (${ultimoMotivo}).\nÚltimas linhas do registro:\n${resumirRegistro(registro)}`,
+  );
 }
 
 // encerra o servidor iniciado pelo teste
