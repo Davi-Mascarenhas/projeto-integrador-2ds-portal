@@ -16,10 +16,6 @@ export const informacoesSite = {
   endereco: "Av. João Gualberto, 250 - Alto da Glória - Curitiba - PR",
   instagram: "https://www.instagram.com/gecep_oficial/",
   usuarioInstagram: "@gecep_oficial",
-  email: "",
-  horarioAtendimento: "A publicar",
-  nomeGestao: "Gestão atual - nome a publicar",
-  periodoGestao: "Período a publicar",
 };
 
 // reúne os canais que podem ser alterados pelo painel
@@ -47,42 +43,45 @@ export const canaisIniciais: CanalContato[] = [
   },
 ];
 
-// pessoas de exemplo: troque pelos integrantes reais
-export const membrosIniciais: MembroGecep[] = [
-  {
-    ano: 2026,
-    nome: "Nome a inserir",
-    cargo: "Presidência",
-    diretoria: "Coordenação geral",
-    turma: "Turma a inserir",
-    biografia: "Adicione uma apresentação curta desta pessoa e de suas responsabilidades.",
-    fotoUrl: "",
-    contato: "",
-    publicado: false,
-  },
-  {
-    ano: 2026,
-    nome: "Nome a inserir",
-    cargo: "Vice-presidência",
-    diretoria: "Coordenação geral",
-    turma: "Turma a inserir",
-    biografia: "Adicione uma apresentação curta desta pessoa e de suas responsabilidades.",
-    fotoUrl: "",
-    contato: "",
-    publicado: false,
-  },
-  {
-    ano: 2026,
-    nome: "Nome a inserir",
-    cargo: "Tesouraria",
-    diretoria: "Finanças e transparência",
-    turma: "Turma a inserir",
-    biografia: "Responsável por organizar registros, comprovantes e prestações de contas.",
-    fotoUrl: "",
-    contato: "",
-    publicado: false,
-  },
-];
+// pessoas de exemplo usadas só em desenvolvimento
+export const membrosIniciais: MembroGecep[] =
+  process.env.GECEP_PACOTE_PRODUCAO === "1"
+    ? []
+    : [
+        {
+          ano: 2026,
+          nome: "Nome a inserir",
+          cargo: "Presidência",
+          diretoria: "Coordenação geral",
+          turma: "Turma a inserir",
+          biografia: "Adicione uma apresentação curta desta pessoa e de suas responsabilidades.",
+          fotoUrl: "",
+          contato: "",
+          publicado: false,
+        },
+        {
+          ano: 2026,
+          nome: "Nome a inserir",
+          cargo: "Vice-presidência",
+          diretoria: "Coordenação geral",
+          turma: "Turma a inserir",
+          biografia: "Adicione uma apresentação curta desta pessoa e de suas responsabilidades.",
+          fotoUrl: "",
+          contato: "",
+          publicado: false,
+        },
+        {
+          ano: 2026,
+          nome: "Nome a inserir",
+          cargo: "Tesouraria",
+          diretoria: "Finanças e transparência",
+          turma: "Turma a inserir",
+          biografia: "Responsável por organizar registros, comprovantes e prestações de contas.",
+          fotoUrl: "",
+          contato: "",
+          publicado: false,
+        },
+      ];
 
 // a agenda começa vazia: eventos oficiais são cadastrados pela gestão no banco
 export const eventosIniciais: EventoGecep[] = [];
@@ -267,54 +266,57 @@ export const documentosIniciais: DocumentoGecep[] = [
   },
 ];
 
-// valores fictícios até a gestão publicar os registros reais
-export const movimentosIniciais: MovimentoGecep[] = [
-  {
-    data: "2026-07-16",
-    tipo: "saida",
-    descricao: "Apoio a uma atividade estudantil",
-    categoria: "Projetos",
-    valor: 300,
-    comprovanteUrl: "",
-    publicado: true,
-  },
-  {
-    data: "2026-07-15",
-    tipo: "entrada",
-    descricao: "Doação destinada a projeto",
-    categoria: "Doações",
-    valor: 1000,
-    comprovanteUrl: "",
-    publicado: true,
-  },
-  {
-    data: "2026-07-10",
-    tipo: "saida",
-    descricao: "Materiais para evento",
-    categoria: "Eventos",
-    valor: 519.45,
-    comprovanteUrl: "",
-    publicado: true,
-  },
-  {
-    data: "2026-07-08",
-    tipo: "saida",
-    descricao: "Materiais gráficos",
-    categoria: "Comunicação",
-    valor: 145.9,
-    comprovanteUrl: "",
-    publicado: true,
-  },
-  {
-    data: "2026-07-03",
-    tipo: "entrada",
-    descricao: "Arrecadação de campanha estudantil",
-    categoria: "Campanhas",
-    valor: 850,
-    comprovanteUrl: "",
-    publicado: true,
-  },
-];
+// valores fictícios usados só em desenvolvimento
+export const movimentosIniciais: MovimentoGecep[] =
+  process.env.GECEP_PACOTE_PRODUCAO === "1"
+    ? []
+    : [
+        {
+          data: "2026-07-16",
+          tipo: "saida",
+          descricao: "Apoio a uma atividade estudantil",
+          categoria: "Projetos",
+          valor: 300,
+          comprovanteUrl: "",
+          publicado: true,
+        },
+        {
+          data: "2026-07-15",
+          tipo: "entrada",
+          descricao: "Doação destinada a projeto",
+          categoria: "Doações",
+          valor: 1000,
+          comprovanteUrl: "",
+          publicado: true,
+        },
+        {
+          data: "2026-07-10",
+          tipo: "saida",
+          descricao: "Materiais para evento",
+          categoria: "Eventos",
+          valor: 519.45,
+          comprovanteUrl: "",
+          publicado: true,
+        },
+        {
+          data: "2026-07-08",
+          tipo: "saida",
+          descricao: "Materiais gráficos",
+          categoria: "Comunicação",
+          valor: 145.9,
+          comprovanteUrl: "",
+          publicado: true,
+        },
+        {
+          data: "2026-07-03",
+          tipo: "entrada",
+          descricao: "Arrecadação de campanha estudantil",
+          categoria: "Campanhas",
+          valor: 850,
+          comprovanteUrl: "",
+          publicado: true,
+        },
+      ];
 
 // tudo que será colocado no banco na primeira execução
 export const dadosIniciais = {

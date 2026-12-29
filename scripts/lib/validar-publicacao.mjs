@@ -5,6 +5,15 @@ import { join } from "node:path";
 const formatoUuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
 const uuidNulo = /^00000000-0000-[04]000-[08]000-000000000000$/;
 const segredosObrigatorios = ["ADMIN_LOGIN", "ADMIN_PASSWORD", "SESSION_SECRET"];
+const exemplosDesenvolvimento = [
+  "Nome a inserir",
+  "Turma a inserir",
+  "Apoio a uma atividade estudantil",
+  "Doação destinada a projeto",
+  "Materiais para evento",
+  "Materiais gráficos",
+  "Arrecadação de campanha estudantil",
+];
 
 function conferirRotasHttps(config, nomeAmbiente) {
   const rotas = Array.isArray(config.routes) ? config.routes : config.route ? [config.route] : [];
@@ -124,6 +133,18 @@ export async function conferirPacote(pasta, simulacao) {
   const caminho = join(pasta, "server", "wrangler.json");
   const config = JSON.parse(await readFile(caminho, "utf8"));
   conferirProducao(config, simulacao);
+
+  // garante que nenhum exemplo de desenvolvimento entrou no pacote de produção
+  for (const arquivo of arquivos) {
+    if (!/\.(m?js|cjs)$/i.test(arquivo)) continue;
+    const texto = await readFile(join(pasta, arquivo), "utf8");
+    const encontrado = exemplosDesenvolvimento.find((trecho) => texto.includes(trecho));
+    if (encontrado) {
+      throw new Error(
+        `A compilação de produção contém dado fictício de desenvolvimento (${encontrado}) em ${arquivo}.`,
+      );
+    }
+  }
 
   const caminhoWrangler = join(pasta, "..", "wrangler.jsonc");
   if (existsSync(caminhoWrangler)) {

@@ -6,11 +6,12 @@ Este guia foi escrito para quem nunca publicou o Portal do GECEP na Cloudflare. 
 
 ## 1. O que o colégio precisa definir antes de abrir ao público
 
-Antes de divulgar o portal, a gestão e a direção do colégio precisam decidir três pontos:
+Antes de divulgar o portal, a gestão e a direção do colégio precisam decidir quatro pontos:
 
 1. **Responsável pelos dados e canal de contato (página de privacidade):** preencher `responsavel` e `contato` no arquivo `app/conteudo/privacidade.ts`. Enquanto esses dois campos ficarem vazios, a página `/privacidade` orienta o visitante a procurar a gestão presencialmente.
 2. **Domínio oficial do portal:** definir qual endereço será usado pelo colégio (por exemplo, um subdomínio institucional) e apontá-lo para a conta da Cloudflare. Depois de configurado o domínio na conta, adicione o domínio personalizado (**Custom Domain**) ou as rotas em `env.producao` no `wrangler.jsonc` (ou pelo painel da Cloudflare em **Workers & Pages → portal-gecep → Settings → Domains & Routes**).
 3. **Autorização de uso de imagens e marcas:** conferir a tabela de pendências em [docs/licencas.md](./licencas.md) (brasão do CEP, logo do GECEP e fotos das notícias iniciais) e aprovar ou substituir os arquivos antes da abertura.
+4. **Aprovação do conteúdo inicial:** revisar e aprovar as notícias, os projetos, os documentos e os canais carregados na primeira instalação usando o guia [docs/conteudo-inicial.md](./conteudo-inicial.md), arquivando ou ajustando pelo painel o que a gestão não quiser manter no ar.
 
 ## 2. Preparar o computador e conferir o código
 

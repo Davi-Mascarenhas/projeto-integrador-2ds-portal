@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import CabecalhoPagina from "../componentes/CabecalhoPagina";
 import GradeDocumentos from "../componentes/GradeDocumentos";
 import { lerDocumentosIniciais } from "../conteudo/consulta-publica";
@@ -45,15 +46,22 @@ export default async function PaginaDocumentos() {
             <span className="rotulo-secao">ATAS E DECISÕES</span>
             <h2>Histórico das reuniões</h2>
             <p>
-              Esta área permitirá consultar atas por data, tipo de reunião, pauta e gestão
-              responsável.
+              As atas, os resumos, as decisões e as presenças ficam publicados na página de
+              reuniões, com filtros por ano, mês, tipo e situação.
             </p>
           </div>
           <div className="caixa-vazia caixa-vazia-clara">
             <span>ATA</span>
             <div>
-              <strong>Nenhuma ata adicionada nesta versão</strong>
-              <p>Os documentos poderão ser publicados individualmente, sem apagar o histórico.</p>
+              <strong>Atas publicadas na área de reuniões</strong>
+              <p>
+                Os registros e arquivos de cada encontro ficam disponíveis em Reuniões e atas.
+              </p>
+              <p>
+                <Link className="link-seta" href="/eventos/reunioes">
+                  Ver reuniões e atas ›
+                </Link>
+              </p>
             </div>
           </div>
         </div>
