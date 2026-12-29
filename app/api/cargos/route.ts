@@ -8,7 +8,11 @@ import {
   type RecursoPainel,
 } from "../../lib/cargos";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
-import { obterPermissoesCargo } from "../../lib/permissoes-cargos";
+import {
+  obterPermissoesCargo,
+  permissoesEfetivas,
+  type PermissoesSalvas,
+} from "../../lib/permissoes-cargos";
 import { confirmarSenhaDoAcesso } from "../../lib/senhas-painel";
 import { lerObjetoJson, ErroJsonInvalido } from "../../lib/corpo-json";
 import {
@@ -22,19 +26,17 @@ const cabecalhos = { "cache-control": "private, no-store" };
 export async function GET() {
   const { resposta } = await exigirAdministradorApi();
   if (resposta) return resposta;
-  const personalizados = new Set(
-    (
-      await getD1().prepare("SELECT cargo FROM permissoes_cargos").all<{ cargo: string }>()
-    ).results.map((item) => item.cargo),
-  );
-  const itens = await Promise.all(
-    cargosPainel.map(async (cargo) => ({
-      ...cargo,
-      ...(await obterPermissoesCargo(cargo.chave)),
-      personalizado: personalizados.has(cargo.chave),
-      protegido: cargosProtegidos.includes(cargo.chave),
-    })),
-  );
+  // uma só leitura traz os acessos salvos de todos os cargos
+  const { results } = await getD1()
+    .prepare("SELECT cargo, editar_json, consultar_json FROM permissoes_cargos")
+    .all<PermissoesSalvas>();
+  const salvas = new Map(results.map((linha) => [linha.cargo, linha]));
+  const itens = cargosPainel.map((cargo) => ({
+    ...cargo,
+    ...permissoesEfetivas(cargo.chave, salvas.get(cargo.chave)),
+    personalizado: salvas.has(cargo.chave),
+    protegido: cargosProtegidos.includes(cargo.chave),
+  }));
   return Response.json({ itens, menus: menusGerenciaveis }, { headers: cabecalhos });
 }
 

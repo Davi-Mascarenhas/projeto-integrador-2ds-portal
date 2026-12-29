@@ -1,17 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import type { CentralEventos } from "../eventos/tipos";
+import type { EventoResumo } from "../eventos/banco";
 import { formatarData } from "../eventos/modelo-publico";
+import type { LeituraInicial } from "../eventos/pagina-publica";
 import { useConsultaPublica } from "../eventos/useConsultaPublica";
 
 // mostra os próximos eventos na tela inicial
-export default function AgendaInicio() {
-  // busca somente registros publicados na nova central
-  const { dados, carregando, erro, recarregar } =
-    useConsultaPublica<CentralEventos>("/api/eventos?central=1");
-  // separa os três primeiros eventos
-  const eventos = dados?.proximosEventos.slice(0, 3) ?? [];
+export default function AgendaInicio({ iniciais }: { iniciais: LeituraInicial<EventoResumo[]> }) {
+  // os três eventos vêm com a página e a consulta fica para tentar de novo ou voltar
+  const { dados, carregando, erro, recarregar } = useConsultaPublica<{ itens: EventoResumo[] }>(
+    "/api/eventos?situacao=proximo&limite=3",
+    true,
+    iniciais.dados && { itens: iniciais.dados },
+    iniciais.marca,
+  );
+  const eventos = dados?.itens ?? [];
 
   return (
     <section className="secao-agenda-inicial">

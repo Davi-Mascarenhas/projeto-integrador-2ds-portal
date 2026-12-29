@@ -4,13 +4,14 @@ import { notFound } from "next/navigation";
 import { DetalheInterclasse } from "../../../componentes/InterclassesPublicos";
 import { metadadosDetalhe, metadadosNaoEncontrado } from "../../../lib/endereco-portal";
 import { obterCampeonato } from "../../banco";
-import { carregarPublicacao } from "../../pagina-publica";
+import type { DetalheCampeonato } from "../../tipos";
+import { carregarPublicacao, marcarLeitura } from "../../pagina-publica";
 
 export const dynamic = "force-dynamic";
 
 // evita repetir a busca entre o título da aba e o corpo da página
 const buscarCampeonato = cache((campeonato: string) =>
-  carregarPublicacao(() => obterCampeonato(campeonato)),
+  carregarPublicacao(() => obterCampeonato(campeonato) as Promise<DetalheCampeonato>),
 );
 
 export async function generateMetadata({
@@ -44,6 +45,13 @@ export default async function PaginaInterclasse({
   searchParams: Promise<Busca>;
 }) {
   const { campeonato } = await params;
-  if (!(await buscarCampeonato(campeonato))) notFound();
-  return <DetalheInterclasse slug={campeonato} guiaInicial={primeiro((await searchParams).guia)} />;
+  const detalhe = await buscarCampeonato(campeonato);
+  if (!detalhe) notFound();
+  return (
+    <DetalheInterclasse
+      slug={campeonato}
+      guiaInicial={primeiro((await searchParams).guia)}
+      iniciais={marcarLeitura(detalhe)}
+    />
+  );
 }

@@ -4,7 +4,13 @@ import type { Metadata } from "next";
 import Link from "next/link";
 import AgendaInicio from "./componentes/AgendaInicio";
 import NoticiasInicio from "./componentes/NoticiasInicio";
-import { lerDestaquesIniciais, lerUltimoAno } from "./conteudo/consulta-publica";
+import {
+  lerDestaquesIniciais,
+  lerSemInterromper,
+  lerUltimoAno,
+} from "./conteudo/consulta-publica";
+import { listarProximosEventos } from "./eventos/banco";
+import { carregarPublicacao, marcarLeitura } from "./eventos/pagina-publica";
 
 // define os dados da tela inicial
 export const metadata: Metadata = {
@@ -86,7 +92,10 @@ export const dynamic = "force-dynamic";
 
 // monta a tela inicial
 export default async function Home() {
-  const noticias = await lerDestaquesIniciais();
+  const [noticias, eventos] = await Promise.all([
+    lerDestaquesIniciais(),
+    lerSemInterromper(() => carregarPublicacao(() => listarProximosEventos())),
+  ]);
   const ultimoAno = await lerUltimoAno({ noticias });
 
   return (
@@ -195,7 +204,7 @@ export default async function Home() {
       <NoticiasInicio iniciais={noticias} ultimoAno={ultimoAno} />
 
       {/* agenda resumida */}
-      <AgendaInicio />
+      <AgendaInicio iniciais={marcarLeitura(eventos)} />
 
       {/* convite final */}
       <section className="limite convite-participacao">

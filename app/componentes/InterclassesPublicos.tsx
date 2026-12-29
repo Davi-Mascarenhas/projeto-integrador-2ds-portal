@@ -25,6 +25,8 @@ import {
   textoParticipante,
   urlPublica,
 } from "../eventos/modelo-publico";
+import type { LeituraInicial } from "../eventos/pagina-publica";
+import type { DetalheCampeonato } from "../eventos/tipos";
 import { useConsultaPublica } from "../eventos/useConsultaPublica";
 import ChaveInterativa from "./ChaveInterativa";
 import { identificadorLocal } from "./identificador-local";
@@ -958,7 +960,16 @@ function TabelaClassificacao({ linhas }: { linhas: ClassificacaoPublica[] }) {
   );
 }
 
-export function DetalheInterclasse({ slug, guiaInicial }: { slug: string; guiaInicial?: string }) {
+export function DetalheInterclasse({
+  slug,
+  guiaInicial,
+  iniciais,
+}: {
+  slug: string;
+  guiaInicial?: string;
+  // detalhe que veio com a página
+  iniciais: LeituraInicial<DetalheCampeonato>;
+}) {
   // limpa entrada órfã de modal ao recarregar com um jogo aberto e evita ruído ao avançar
   useEffect(() => {
     if (window.history.state?.modalJogoGecep) {
@@ -982,6 +993,9 @@ export function DetalheInterclasse({ slug, guiaInicial }: { slug: string; guiaIn
 
   const { dados, carregando, erro, recarregar } = useConsultaPublica<RespostaInterclasse>(
     `/api/interclasses/${encodeURIComponent(slug)}`,
+    true,
+    iniciais.dados as RespostaInterclasse | null,
+    iniciais.marca,
   );
   if (carregando)
     return (

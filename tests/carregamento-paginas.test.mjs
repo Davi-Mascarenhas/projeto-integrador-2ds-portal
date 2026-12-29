@@ -325,7 +325,7 @@ async function montarConsulta(...argumentos) {
     `data:text/javascript,${encodeURIComponent(outputText)}`
   );
   let atuais = argumentos;
-  return async (...novos) => {
+  const usar = async (...novos) => {
     if (novos.length) atuais = novos;
     const desenhar = () => {
       posicao = 0;
@@ -337,6 +337,12 @@ async function montarConsulta(...argumentos) {
     await new Promise((pronto) => setTimeout(pronto, 5));
     return { primeira, final: desenhar() };
   };
+  // sai da página e monta outra vez sem recarregar o portal
+  usar.reabrir = () => {
+    casas.length = 0;
+    return usar();
+  };
+  return usar;
 }
 
 test("com os dados da página o navegador só consulta quando a pessoa pede", async (t) => {
@@ -358,6 +364,23 @@ test("com os dados da página o navegador só consulta quando a pessoa pede", as
     assert.deepEqual(tela.final.dados, { de: url });
   }
   assert.deepEqual(pedidos, ["/2025", "/2026"]);
+});
+
+test("a volta do navegador não reaproveita os dados que já abriram a página", async (t) => {
+  const pedidos = [];
+  t.mock.method(globalThis, "fetch", async (url) => {
+    pedidos.push(url);
+    return Response.json({ de: url });
+  });
+  const prontos = { de: "servidor" };
+  const usar = await montarConsulta("/detalhe", true, prontos, "leitura-1");
+  assert.equal((await usar()).final.dados, prontos);
+  assert.deepEqual(pedidos, []);
+  // o roteador entrega a mesma resposta ao voltar
+  const volta = await usar.reabrir();
+  assert.deepEqual([volta.primeira.dados, volta.primeira.carregando], [null, true]);
+  assert.deepEqual(volta.final.dados, { de: "/detalhe" });
+  assert.deepEqual(pedidos, ["/detalhe"]);
 });
 
 test("quando o servidor falha a consulta espera a nova tentativa", async (t) => {

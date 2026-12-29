@@ -12,16 +12,20 @@ type EstadoConsulta<T> = {
 
 const avisoFalha = "Não foi possível carregar as informações.";
 
+// ao voltar o navegador reabre a página com a resposta guardada e estas não valem mais
+const leiturasUsadas = new Set<string>();
+
 // consulta os dados públicos sem mostrar uma resposta antiga durante a busca
 // os iniciais vêm do servidor e null avisa que a leitura de lá falhou
 export function useConsultaPublica<T>(
   url: string,
   habilitada = true,
   iniciais?: T | null,
+  marca = "",
 ): EstadoConsulta<T> {
   const [tentativa, setTentativa] = useState(0);
   const chave = `${url}\u0000${tentativa}`;
-  const veioPronta = iniciais !== undefined;
+  const veioPronta = iniciais !== undefined && !leiturasUsadas.has(marca);
   const [resultado, setResultado] = useState<{ chave: string; dados: T | null; erro: string }>({
     chave: veioPronta ? chave : "",
     dados: iniciais ?? null,
@@ -31,6 +35,10 @@ export function useConsultaPublica<T>(
   const pronta = useRef(veioPronta ? chave : "");
 
   const recarregar = useCallback(() => setTentativa((valor) => valor + 1), []);
+
+  useEffect(() => {
+    if (marca) leiturasUsadas.add(marca);
+  }, [marca]);
 
   useEffect(() => {
     if (!habilitada || pronta.current === chave) return;

@@ -77,6 +77,11 @@ import {
 
 type Linha = Record<string, unknown>;
 type Filtros = { sql: string[]; valores: unknown[] };
+// a página e o total ficam separados para a central aproveitar só a lista
+type ConsultaDaLista = Record<"lista" | "total", ReturnType<ReturnType<typeof getD1>["prepare"]>> & {
+  pagina: number;
+  limite: number;
+};
 
 // retirar do portal guarda o registro e publicar de novo reabre o mesmo cadastro
 function visibilidadeAoSalvar(
@@ -260,10 +265,7 @@ function conferirEdicao(
 // ---------------------------------------------------------------------------
 // eventos internos
 
-export async function listarEventos(
-  parametros: URLSearchParams,
-  todos = false,
-): Promise<ListaPaginada<EventoInternoPublico | EventoInternoAdministrativo>> {
+function consultarEventos(parametros: URLSearchParams, todos = false): ConsultaDaLista {
   const { pagina, limite, offset } = paginacao(parametros);
   const filtros: Filtros = { sql: [], valores: [] };
   if (todos && parametros.get("areaResponsavel"))
@@ -291,8 +293,10 @@ export async function listarEventos(
   if (busca) adicionarBusca(filtros, ["e.titulo", "e.subtitulo", "e.descricao_curta"], busca);
   const where = clausulaWhere(filtros);
   const d1 = getD1();
-  const [linhas, contagem] = await d1.batch([
-    d1
+  return {
+    pagina,
+    limite,
+    lista: d1
       .prepare(
         `SELECT e.* FROM eventos_internos e ${where}
       ORDER BY CASE WHEN e.data_inicial = '' THEN 1 ELSE 0 END,
@@ -302,17 +306,46 @@ export async function listarEventos(
       LIMIT ? OFFSET ?`,
       )
       .bind(...filtros.valores, limite, offset),
-    d1
+    total: d1
       .prepare(`SELECT COUNT(*) AS total FROM eventos_internos e ${where}`)
       .bind(...filtros.valores),
-  ]);
-  const itens = await Promise.all(
-    (linhas.results as Linha[]).map(async (linha) => {
-      const documentos = await listarDocumentosEvento(Number(linha.id), todos);
-      return formatarEvento(linha, documentos, todos);
-    }),
+  };
+}
+
+async function montarEventos(linhas: Linha[], todos: boolean) {
+  const documentos = await buscarDocumentosEventos(linhas, todos);
+  return linhas.map((linha) =>
+    formatarEvento(linha, documentos.get(numero(linha.id)) ?? [], todos),
   );
-  return listaPaginada(itens, pagina, limite, totalDaContagem(contagem.results));
+}
+
+export async function listarEventos(
+  parametros: URLSearchParams,
+  todos = false,
+): Promise<ListaPaginada<EventoInternoPublico | EventoInternoAdministrativo>> {
+  return lerLista(consultarEventos(parametros, todos), (linhas) => montarEventos(linhas, todos));
+}
+
+export type EventoResumo = Pick<
+  EventoInternoPublico,
+  "id" | "slug" | "titulo" | "categoria" | "dataInicial" | "horario" | "local"
+>;
+
+// parâmetros que a central e o início usam para os próximos eventos
+const proximosEventos = (limite: number) =>
+  new URLSearchParams({ situacao: "proximo", limite: String(limite) });
+
+// leva para o início só o que o cartão mostra
+export async function listarProximosEventos(limite = 3): Promise<EventoResumo[]> {
+  const { results } = await consultarEventos(proximosEventos(limite)).lista.all<Linha>();
+  return results.map((linha) => {
+    const { id, slug, titulo, categoria, dataInicial, horario, local } = formatarEvento(
+      linha,
+      [],
+      false,
+    );
+    return { id, slug, titulo, categoria, dataInicial, horario, local };
+  });
 }
 
 export async function obterEvento(identificador: string | number, todos = false) {
@@ -322,8 +355,7 @@ export async function obterEvento(identificador: string | number, todos = false)
     todos ? "1 = 1" : "publicado = 1 AND ativo = 1 AND arquivado_em IS NULL",
   );
   if (!linha) throw new ErroEventos("Evento não encontrado.", 404);
-  const documentos = await listarDocumentosEvento(Number(linha.id), todos);
-  return formatarEvento(linha, documentos, todos);
+  return (await montarEventos([linha], todos))[0];
 }
 
 // a rota decide a área pelo cargo de quem salva
@@ -483,13 +515,23 @@ export async function arquivarDocumentoEvento(idRecebido: unknown) {
   return { arquivado: true, id };
 }
 
-async function listarDocumentosEvento(eventoId: number, todos: boolean) {
-  const filtro = todos ? "AND ativo = 1" : "AND publicado = 1 AND ativo = 1";
-  const resultado = await getD1()
-    .prepare(`SELECT * FROM documentos_eventos WHERE evento_id = ? ${filtro} ORDER BY ordem, id`)
-    .bind(eventoId)
+// busca os anexos da página inteira e separa por evento
+async function buscarDocumentosEventos(eventos: Linha[], todos: boolean) {
+  const porEvento = new Map<number, Array<DocumentoPublico | DocumentoAdministrativo>>();
+  if (!eventos.length) return porEvento;
+  const { results } = await getD1()
+    .prepare(
+      `SELECT * FROM documentos_eventos WHERE ${daPagina("evento_id")} AND +ativo = 1
+      ${todos ? "" : "AND +publicado = 1"} ORDER BY evento_id, ordem, id`,
+    )
+    .bind(idsDaPagina(eventos))
     .all<Linha>();
-  return resultado.results.map((linha) => formatarDocumento(linha, todos));
+  for (const [eventoId, linhas] of agruparPor(results, "evento_id"))
+    porEvento.set(
+      eventoId,
+      linhas.map((linha) => formatarDocumento(linha, todos)),
+    );
+  return porEvento;
 }
 
 export async function obterDocumentoParaSincronizacao(
@@ -1225,6 +1267,36 @@ function listaPaginada<T>(
   };
 }
 
+// lê a página e o total juntos e completa os itens depois
+async function lerLista<T>(
+  { pagina, limite, lista, total }: ConsultaDaLista,
+  montar: (linhas: Linha[]) => T[] | Promise<T[]>,
+) {
+  const [linhas, contagem] = await getD1().batch<Linha>([lista, total]);
+  return listaPaginada(
+    await montar(linhas.results),
+    pagina,
+    limite,
+    totalDaContagem(contagem.results),
+  );
+}
+
+// a lista de números vai em um só parâmetro, sem limite de quantidade
+// o sinal de mais nos outros filtros mantém a procura pelo índice do item
+const daPagina = (coluna: string) => `${coluna} IN (SELECT value FROM json_each(?))`;
+const idsDaPagina = (linhas: Linha[]) => JSON.stringify(linhas.map((linha) => numero(linha.id)));
+
+function agruparPor(linhas: Linha[], coluna: string) {
+  const grupos = new Map<number, Linha[]>();
+  for (const linha of linhas) {
+    const chave = numero(linha[coluna]);
+    const grupo = grupos.get(chave);
+    if (grupo) grupo.push(linha);
+    else grupos.set(chave, [linha]);
+  }
+  return grupos;
+}
+
 function totalDaContagem(resultados: Linha[]) {
   return numero(resultados[0]?.total);
 }
@@ -1478,10 +1550,7 @@ function nuloString(valor: unknown) {
 // ---------------------------------------------------------------------------
 // interclasses e chaves
 
-export async function listarCampeonatos(
-  parametros: URLSearchParams,
-  todos = false,
-): Promise<ListaPaginada<CampeonatoPublico | CampeonatoAdministrativo>> {
+function consultarCampeonatos(parametros: URLSearchParams, todos = false): ConsultaDaLista {
   const { pagina, limite, offset } = paginacao(parametros);
   const filtros: Filtros = { sql: [], valores: [] };
   const situacaoRecebida = textoFiltro(parametros.get("situacao"), 40);
@@ -1500,8 +1569,10 @@ export async function listarCampeonatos(
   if (busca) adicionarBusca(filtros, ["c.nome", "c.edicao", "c.modalidade"], busca);
   const where = clausulaWhere(filtros);
   const d1 = getD1();
-  const [linhas, contagem] = await d1.batch([
-    d1
+  return {
+    pagina,
+    limite,
+    lista: d1
       .prepare(
         `SELECT c.* FROM campeonatos c ${where}
       ORDER BY CASE c.situacao WHEN 'em_andamento' THEN 0 WHEN 'proximo' THEN 1 ELSE 2 END,
@@ -1511,12 +1582,19 @@ export async function listarCampeonatos(
       LIMIT ? OFFSET ?`,
       )
       .bind(...filtros.valores, limite, offset),
-    d1.prepare(`SELECT COUNT(*) AS total FROM campeonatos c ${where}`).bind(...filtros.valores),
-  ]);
-  const itens = await Promise.all(
-    (linhas.results as Linha[]).map((linha) => formatarCampeonatoCompleto(linha, todos)),
+    total: d1
+      .prepare(`SELECT COUNT(*) AS total FROM campeonatos c ${where}`)
+      .bind(...filtros.valores),
+  };
+}
+
+export async function listarCampeonatos(
+  parametros: URLSearchParams,
+  todos = false,
+): Promise<ListaPaginada<CampeonatoPublico | CampeonatoAdministrativo>> {
+  return lerLista(consultarCampeonatos(parametros, todos), (linhas) =>
+    montarCampeonatos(linhas, todos),
   );
-  return listaPaginada(itens, pagina, limite, totalDaContagem(contagem.results));
 }
 
 // o detalhe e a lista de partidas mostram os mesmos campeonatos
@@ -1536,11 +1614,11 @@ export async function obterCampeonato(
 ): Promise<DetalheCampeonato<CampeonatoPublico | CampeonatoAdministrativo>> {
   const linha = await buscarCampeonato(identificador, todos);
   const campeonatoId = numero(linha.id);
-  const item = await formatarCampeonatoCompleto(linha, todos);
+  const [item] = await montarCampeonatos([linha], todos);
   const chaveVisivel = todos || bool(linha.chave_publicada);
   const d1 = getD1();
   const filtroPublicoFase = todos ? "AND ativo = 1" : "AND publicado = 1 AND ativo = 1";
-  const filtroPublicoPartida = todos ? "AND p.ativo = 1" : "AND p.publicado = 1 AND p.ativo = 1";
+  const filtroPublicoPartida = todos ? "AND p.ativo = 1" : jogoPublico;
   const [
     participantesResultado,
     fasesResultado,
@@ -2061,7 +2139,7 @@ export async function listarPartidasCampeonato(identificador: string | number, t
   const campeonato = await buscarCampeonato(identificador, todos);
   const filtro = todos
     ? ""
-    : `AND p.publicado = 1 AND p.ativo = 1 AND f.publicado = 1 AND f.ativo = 1
+    : `${jogoPublico} AND f.publicado = 1 AND f.ativo = 1
     AND c.publicado = 1 AND c.ativo = 1 AND c.arquivado_em IS NULL AND c.chave_publicada = 1`;
   const resultado = await getD1()
     .prepare(
@@ -3126,10 +3204,7 @@ export async function arquivarAtualizacaoCampeonato(idRecebido: unknown) {
 // ---------------------------------------------------------------------------
 // reuniões, atas, votações e presenças
 
-export async function listarReunioes(
-  parametros: URLSearchParams,
-  todos = false,
-): Promise<ListaPaginada<ReuniaoPublica | ReuniaoAdministrativa>> {
+function consultarReunioes(parametros: URLSearchParams, todos = false): ConsultaDaLista {
   const { pagina, limite, offset } = paginacao(parametros);
   const filtros: Filtros = { sql: [], valores: [] };
   if (todos && parametros.get("areaResponsavel"))
@@ -3155,21 +3230,31 @@ export async function listarReunioes(
   if (busca) adicionarBusca(filtros, ["r.titulo", "r.descricao_curta", "r.resumo"], busca);
   const where = clausulaWhere(filtros);
   const d1 = getD1();
-  const [linhas, contagem] = await d1.batch([
-    d1
-      .prepare(
-        `SELECT r.*,
-      (SELECT COUNT(*) FROM presencas_reuniao p WHERE p.reuniao_id = r.id AND p.ativo = 1 AND p.situacao = 'presente') AS quantidade_presentes
-      FROM reunioes r ${where} ORDER BY CASE WHEN r.data = '' THEN 1 ELSE 0 END, r.data DESC, r.id DESC LIMIT ? OFFSET ?`,
-      )
-      .bind(...filtros.valores, limite, offset),
-    d1.prepare(`SELECT COUNT(*) AS total FROM reunioes r ${where}`).bind(...filtros.valores),
-  ]);
-  return listaPaginada(
-    (linhas.results as Linha[]).map((linha) => formatarReuniao(linha, todos)),
+  const ordem = "ORDER BY CASE WHEN r.data = '' THEN 1 ELSE 0 END, r.data DESC, r.id DESC";
+  // conta as presenças só das reuniões da página e quando alguém vai ver o número
+  const contar = todos ? "1" : "r.quantidade_participantes_publicada";
+  return {
     pagina,
     limite,
-    totalDaContagem(contagem.results),
+    lista: d1
+      .prepare(
+        `SELECT r.*, CASE WHEN ${contar} THEN (SELECT COUNT(*) FROM presencas_reuniao p
+        WHERE p.reuniao_id = r.id AND p.ativo = 1 AND p.situacao = 'presente') END AS quantidade_presentes
+      FROM (SELECT r.* FROM reunioes r ${where} ${ordem} LIMIT ? OFFSET ?) r ${ordem}`,
+      )
+      .bind(...filtros.valores, limite, offset),
+    total: d1
+      .prepare(`SELECT COUNT(*) AS total FROM reunioes r ${where}`)
+      .bind(...filtros.valores),
+  };
+}
+
+export async function listarReunioes(
+  parametros: URLSearchParams,
+  todos = false,
+): Promise<ListaPaginada<ReuniaoPublica | ReuniaoAdministrativa>> {
+  return lerLista(consultarReunioes(parametros, todos), (linhas) =>
+    linhas.map((linha) => formatarReuniao(linha, todos)),
   );
 }
 
@@ -3820,86 +3905,125 @@ async function marcarPresencas(
 
 // compõe a página central somente com dtos públicos e limites pequenos
 export async function obterCentralEventos(): Promise<CentralEventos> {
-  const parametrosProximos = new URLSearchParams({ situacao: "proximo", limite: "6", pagina: "1" });
-  const parametrosAgora = new URLSearchParams({
-    situacao: "em_andamento",
-    limite: "6",
-    pagina: "1",
-  });
-  const parametrosReunioes = new URLSearchParams({ limite: "6", pagina: "1" });
-  const [proximos, agora, interclasses, reunioes] = await Promise.all([
-    listarEventos(parametrosProximos, false),
-    listarEventos(parametrosAgora, false),
-    listarCampeonatos(parametrosAgora, false),
-    listarReunioes(parametrosReunioes, false),
-  ]);
-  const jogos = await getD1()
-    .prepare(
+  const parametrosAgora = new URLSearchParams({ situacao: "em_andamento", limite: "6" });
+  const d1 = getD1();
+  const [proximos, agora, interclasses, reunioes, jogos] = await d1.batch<Linha>([
+    consultarEventos(proximosEventos(6)).lista,
+    consultarEventos(parametrosAgora).lista,
+    consultarCampeonatos(parametrosAgora).lista,
+    consultarReunioes(new URLSearchParams({ limite: "6" })).lista,
+    d1.prepare(
       `SELECT p.*, f.nome AS fase_nome, c.slug AS campeonato_slug, c.nome AS campeonato_nome
-    FROM partidas p INNER JOIN fases_campeonato f ON f.id = p.fase_id
-    INNER JOIN campeonatos c ON c.id = p.campeonato_id
-    WHERE p.publicado = 1 AND p.ativo = 1 AND f.publicado = 1 AND f.ativo = 1
+    FROM campeonatos c CROSS JOIN partidas p ON p.campeonato_id = c.id
+    INNER JOIN fases_campeonato f ON f.id = p.fase_id
+    WHERE p.situacao IN ${jogosPorVir} ${jogoPublico} AND f.publicado = 1 AND f.ativo = 1
       AND c.publicado = 1 AND c.ativo = 1 AND c.chave_publicada = 1 AND c.ano >= ${anoDoPortal()}
-      AND p.situacao IN ('agendada', 'data_a_definir', 'adiada')
     ORDER BY CASE WHEN p.data = '' THEN 1 ELSE 0 END, p.data, p.horario, p.id LIMIT 8`,
-    )
-    .all<Linha>();
+    ),
+  ]);
+  const [eventos, campeonatos] = await Promise.all([
+    montarEventos([...proximos.results, ...agora.results], false),
+    montarCampeonatos(interclasses.results, false),
+  ]);
   return {
-    proximosEventos: proximos.itens as EventoInternoPublico[],
-    acontecendoAgora: agora.itens as EventoInternoPublico[],
-    interclassesEmAndamento: interclasses.itens as CampeonatoPublico[],
+    proximosEventos: eventos.slice(0, proximos.results.length) as EventoInternoPublico[],
+    acontecendoAgora: eventos.slice(proximos.results.length) as EventoInternoPublico[],
+    interclassesEmAndamento: campeonatos as CampeonatoPublico[],
     proximosJogos: jogos.results.map((linha) => formatarPartida(linha, false) as PartidaPublica),
-    reunioesRecentes: reunioes.itens as ReuniaoPublica[],
+    reunioesRecentes: reunioes.results.map(
+      (linha) => formatarReuniao(linha, false) as ReuniaoPublica,
+    ),
   };
 }
 
 // ---------------------------------------------------------------------------
 // formatação e integridade dos interclasses
 
-async function formatarCampeonatoCompleto(
+const jogosPorVir = "('agendada', 'data_a_definir', 'adiada')";
+// com o sinal de mais a procura começa pelo campeonato e não por todos os jogos publicados
+const jogoPublico = "AND +p.publicado = 1 AND +p.ativo = 1";
+
+// escolhe um jogo de cada campeonato da lista
+function comandoJogoDoCartao(ids: string, situacoes: string, ordem: string, todos: boolean) {
+  const filtro = todos ? "" : `${jogoPublico} AND f.publicado = 1 AND f.ativo = 1`;
+  return getD1()
+    .prepare(
+      `SELECT p.*, f.nome AS fase_nome FROM json_each(?) escolhido
+      CROSS JOIN partidas p ON p.id = (
+        SELECT p.id FROM partidas p INNER JOIN fases_campeonato f ON f.id = p.fase_id
+        WHERE p.campeonato_id = escolhido.value AND p.situacao IN ${situacoes} ${filtro}
+        ORDER BY CASE WHEN p.data = '' THEN 1 ELSE 0 END, ${ordem} LIMIT 1
+      ) INNER JOIN fases_campeonato f ON f.id = p.fase_id`,
+    )
+    .bind(ids);
+}
+
+// busca turmas, campeão e jogos da página inteira de uma vez
+async function montarCampeonatos(linhas: Linha[], todos: boolean) {
+  if (!linhas.length) return [];
+  const d1 = getD1();
+  const ids = idsDaPagina(linhas);
+  const comChave = idsDaPagina(linhas.filter((linha) => todos || bool(linha.chave_publicada)));
+  const resultados = await d1.batch<Linha>([
+    d1
+      .prepare(
+        `SELECT id, campeonato_id, posicao_inicial, COALESCE(NULLIF(nome_exibicao, ''), nome) AS turma
+        FROM participantes_campeonato WHERE ${daPagina("campeonato_id")} AND ativo = 1`,
+      )
+      .bind(ids),
+    d1
+      .prepare(
+        `SELECT campeonato_id, participante_id, nome, definido_em FROM campeoes_campeonato
+        WHERE ${daPagina("campeonato_id")}`,
+      )
+      .bind(ids),
+    comandoJogoDoCartao(comChave, jogosPorVir, "p.data, p.horario, f.ordem, p.ordem", todos),
+    comandoJogoDoCartao(
+      comChave,
+      "('encerrada', 'wo')",
+      "p.data DESC, p.atualizado_em DESC, p.id DESC",
+      todos,
+    ),
+  ]);
+  const [turmas, campeoes, proximas, ultimos] = resultados.map(({ results }) =>
+    agruparPor(results, "campeonato_id"),
+  );
+  return linhas.map((linha) => {
+    const id = numero(linha.id);
+    return formatarCampeonato(linha, todos, {
+      // ordenar aqui evita ler as linhas duas vezes no banco
+      turmas: (turmas.get(id) ?? [])
+        .sort(
+          (a, b) =>
+            numero(a.posicao_inicial) - numero(b.posicao_inicial) || numero(a.id) - numero(b.id),
+        )
+        .map((item) => string(item.turma)),
+      campeao: campeoes.get(id)?.[0],
+      proxima: proximas.get(id)?.[0],
+      ultimo: ultimos.get(id)?.[0],
+    });
+  });
+}
+
+function formatarCampeonato(
   linha: Linha,
   todos: boolean,
-): Promise<CampeonatoPublico | CampeonatoAdministrativo> {
-  const id = numero(linha.id);
-  const filtroPublico = todos
-    ? ""
-    : "AND p.publicado = 1 AND p.ativo = 1 AND f.publicado = 1 AND f.ativo = 1";
-  const chaveVisivel = todos || bool(linha.chave_publicada);
-  const filtroChave = chaveVisivel ? "" : "AND 0 = 1";
-  const d1 = getD1();
-  const [quantidade, campeao, proxima, ultimo] = await d1.batch([
-    d1
-      .prepare(
-        "SELECT COUNT(*) AS total, json_group_array(COALESCE(NULLIF(nome_exibicao, ''), nome)) AS turmas FROM (SELECT * FROM participantes_campeonato WHERE campeonato_id = ? AND ativo = 1 ORDER BY posicao_inicial, id)",
-      )
-      .bind(id),
-    d1
-      .prepare(
-        "SELECT participante_id, nome, definido_em FROM campeoes_campeonato WHERE campeonato_id = ?",
-      )
-      .bind(id),
-    d1
-      .prepare(
-        `SELECT p.*, f.nome AS fase_nome, ? AS campeonato_slug, ? AS campeonato_nome
-      FROM partidas p INNER JOIN fases_campeonato f ON f.id = p.fase_id
-      WHERE p.campeonato_id = ? AND p.situacao IN ('agendada', 'data_a_definir', 'adiada') ${filtroPublico} ${filtroChave}
-      ORDER BY CASE WHEN p.data = '' THEN 1 ELSE 0 END, p.data, p.horario, f.ordem, p.ordem LIMIT 1`,
-      )
-      .bind(linha.slug, linha.nome, id),
-    d1
-      .prepare(
-        `SELECT p.*, f.nome AS fase_nome, ? AS campeonato_slug, ? AS campeonato_nome
-      FROM partidas p INNER JOIN fases_campeonato f ON f.id = p.fase_id
-      WHERE p.campeonato_id = ? AND p.situacao IN ('encerrada', 'wo') ${filtroPublico} ${filtroChave}
-      ORDER BY CASE WHEN p.data = '' THEN 1 ELSE 0 END, p.data DESC, p.atualizado_em DESC, p.id DESC LIMIT 1`,
-      )
-      .bind(linha.slug, linha.nome, id),
-  ]);
-  const linhaCampeao = (campeao.results as Linha[])[0];
-  const linhaProxima = (proxima.results as Linha[])[0];
-  const linhaUltimo = (ultimo.results as Linha[])[0];
+  {
+    turmas,
+    campeao,
+    proxima,
+    ultimo,
+  }: { turmas: string[]; campeao?: Linha; proxima?: Linha; ultimo?: Linha },
+): CampeonatoPublico | CampeonatoAdministrativo {
+  const jogo = (partida?: Linha) =>
+    partida
+      ? (formatarPartida(
+          { ...partida, campeonato_slug: linha.slug, campeonato_nome: linha.nome },
+          todos,
+        ) as PartidaPublica)
+      : null;
   const publico: CampeonatoPublico = {
-    id,
+    id: numero(linha.id),
     slug: string(linha.slug),
     nome: string(linha.nome),
     edicao: string(linha.edicao),
@@ -3920,23 +4044,17 @@ async function formatarCampeonatoCompleto(
     dataFinal: string(linha.data_final),
     imagemCapaUrl: string(linha.imagem_capa_url),
     chavePublicada: bool(linha.chave_publicada),
-    quantidadeEquipes: totalDaContagem(quantidade.results as Linha[]),
-    turmas: chaveVisivel
-      ? (JSON.parse(string((quantidade.results as Linha[])[0]?.turmas) || "[]") as string[])
-      : [],
-    campeao: linhaCampeao
+    quantidadeEquipes: turmas.length,
+    turmas: todos || bool(linha.chave_publicada) ? turmas : [],
+    campeao: campeao
       ? {
-          participanteId: nuloNumero(linhaCampeao.participante_id),
-          nome: string(linhaCampeao.nome),
-          definidoEm: string(linhaCampeao.definido_em),
+          participanteId: nuloNumero(campeao.participante_id),
+          nome: string(campeao.nome),
+          definidoEm: string(campeao.definido_em),
         }
       : null,
-    proximaPartida:
-      chaveVisivel && linhaProxima
-        ? (formatarPartida(linhaProxima, todos) as PartidaPublica)
-        : null,
-    ultimoResultado:
-      chaveVisivel && linhaUltimo ? (formatarPartida(linhaUltimo, todos) as PartidaPublica) : null,
+    proximaPartida: jogo(proxima),
+    ultimoResultado: jogo(ultimo),
     atualizadoEm: string(linha.atualizado_em),
   };
   if (!todos) return publico;
