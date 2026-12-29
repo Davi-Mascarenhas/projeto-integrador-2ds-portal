@@ -504,6 +504,7 @@ const nomesCampos: Record<string, string> = {
   fimValidade: "Válida até",
   observacoesInternas: "Observações internas",
   nivelEnsino: "Nível de ensino",
+  nomeExibicao: "Nome de exibição",
   nomeSnapshot: "Nome registrado",
   turmaSnapshot: "Turma registrada",
   funcaoSnapshot: "Função registrada",
@@ -552,7 +553,10 @@ function nomeValor(valor: unknown) {
   const texto = String(valor);
   return nomesValores[texto] || nomesVagas[texto] || texto;
 }
-function nomeCampo(chave: string) {
+function nomeCampo(chave: string, dados: Registro) {
+  // nas equipes do interclasse o nome é o da turma
+  if (chave === "nome" && dados.nomeExibicao && !("posicaoInicial" in dados))
+    return "Nome completo";
   return (
     (
       {
@@ -596,7 +600,7 @@ function CamposConsulta({ dados }: { dados: Registro }) {
         )
         .map(([chave, valor]) => (
           <div key={chave}>
-            <dt>{nomeCampo(chave)}</dt>
+            <dt>{nomeCampo(chave, dados)}</dt>
             <dd>
               {Array.isArray(valor) ? (
                 valor.map((item, indice) => (

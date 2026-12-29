@@ -8,6 +8,7 @@ export type MembroGecepPresente = {
   cargoChave: string;
   vaga: string;
   nome: string;
+  nomeExibicao?: string;
   cargo: string;
   vagaNome: string;
   turno: string;
@@ -76,6 +77,7 @@ export async function prepararMembrosGecep(
       cargoChave,
       vaga,
       nome: atual!.nome,
+      nomeExibicao: atual!.nomeExibicao,
       cargo: atual!.cargo,
       vagaNome: atual!.vagaNome,
       turno: atual!.turno,

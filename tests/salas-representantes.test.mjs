@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { readFile, readdir } from "node:fs/promises";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
+import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
 import { anoVigente, comRelogio } from "./apoio/relogio.mjs";
 import { ambienteDaRequisicao } from "../worker/ambiente.ts";
 import {
@@ -14,7 +15,9 @@ import {
   criarRepresentante,
   atualizarRepresentante,
   listarRepresentantes,
+  obterRepresentante,
 } from "../app/eventos/banco.ts";
+import * as modeloPublico from "../app/eventos/modelo-publico.ts";
 
 // executa cada cenário com as migrações reais e transações iguais às do d1
 async function comBanco(executar) {
@@ -439,4 +442,206 @@ test("representantes exigem turmas disponíveis e usam os dados oficiais da turm
       /sala ativa e publicada/,
     );
     assert.ok(sala.id);
+  }));
+
+// o público reconhece a pessoa sem receber o nome completo dela
+test("o nome público usa o de exibição ou o primeiro nome com a inicial do sobrenome", () => {
+  const { nomePublico } = modeloPublico;
+  for (const [nome, nomeExibicao, esperado] of [
+    ["Ana Clara Souza", undefined, "Ana S."],
+    ["Ana Clara Souza", null, "Ana S."],
+    ["Ana Clara Souza", "   ", "Ana S."],
+    ["Ana Clara Souza", "Ana Clara", "Ana Clara"],
+    ["Ana Clara Souza", "  Ana   Clara ", "Ana Clara"],
+    // o painel repete o nome completo quando o de exibição fica em branco
+    ["Ana Clara Souza", "Ana Clara Souza", "Ana S."],
+    ["José da Conceição", " JOSE  da conceicao. ", "José C."],
+    ["Ana", undefined, "Ana"],
+    ["Ana", "Ana", "Ana"],
+    ["  Ana \u00a0 Clara\tSouza  ", undefined, "Ana S."],
+    ["Maria da Silva", undefined, "Maria S."],
+    ["Maria de Souza dos Santos", undefined, "Maria S."],
+    ["Maria dos", undefined, "Maria"],
+    ["João Silva Júnior", undefined, "João S."],
+    ["João da Silva Jr.", undefined, "João S."],
+    ["João Pereira Neto", undefined, "João P."],
+    ["João Neto", undefined, "João N."],
+    ["Érica Ávila", undefined, "Érica Á."],
+    ["E\u0301rica A\u0301vila", undefined, "Érica Á."],
+    ["Ana-Clara Souza-Lima", undefined, "Ana-Clara S."],
+    ["Ana - Souza", undefined, "Ana S."],
+    ["Joana D'Ávila", undefined, "Joana D."],
+    ["ana souza", undefined, "ana S."],
+    ["🌸 Ana Souza 🌸", undefined, "Ana S."],
+    ["Ana🌸 🌸Souza", undefined, "Ana S."],
+    ["Ana Souza", "🌸", "Ana S."],
+    ["Ana Souza", "Ana 🌸", "Ana 🌸"],
+    ["Ana S.", undefined, "Ana S."],
+    ["", undefined, ""],
+    ["   ", "", ""],
+    ["🌸", undefined, ""],
+    ["", "Ana", "Ana"],
+  ])
+    assert.equal(nomePublico(nome, nomeExibicao), esperado, JSON.stringify([nome, nomeExibicao]));
+});
+
+test("a busca pública só encontra representantes pelo nome que aparece no portal", () =>
+  comBanco(async () => {
+    const primeira = await criarRegistroMapa("turmas", turma("2A"));
+    const segunda = await criarRegistroMapa("turmas", turma("2B"));
+    const terceira = await criarRegistroMapa("turmas", turma("2C"));
+    const ana = await criarRepresentante(pessoa(primeira.id, { nome: "Ana Clara Souza" }));
+    const outraAna = await criarRepresentante(
+      pessoa(segunda.id, { nome: "Ana Beatriz Siqueira", nomeExibicao: "Ana Beatriz Siqueira" }),
+    );
+    const bia = await criarRepresentante(
+      pessoa(terceira.id, { nome: "Beatriz Alves Moura", nomeExibicao: "Bia" }),
+    );
+    const buscar = async (filtros, todos = false) => {
+      const lista = await listarRepresentantes(new URLSearchParams(filtros), todos);
+      assert.equal(lista.paginacao.total >= lista.itens.length, true);
+      return { ids: lista.itens.map((item) => item.id), total: lista.paginacao.total };
+    };
+    const nada = { ids: [], total: 0 };
+    for (const busca of [
+      "Souza",
+      "souza",
+      "Ana Clara Souza",
+      "Clara",
+      "Siqueira",
+      "Beatriz",
+      "Moura",
+      "Alves",
+      "Souza Souza",
+    ])
+      assert.deepEqual(await buscar({ busca }), nada, busca);
+    const todasAsAnas = { ids: [ana.id, outraAna.id], total: 2 };
+    for (const busca of ["ana", "Ana S.", "ana s"])
+      assert.deepEqual(await buscar({ busca }), todasAsAnas, busca);
+    assert.deepEqual(await buscar({ busca: "bia" }), { ids: [bia.id], total: 1 });
+    assert.deepEqual(await buscar({ busca: "2ºB" }), { ids: [outraAna.id], total: 1 });
+    assert.deepEqual(await buscar({ busca: "%" }), {
+      ids: [ana.id, outraAna.id, bia.id],
+      total: 3,
+    });
+
+    // a página e a ordem seguem o nome mostrado
+    assert.deepEqual(await buscar({ busca: "ana", limite: "1", pagina: "2" }), {
+      ids: [outraAna.id],
+      total: 2,
+    });
+    assert.deepEqual((await buscar({ ordenar: "nome", direcao: "desc" })).ids[0], bia.id);
+    assert.deepEqual((await buscar({ ordenar: "nome" })).ids, [ana.id, outraAna.id, bia.id]);
+
+    // o painel continua procurando pelo nome completo
+    assert.deepEqual((await buscar({ busca: "Souza" }, true)).ids, [ana.id]);
+    assert.deepEqual((await buscar({ busca: "Moura" }, true)).ids, [bia.id]);
+  }));
+
+test("a lista e a ficha públicas de representantes não levam o nome completo", async () => {
+  const portal = await abrirPortalMemoria();
+  try {
+    const { chamar, sqlite } = portal;
+    const publico = { jar: new Map() };
+    const criar = async (rota, corpo) =>
+      (await (await chamar(rota, { method: "POST", corpo, esperado: 201 })).json()).item;
+    const pessoas = [];
+    for (const [nome, sobrenome, sala] of [
+      ["Ana Clara Souza", "Souza", "2A"],
+      ["Ana Luiza Sampaio", "Sampaio", "2B"],
+    ]) {
+      const registro = await criar("/api/mapa", { entidade: "turmas", dados: turma(sala) });
+      // o formulário do painel envia o nome completo nos dois campos
+      const item = await criar("/api/representantes", {
+        dados: pessoa(registro.id, { nome, nomeExibicao: nome }),
+      });
+      pessoas.push({ nome, sobrenome, sala, id: item.id });
+    }
+    const salvos = sqlite.prepare("SELECT * FROM representantes ORDER BY id").all();
+    const semNome = (texto) => {
+      for (const { nome, sobrenome } of pessoas) {
+        assert.ok(!texto.includes(nome));
+        assert.ok(!texto.includes(sobrenome));
+      }
+    };
+    const lista = await (await chamar("/api/representantes", publico)).json();
+    semNome(JSON.stringify(lista));
+    assert.ok(lista.itens.every((item) => !("nome" in item)));
+    assert.deepEqual(
+      lista.itens.map((item) => [item.id, item.nomeExibicao, item.turma]),
+      pessoas.map(({ id, sala }) => [id, "Ana S.", sala]),
+    );
+    assert.equal(new Set(lista.itens.map((item) => item.id)).size, 2);
+    for (const { id, sala, nome, sobrenome } of pessoas) {
+      const { item } = await (await chamar(`/api/representantes/${id}`, publico)).json();
+      semNome(JSON.stringify(item));
+      assert.equal("nome" in item, false);
+      assert.deepEqual([item.nomeExibicao, item.turma], ["Ana S.", sala]);
+      // o painel segue com o nome completo
+      const interno = (await (await chamar(`/api/representantes/${id}?todos=1`)).json()).item;
+      assert.deepEqual([interno.nome, interno.nomeExibicao], [nome, nome]);
+      // procurar pelo sobrenome responde como se a pessoa não existisse
+      const resposta = async (busca) =>
+        (await chamar(`/api/representantes?busca=${busca}`, publico)).text();
+      assert.equal(await resposta(sobrenome), await resposta("Inexistente"));
+    }
+    for (const pagina of [
+      "/representantes",
+      "/representantes?tabela=1",
+      "/crt",
+      "/mapa-do-colegio",
+    ])
+      semNome(await (await chamar(pagina, publico)).text());
+    await chamar("/api/representantes?todos=1", { ...publico, esperado: 401 });
+    assert.deepEqual(sqlite.prepare("SELECT * FROM representantes ORDER BY id").all(), salvos);
+  } finally {
+    await portal.fechar();
+  }
+});
+
+test("o nome de exibição do mandato não abre um registro fora do ar", () =>
+  comBanco(async () => {
+    const item = await criarRegistroMapa("turmas", turma("2A"));
+    const mandato = await criarRepresentante(pessoa(item.id, { nome: "Ana Clara Souza" }));
+    assert.equal((await obterRepresentante(mandato.id)).nomeExibicao, "Ana S.");
+    await atualizarRepresentante(mandato.id, { ativo: false });
+    await assert.rejects(obterRepresentante(mandato.id), (erro) => {
+      assert.equal(erro.status, 404);
+      return !erro.message.includes("Ana");
+    });
+  }));
+
+test("a ordem pública dos representantes não revela o sobrenome", () =>
+  comBanco(async (sqlite) => {
+    const item = await criarRegistroMapa("turmas", turma("2A"));
+    const ids = [];
+    // o cadastro segue a ordem contrária à dos sobrenomes
+    for (const [nome, funcao] of [
+      ["Ana Clara Sousa", "titular"],
+      ["Ana Beatriz Silva", "vice"],
+      ["Ana Alice Sá", "suplente"],
+      ["Alice Zanin", "outra"],
+    ])
+      ids.push((await criarRepresentante(pessoa(item.id, { nome, funcao }))).id);
+    sqlite.prepare("UPDATE representantes SET funcao = 'outra'").run();
+    const listar = async (filtros, todos = false) =>
+      (await listarRepresentantes(new URLSearchParams(filtros), todos)).itens.map(({ id }) => id);
+    const [sousa, silva, sa, zanin] = ids;
+    for (const ordenar of ["", "nome", "turma", "turno"])
+      for (const busca of ["", "a"]) {
+        const filtros = { ordenar, busca };
+        const crescente = [zanin, sousa, silva, sa];
+        assert.deepEqual(await listar(filtros), crescente, ordenar);
+        assert.deepEqual(
+          await listar({ ...filtros, direcao: "desc" }),
+          [sousa, silva, sa, zanin],
+          ordenar,
+        );
+        const paginas = [];
+        for (const pagina of ["1", "2", "3", "4", "5"])
+          paginas.push(...(await listar({ ...filtros, limite: "1", pagina })));
+        assert.deepEqual(paginas, crescente, ordenar);
+        // o painel mantém a ordem pelo nome completo
+        assert.deepEqual(await listar(filtros, true), [zanin, sa, silva, sousa], ordenar);
+      }
   }));

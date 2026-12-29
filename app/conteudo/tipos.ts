@@ -49,6 +49,7 @@ export type ChapaGecep = RegistroBase & {
 // define os dados de um membro
 export type MembroGecep = RegistroBase & {
   nome: string;
+  nomeExibicao?: string;
   cargo: string;
   cargoChave?: string;
   cargoExibicao?: string;

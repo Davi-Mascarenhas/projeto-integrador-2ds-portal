@@ -562,7 +562,10 @@ export default function PainelRepresentantes({
                   autoComplete="off"
                 />
               </Campo>
-              <Campo rotulo="Nome de exibição" dica="Deixe em branco para usar o nome acima.">
+              <Campo
+                rotulo="Nome de exibição"
+                dica="Em branco, o site mostra o primeiro nome e a inicial do último, como Ana S."
+              >
                 <input
                   value={formulario.nomeExibicao}
                   onChange={(e) => mudar("nomeExibicao", e.target.value)}

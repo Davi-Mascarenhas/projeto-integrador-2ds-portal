@@ -3,6 +3,7 @@ import { anoDoPortal, dataDoPortal } from "../conteudo/periodos";
 // confere as turmas publicadas usando a mesma regra do mapa
 import { condicaoTurmaPublicada } from "../mapa/turmas-publicadas";
 import { condicaoMandatoVigente } from "./mandato";
+import { nomePublico } from "./modelo-publico";
 import { getD1 } from "../../db";
 import { lerMembrosGecep, prepararMembrosGecep } from "./membros-gecep";
 import { combinarHorario, normalizarTextoBusca, normalizarTurma } from "./normalizacao";
@@ -394,7 +395,7 @@ export async function listarRepresentantes(
       `EXISTS (SELECT 1 FROM turmas_atividades t WHERE t.id = r.turma_atividade_id AND ${condicaoTurmaPublicada()})`,
     );
   const busca = normalizarTextoBusca(textoFiltro(parametros.get("busca"), 120));
-  if (busca) {
+  if (busca && todos) {
     filtros.sql.push(
       "(r.nome_normalizado LIKE ? ESCAPE '\\' OR r.turma_normalizada LIKE ? ESCAPE '\\')",
     );
@@ -418,8 +419,37 @@ export async function listarRepresentantes(
     adicionarIgualSePresente(filtros, "CAST(r.ano AS TEXT)", parametros.get("ano"), 4);
   if (parametros.get("arquivado") === "1") filtros.sql.push("r.arquivado_em IS NOT NULL");
   const where = clausulaWhere(filtros);
-  const ordem = ordemRepresentantes(parametros.get("ordenar"), parametros.get("direcao"));
+  const ordenar = parametros.get("ordenar");
+  const direcao = parametros.get("direcao");
   const d1 = getD1();
+  // o público procura e ordena pelo nome mostrado, sem confirmar o nome completo
+  if (!todos) {
+    const { results } = await d1
+      .prepare(`SELECT r.* FROM representantes r ${where}`)
+      .bind(...filtros.valores)
+      .all<Linha>();
+    const encontrados = results.filter(
+      (linha) =>
+        !busca ||
+        string(linha.turma_normalizada).includes(busca) ||
+        normalizarTextoBusca(nomeDoMandato(linha)).includes(busca),
+    );
+    const colunas =
+      ordenar === "nome"
+        ? ["", "turma_normalizada", "ordem"]
+        : ordenar === "turno"
+          ? ["turno", "turma_normalizada", "ordem", ""]
+          : ["turma_normalizada", "funcao", "ordem", ""];
+    return listaPaginada(
+      ordenarPeloNomeMostrado(encontrados, colunas, nomeDoMandato, direcao === "desc")
+        .slice(offset, offset + limite)
+        .map((linha) => formatarRepresentante(linha, false)),
+      pagina,
+      limite,
+      encontrados.length,
+    );
+  }
+  const ordem = ordemRepresentantes(ordenar, direcao);
   const [linhas, contagem] = await d1.batch([
     d1
       .prepare(`SELECT r.* FROM representantes r ${where} ORDER BY ${ordem} LIMIT ? OFFSET ?`)
@@ -704,12 +734,41 @@ function formatarDocumento(
   };
 }
 
+function nomeDoMandato(linha: Linha) {
+  return nomePublico(string(linha.nome), string(linha.nome_exibicao));
+}
+
+// o nome guardado só aparece inteiro quando era o de exibição do mandato
+function nomeDaPresenca(linha: Linha) {
+  const guardado = string(linha.nome_snapshot);
+  return nomePublico(string(linha.nome_do_mandato) || guardado, guardado);
+}
+
+// a coluna vazia marca o lugar do nome e o empate fica com o id
+function ordenarPeloNomeMostrado(
+  linhas: Linha[],
+  colunas: string[],
+  nomeMostrado: (linha: Linha) => string,
+  decrescente = false,
+) {
+  return [...linhas].sort((a, b) => {
+    for (const coluna of colunas) {
+      const [antes, depois] = coluna ? [a[coluna], b[coluna]] : [nomeMostrado(a), nomeMostrado(b)];
+      const diferenca =
+        typeof antes === "number"
+          ? antes - numero(depois)
+          : string(antes).localeCompare(string(depois), "pt-BR");
+      if (diferenca) return decrescente ? -diferenca : diferenca;
+    }
+    return numero(a.id) - numero(b.id);
+  });
+}
+
 function formatarRepresentante(linha: Linha, todos: boolean, detalhe = false) {
   const publico: RepresentantePublico = {
     ano: numero(linha.ano),
     id: numero(linha.id),
-    nome: string(linha.nome),
-    nomeExibicao: string(linha.nome_exibicao),
+    nomeExibicao: todos ? string(linha.nome_exibicao) : nomeDoMandato(linha),
     nivelEnsino: string(linha.nivel_ensino),
     serie: string(linha.serie),
     turma: string(linha.turma),
@@ -735,6 +794,7 @@ function formatarRepresentante(linha: Linha, todos: boolean, detalhe = false) {
     };
   return {
     ...publico,
+    nome: string(linha.nome),
     turmaAtividadeId: nuloNumero(linha.turma_atividade_id),
     observacaoInterna: string(linha.observacao_interna),
     contatos,
@@ -2834,8 +2894,10 @@ export async function obterReuniao(
       .bind(reuniaoId),
     d1
       .prepare(
-        `SELECT * FROM presencas_reuniao WHERE reuniao_id = ? AND ativo = 1 ${todos ? "" : "AND publicado = 1"}
-      ORDER BY turma_normalizada_snapshot, funcao_snapshot, nome_snapshot COLLATE NOCASE, id`,
+        `SELECT p.*, r.nome AS nome_do_mandato FROM presencas_reuniao p
+      LEFT JOIN representantes r ON r.id = p.representante_id
+      WHERE p.reuniao_id = ? AND p.ativo = 1 ${todos ? "" : "AND p.publicado = 1"}
+      ORDER BY p.turma_normalizada_snapshot, p.funcao_snapshot, p.nome_snapshot COLLATE NOCASE, p.id`,
       )
       .bind(reuniaoId),
   ]);
@@ -2850,7 +2912,14 @@ export async function obterReuniao(
     documentos: (documentos.results as Linha[]).map((documento) =>
       formatarDocumento(documento, todos),
     ),
-    presencas: (presencas.results as Linha[]).map((presenca) => formatarPresenca(presenca, todos)),
+    presencas: (todos
+      ? (presencas.results as Linha[])
+      : ordenarPeloNomeMostrado(
+          presencas.results as Linha[],
+          ["turma_normalizada_snapshot", "funcao_snapshot", ""],
+          nomeDaPresenca,
+        )
+    ).map((presenca) => formatarPresenca(presenca, todos)),
   };
 }
 
@@ -4219,7 +4288,7 @@ function formatarOpcaoVotacaoComVinculo(linha: Linha) {
 function formatarPresenca(linha: Linha, todos: boolean): PresencaPublica | PresencaAdministrativa {
   const publica: PresencaPublica = {
     id: numero(linha.id),
-    nome: string(linha.nome_snapshot),
+    nome: todos ? string(linha.nome_snapshot) : nomeDaPresenca(linha),
     nivelEnsino: string(linha.nivel_ensino_snapshot),
     serie: string(linha.serie_snapshot),
     turma: string(linha.turma_snapshot),

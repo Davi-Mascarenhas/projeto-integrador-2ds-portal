@@ -3,6 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
 import { readFile, readdir } from "node:fs/promises";
+import { abrirPortalMemoria } from "./apoio/portal-memoria.mjs";
+import { dataDoPortal } from "../app/conteudo/periodos.ts";
 
 test("as atas preservam os membros da equipe e salvam seus anexos sem publicações incompletas", async () => {
   const sqlite = new DatabaseSync(":memory:");
@@ -656,5 +658,359 @@ test("as atas preservam os membros da equipe e salvam seus anexos sem publicaç�
     assert.equal(sqlite.prepare("PRAGMA integrity_check").get().integrity_check, "ok");
   } finally {
     sqlite.close();
+  }
+});
+
+// a gestão aparece com os dois nomes e a ata guarda os nomes daquele dia
+test("a gestão mostra o nome de exibição e o completo na página e na ata", async () => {
+  const portal = await abrirPortalMemoria();
+  try {
+    const { chamar, sqlite } = portal;
+    const publico = { jar: new Map() };
+    const enviar = async (rota, method, corpo, esperado = 200) =>
+      (await (await chamar(rota, { method, corpo, esperado })).json()).item;
+    const membro = (nome, cargoChave, vaga, outros = {}) =>
+      enviar(
+        "/api/conteudo",
+        "POST",
+        {
+          tipo: "membros",
+          publicado: true,
+          dados: { nome, cargoChave, vaga, turno: "manha", turma: "1A", biografia: "", ...outros },
+        },
+        201,
+      );
+    const cartao = (html, nome) => {
+      const cartoes = html.match(/<article class="cartao-integrante">.*?<\/article>/gs) || [];
+      const achados = cartoes.filter((item) => item.includes(nome));
+      assert.equal(achados.length, 1, nome);
+      return achados[0];
+    };
+    const vezes = (texto, trecho) => texto.split(trecho).length - 1;
+    const ana = await membro("Ana Clara Souza", "presidente", "titular", {
+      nomeExibicao: "  Ana ",
+    });
+    const antigo = await membro("Bruno Lima Prado", "vice-presidente", "titular");
+    const igual = await membro("Caio Reis Nunes", "apoio", "apoio", {
+      nomeExibicao: "Caio Reis Nunes",
+    });
+    assert.equal("nomeExibicao" in antigo.dados, false);
+
+    const html = await (await chamar("/gestao", publico)).text();
+    const daAna = cartao(html, "Ana Clara Souza");
+    assert.match(daAna, /<h4><button[^>]*>Ana<\/button><\/h4>/);
+    assert.ok(daAna.indexOf(">Ana<") < daAna.indexOf(">Ana Clara Souza<"));
+    // quem tem um nome só continua com ele no título e sem repetição
+    for (const nome of ["Bruno Lima Prado", "Caio Reis Nunes"]) {
+      const unico = cartao(html, nome);
+      assert.match(unico, new RegExp(`<h4><button[^>]*>${nome}</button></h4>`));
+      assert.equal(vezes(unico, `>${nome}<`), 1);
+    }
+
+    await enviar(
+      "/api/conteudo",
+      "POST",
+      {
+        tipo: "membros",
+        publicado: false,
+        dados: { nome: "Nome", nomeExibicao: "a".repeat(181), cargoChave: "apoio", vaga: "apoio" },
+      },
+      400,
+    );
+
+    // a ata usa os nomes do cadastro e ignora os enviados pelo navegador
+    const presente = (item) => ({
+      membroId: item.id,
+      cargoChave: item.dados.cargoChave,
+      vaga: item.dados.vaga,
+      nomeExibicao: "Nome adulterado",
+    });
+    const reuniao = await enviar(
+      "/api/reunioes",
+      "POST",
+      {
+        dados: {
+          titulo: "Ata com dois nomes",
+          tipo: "representantes",
+          data: dataDoPortal(),
+          publicado: true,
+          membrosGecepPresentes: [ana, antigo, igual].map(presente),
+        },
+      },
+      201,
+    );
+    const ata = async () =>
+      (await (await chamar(`/api/reunioes/${reuniao.id}`, publico)).json()).item
+        .membrosGecepPresentes;
+    const retrato = await ata();
+    assert.deepEqual(
+      retrato.map((item) => [item.nome, item.nomeExibicao]),
+      [
+        ["Ana Clara Souza", "Ana"],
+        ["Bruno Lima Prado", undefined],
+        ["Caio Reis Nunes", "Caio Reis Nunes"],
+      ],
+    );
+    await enviar("/api/conteudo", "PUT", {
+      id: ana.id,
+      tipo: "membros",
+      publicado: true,
+      dados: { ...ana.dados, nome: "Ana Souza Prado", nomeExibicao: "Aninha" },
+    });
+    await enviar("/api/reunioes", "PUT", { id: reuniao.id, dados: { resumo: "Resumo revisado" } });
+    assert.deepEqual(await ata(), retrato);
+    assert.match(await (await chamar("/gestao", publico)).text(), />Aninha</);
+
+    // a ficha publicada só sai do ar e continua salva
+    await chamar(`/api/conteudo?id=${ana.id}`, { method: "DELETE", esperado: 409 });
+    await chamar("/api/conteudo", { method: "PUT", corpo: { id: ana.id, acao: "arquivar" } });
+    const guardado = sqlite.prepare("SELECT * FROM conteudos WHERE id = ?").get(ana.id);
+    assert.equal(guardado.publicado, 0);
+    assert.equal(JSON.parse(guardado.dados_json).nome, "Ana Souza Prado");
+    assert.equal(JSON.parse(guardado.dados_json).nomeExibicao, "Aninha");
+  } finally {
+    await portal.fechar();
+  }
+});
+
+// a presença mantém tudo o que a gestão liberou e troca somente o nome completo
+test("as presenças públicas não mostram o nome completo dos estudantes", async () => {
+  const portal = await abrirPortalMemoria();
+  try {
+    const { chamar, sqlite } = portal;
+    const publico = { jar: new Map() };
+    const enviar = async (rota, method, corpo, esperado = 200) =>
+      (await chamar(rota, { method, corpo, esperado })).json();
+    const criar = async (rota, corpo) => (await enviar(rota, "POST", corpo, 201)).item;
+    const mandatos = {};
+    for (const [funcao, nome, nomeExibicao] of [
+      ["titular", "Ana Clara Souza", "Ana Clara Souza"],
+      ["vice", "Beatriz Alves Moura", "Bia Moura"],
+      ["suplente", "Carlos Dias Ramos", ""],
+    ]) {
+      const turma = (mandatos.turma ??= await criar("/api/mapa", {
+        entidade: "turmas",
+        dados: {
+          nome: "2DS",
+          nivelEnsino: "medio",
+          serie: "2",
+          turno: "manha",
+          tipo: "aula_regular",
+          publicado: true,
+          ativo: true,
+        },
+      }));
+      mandatos[funcao] = await criar("/api/representantes", {
+        dados: {
+          turmaAtividadeId: turma.id,
+          turma: "2DS",
+          nivelEnsino: "medio",
+          serie: "2",
+          turno: "manha",
+          nome,
+          nomeExibicao,
+          funcao,
+          ativo: true,
+        },
+      });
+    }
+    const reuniao = await criar("/api/reunioes", {
+      dados: {
+        titulo: "Reunião das turmas",
+        tipo: "representantes",
+        data: dataDoPortal(),
+        publicado: true,
+      },
+    });
+    await enviar("/api/reunioes", "PUT", {
+      acao: "gerar_presencas",
+      id: reuniao.id,
+      filtros: {},
+    });
+    await criar("/api/reunioes", {
+      entidade: "presencas",
+      reuniaoId: reuniao.id,
+      dados: { nome: "Davi Nogueira Pires", turma: "3A", situacao: "ausente" },
+    });
+    const painel = async () =>
+      (await (await chamar(`/api/reunioes/${reuniao.id}?todos=1`)).json()).presencas;
+    for (const { id } of await painel())
+      await enviar("/api/reunioes", "PUT", {
+        entidade: "presencas",
+        id,
+        dados: { situacao: "justificada", observacaoPublica: "Avisou antes", publicado: true },
+      });
+    const internas = await painel();
+    const salvas = sqlite.prepare("SELECT * FROM presencas_reuniao ORDER BY id").all();
+    const consultar = async () =>
+      (await (await chamar(`/api/reunioes/${reuniao.id}`, publico)).json()).presencas;
+    const publicas = await consultar();
+    const nomes = (lista) => Object.fromEntries(lista.map((item) => [item.id, item.nome]));
+    const trocas = {
+      "Ana Clara Souza": "Ana S.",
+      "Bia Moura": "Bia Moura",
+      "Carlos Dias Ramos": "Carlos R.",
+      "Davi Nogueira Pires": "Davi P.",
+    };
+    assert.deepEqual(internas.map((item) => item.nome).sort(), Object.keys(trocas).sort());
+    assert.deepEqual(
+      nomes(publicas),
+      Object.fromEntries(internas.map((item) => [item.id, trocas[item.nome]])),
+    );
+    for (const item of publicas) {
+      assert.equal(item.situacao, "justificada");
+      assert.equal(item.observacaoPublica, "Avisou antes");
+      assert.equal("representanteId" in item, false);
+    }
+
+    // trocar o nome de exibição ou encerrar o mandato não muda a reunião passada
+    await enviar("/api/representantes", "PUT", {
+      id: mandatos.vice.id,
+      dados: { nomeExibicao: "Beatriz" },
+    });
+    await enviar("/api/representantes", "PUT", {
+      id: mandatos.titular.id,
+      dados: { ativo: false },
+    });
+    assert.deepEqual(nomes(await consultar()), nomes(publicas));
+    const html = await (
+      await chamar(`/eventos/reunioes/${reuniao.slug}?guia=presencas`, publico)
+    ).text();
+    for (const nome of ["Souza", "Ramos", "Pires", "Nogueira"]) assert.ok(!html.includes(nome));
+    assert.deepEqual(sqlite.prepare("SELECT * FROM presencas_reuniao ORDER BY id").all(), salvas);
+  } finally {
+    await portal.fechar();
+  }
+});
+
+test("a ordem das presenças públicas não revela o sobrenome", async () => {
+  const portal = await abrirPortalMemoria();
+  try {
+    const { chamar } = portal;
+    const criar = async (corpo) =>
+      (await (await chamar("/api/reunioes", { method: "POST", corpo, esperado: 201 })).json()).item;
+    const reuniao = await criar({
+      dados: { titulo: "Reunião", tipo: "representantes", data: dataDoPortal(), publicado: true },
+    });
+    const ids = [];
+    // o cadastro segue a ordem contrária à dos sobrenomes
+    for (const nome of ["Ana Clara Sousa", "Ana Beatriz Silva", "Ana Alice Sá", "Alice Zanin"])
+      ids.push(
+        (
+          await criar({
+            entidade: "presencas",
+            reuniaoId: reuniao.id,
+            dados: { nome, turma: "2A", funcao: "titular", publicado: true },
+          })
+        ).id,
+      );
+    const ler = async (final, opcoes) =>
+      (await (await chamar(`/api/reunioes/${reuniao.id}${final}`, opcoes)).json()).presencas;
+    assert.deepEqual(
+      (await ler("", { jar: new Map() })).map((item) => [item.id, item.nome]),
+      [
+        [ids[3], "Alice Z."],
+        [ids[0], "Ana S."],
+        [ids[1], "Ana S."],
+        [ids[2], "Ana S."],
+      ],
+    );
+    assert.deepEqual(
+      (await ler("?todos=1")).map((item) => item.nome),
+      ["Alice Zanin", "Ana Alice Sá", "Ana Beatriz Silva", "Ana Clara Sousa"],
+    );
+  } finally {
+    await portal.fechar();
+  }
+});
+
+// a ata fica como no dia da reunião mesmo depois de editar e arquivar o mandato
+test("a ata preserva o nome de exibição da época sem mostrar o nome completo", async () => {
+  const portal = await abrirPortalMemoria();
+  try {
+    const { chamar, sqlite } = portal;
+    const enviar = async (rota, method, corpo, esperado = 200) =>
+      (await (await chamar(rota, { method, corpo, esperado })).json()).item;
+    const turma = await enviar(
+      "/api/mapa",
+      "POST",
+      {
+        entidade: "turmas",
+        dados: {
+          nome: "2DS",
+          nivelEnsino: "medio",
+          serie: "2",
+          turno: "manha",
+          tipo: "aula_regular",
+          publicado: true,
+        },
+      },
+      201,
+    );
+    const criarMandato = (nome, nomeExibicao, funcao) =>
+      enviar(
+        "/api/representantes",
+        "POST",
+        {
+          dados: { turmaAtividadeId: turma.id, ...turma, turma: "2DS", nome, nomeExibicao, funcao },
+        },
+        201,
+      );
+    const bia = await criarMandato("Beatriz Alves Moura", "Bia Moura", "titular");
+    const ana = await criarMandato("Ana Clara Souza", "", "vice");
+    const reuniao = await enviar(
+      "/api/reunioes",
+      "POST",
+      {
+        dados: { titulo: "Reunião", tipo: "representantes", data: dataDoPortal(), publicado: true },
+      },
+      201,
+    );
+    for (const { id, nome } of [bia, ana])
+      await enviar(
+        "/api/reunioes",
+        "POST",
+        {
+          entidade: "presencas",
+          reuniaoId: reuniao.id,
+          dados: { nome, representanteId: id, situacao: "presente", publicado: true },
+        },
+        201,
+      );
+    const conferir = async () => {
+      const texto = await (await chamar(`/api/reunioes/${reuniao.id}`, { jar: new Map() })).text();
+      assert.deepEqual(
+        JSON.parse(texto).presencas.map((item) => [item.nome, item.situacao]),
+        [
+          ["Bia Moura", "presente"],
+          ["Ana S.", "presente"],
+        ],
+      );
+      assert.ok(!texto.includes("Souza"));
+      assert.ok(!texto.includes("Alves"));
+    };
+    await conferir();
+    const editar = (id, dados, esperado) =>
+      enviar("/api/representantes", "PUT", { id, dados }, esperado);
+    for (const [mandato, nomeExibicao] of [
+      [bia, "Beatriz"],
+      [ana, "Aninha Souza"],
+    ]) {
+      await editar(mandato.id, { nomeExibicao });
+      await conferir();
+      // o nome completo do mandato não muda na edição nem ao arquivar e restaurar
+      await editar(mandato.id, { nome: "Outro Nome Completo" }, 400);
+      await editar(mandato.id, { ativo: false });
+      await conferir();
+      await editar(mandato.id, { ativo: true, nome: "Outro Nome Completo" }, 400);
+      await editar(mandato.id, { ativo: true });
+      await conferir();
+      assert.equal(
+        sqlite.prepare("SELECT nome FROM representantes WHERE id = ?").get(mandato.id).nome,
+        mandato.nome,
+      );
+    }
+  } finally {
+    await portal.fechar();
   }
 });

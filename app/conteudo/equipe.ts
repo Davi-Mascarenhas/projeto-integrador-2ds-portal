@@ -18,7 +18,9 @@ import {
 
 type LinhaEquipe = { id: number; tipo: string; dados_json: string; criado_em: string };
 
-export async function listarMembrosEquipe(ano = anoDoPortal()): Promise<MembroEquipePresenca[]> {
+export async function listarMembrosEquipe(
+  ano = anoDoPortal(),
+): Promise<Array<MembroEquipePresenca & { nomeExibicao?: string }>> {
   await garantirBanco();
   const linhas = await getD1()
     .prepare(
@@ -33,7 +35,8 @@ export async function listarMembrosEquipe(ano = anoDoPortal()): Promise<MembroEq
       const anoDoMembro = Number(dados.ano || linha.criado_em.slice(0, 4));
       if (anoDoMembro !== ano) return [];
       const membro = dadosMembroEquipe(linha.id, dados);
-      return membro ? [membro] : [];
+      const nomeExibicao = String(dados.nomeExibicao || "").trim();
+      return membro ? [{ ...membro, ...(nomeExibicao && { nomeExibicao }) }] : [];
     } catch {
       return [];
     }
@@ -57,6 +60,8 @@ export async function prepararMembroEquipe(
   if (!vaga) throw new ErroJsonInvalido("Escolha a vaga deste integrante no cargo.");
   if (!turnosEquipe.some((turno) => turno.chave === String(dados.turno || "")))
     throw new ErroJsonInvalido("Escolha um turno válido para este integrante.");
+  if (String(dados.nomeExibicao ?? "").length > 180)
+    throw new ErroJsonInvalido("Informe um nome de exibição com até 180 caracteres.");
   // mantém o título publicado separado do cargo usado nas atas e nas senhas
   const mesmoCargo = anterior && obterCargoEquipe(anterior)?.chave === cargo.chave;
   const titulo = dados.cargoExibicao ?? (mesmoCargo ? apresentacaoMembro(anterior).titulo : "");

@@ -27,6 +27,7 @@ const camposPublicos: { [T in TipoConteudo]: readonly (keyof DadosPorTipo[T])[] 
   membros: [
     "ano",
     "nome",
+    "nomeExibicao",
     "cargo",
     "cargoChave",
     "cargoExibicao",

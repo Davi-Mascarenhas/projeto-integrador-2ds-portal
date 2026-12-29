@@ -260,7 +260,6 @@ export type ReuniaoPublica = {
 
 export type RepresentantePublico = {
   id?: number;
-  nome?: string;
   nomeExibicao?: string;
   nivelEnsino?: string;
   anoSerie?: string;
@@ -310,6 +309,43 @@ export function textoParticipante(valor: unknown): string {
     if (temTexto(participante.apelido)) return participante.apelido.trim();
   }
   return "";
+}
+
+// partículas e sufixos não servem de sobrenome na forma curta
+const particulasDoNome = new Set(["da", "das", "de", "di", "do", "dos", "du", "e"]);
+const sufixosDoNome = new Set(["filha", "filho", "jr", "junior", "neta", "neto", "sobrinho"]);
+
+function chaveDoNome(valor: string) {
+  return valor
+    .normalize("NFD")
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}]/gu, "");
+}
+
+// mostra o nome de exibição ou o primeiro nome com a inicial do último sobrenome
+export function nomePublico(nome: string, nomeExibicao?: string | null): string {
+  const escolhido = (nomeExibicao ?? "").replace(/\s+/g, " ").trim();
+  const chave = chaveDoNome(escolhido);
+  // o cadastro repete o nome completo quando o de exibição fica em branco
+  if (chave && chave !== chaveDoNome(nome)) return escolhido;
+  const [primeiro = "", ...restante] = nome
+    .normalize("NFC")
+    .split(/\s+/)
+    .map((parte) => parte.replace(/^[^\p{L}]+|[^\p{L}]+$/gu, ""))
+    .filter(Boolean);
+  const sobrenomes = restante.filter((parte) => !particulasDoNome.has(chaveDoNome(parte)));
+  const ultimo =
+    sobrenomes.findLast((parte) => !sufixosDoNome.has(chaveDoNome(parte))) ?? sobrenomes.at(-1);
+  if (!ultimo) return primeiro;
+  return `${primeiro} ${[...ultimo][0].toLocaleUpperCase("pt-BR")}.`;
+}
+
+// a gestão mostra os dois nomes e não repete quando existe um só
+export function nomesDaGestao(pessoa: { nome: string; nomeExibicao?: string }) {
+  const { nome, nomeExibicao } = pessoa;
+  if (!temTexto(nomeExibicao) || chaveDoNome(nomeExibicao) === chaveDoNome(nome))
+    return { principal: nome, completo: "" };
+  return { principal: nomeExibicao.trim(), completo: nome };
 }
 
 export function textos(valor: unknown): string[] {

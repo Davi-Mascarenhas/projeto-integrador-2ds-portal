@@ -20,6 +20,7 @@ import {
 } from "../lib/equipe";
 import { cargosPainel } from "../lib/cargos";
 import type { ChapaGecep, MembroGecep } from "../conteudo/tipos";
+import { nomesDaGestao } from "../eventos/modelo-publico";
 import {
   contatosDoMembro,
   enderecoContatoEquipe,
@@ -152,6 +153,7 @@ function CartaoIntegrante({
   abrir: (ficha: FichaAberta) => void;
 }) {
   const contatos = contatosDoMembro(integrante);
+  const { principal, completo } = nomesDaGestao(integrante);
   const detalhe = detalheEquipe(integrante);
   function abrirFicha(acionador: HTMLButtonElement, iniciarNosContatos = false) {
     abrir({ integrante, contatos, iniciarNosContatos, acionador });
@@ -167,9 +169,10 @@ function CartaoIntegrante({
           aria-haspopup="dialog"
           onClick={(evento) => abrirFicha(evento.currentTarget)}
         >
-          {integrante.nome}
+          {principal}
         </button>
       </h4>
+      {completo && <span>{completo}</span>}
       <strong>{integrante.cargo}</strong>
       {detalhe && <small>{detalhe}</small>}
       {integrante.turma && <b>{integrante.turma}</b>}
@@ -179,7 +182,7 @@ function CartaoIntegrante({
           type="button"
           className="contato-integrante"
           aria-haspopup="dialog"
-          aria-label={`Contato de ${integrante.nome}`}
+          aria-label={`Contato de ${principal}`}
           onClick={(evento) => abrirFicha(evento.currentTarget, true)}
         >
           Contato ›
@@ -195,6 +198,7 @@ function FichaIntegrante({ ficha, fechar }: { ficha: FichaAberta; fechar: () => 
   const janela = useRef<HTMLDialogElement>(null);
   const primeiroContato = useRef<HTMLAnchorElement>(null);
   const titulo = useId();
+  const { principal, completo } = nomesDaGestao(integrante);
   const detalhe = detalheEquipe(integrante);
 
   // consulta rápida dos links durante o teste da ficha
@@ -239,7 +243,8 @@ function FichaIntegrante({ ficha, fechar }: { ficha: FichaAberta; fechar: () => 
       <header className="topo-ficha-integrante">
         <div>
           <small>{integrante.diretoria}</small>
-          <h2 id={titulo}>{integrante.nome}</h2>
+          <h2 id={titulo}>{principal}</h2>
+          {completo && <span>{completo}</span>}
         </div>
         <button
           className="botao-secundario"

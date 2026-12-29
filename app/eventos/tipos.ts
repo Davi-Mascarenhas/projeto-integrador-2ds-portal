@@ -395,7 +395,6 @@ export type ContatoRepresentante = { tipo: "whatsapp" | "email" | "telefone"; va
 export type RepresentantePublico = {
   ano: number;
   id: number;
-  nome: string;
   nomeExibicao: string;
   nivelEnsino: string;
   serie: string;
@@ -412,6 +411,7 @@ export type RepresentantePublico = {
 };
 
 export type RepresentanteAdministrativo = RepresentantePublico & {
+  nome: string;
   turmaAtividadeId: number | null;
   observacaoInterna: string;
   contatos: ContatoRepresentante[];

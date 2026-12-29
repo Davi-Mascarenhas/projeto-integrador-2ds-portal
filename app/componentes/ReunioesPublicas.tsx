@@ -17,6 +17,7 @@ import {
   classeSituacao,
   formatarData,
   formatarDataHora,
+  nomesDaGestao,
   normalizarBusca,
   rotuloSituacao,
   temTexto,
@@ -548,14 +549,16 @@ type FiltrosPresenca = {
 // mostra os nomes guardados na ata sem consultar a equipe atual
 function MembrosGecepPresentes({ membros }: { membros: MembroGecepPresente[] }) {
   if (!membros?.length) return null;
+  const pessoas = membros.map((membro) => ({ ...membro, ...nomesDaGestao(membro) }));
   return (
     <section className="bloco-conteudo-evento">
       <h2>Membros do GECEP presentes</h2>
       <p>Integrantes e cargos preservados no registro desta reunião.</p>
       <div className="itens-reuniao">
-        {membros.map((membro) => (
+        {pessoas.map((membro) => (
           <article key={`${membro.membroId}-${membro.cargoChave}-${membro.vaga}`}>
-            <h3>{membro.nome}</h3>
+            <h3>{membro.principal}</h3>
+            {membro.completo && <p>{membro.completo}</p>}
             <dl>
               <div>
                 <dt>Cargo</dt>

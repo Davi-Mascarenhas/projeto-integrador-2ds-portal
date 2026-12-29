@@ -42,10 +42,6 @@ function rotuloNivel(valor: string) {
   );
 }
 
-function nomeRepresentante(representante: RepresentantePublico) {
-  return representante.nomeExibicao || representante.nome;
-}
-
 function periodoMandato(representante: RepresentantePublico) {
   const inicio = formatarData(representante.inicioMandato);
   const fim = formatarData(representante.fimMandato);
@@ -113,13 +109,13 @@ export function PaginaRepresentantes({
       [...(dados?.itens || [])].sort((a, b) => {
         const valorA =
           ordenacao === "nome"
-            ? nomeRepresentante(a)
+            ? a.nomeExibicao
             : ordenacao === "turma"
               ? `${a.serie} ${a.turma}`
               : a.turno;
         const valorB =
           ordenacao === "nome"
-            ? nomeRepresentante(b)
+            ? b.nomeExibicao
             : ordenacao === "turma"
               ? `${b.serie} ${b.turma}`
               : b.turno;
@@ -333,7 +329,7 @@ export function PaginaRepresentantes({
                       aria-expanded={aberto}
                       onClick={() => abrirDetalhe(representante.id, "cartao")}
                     >
-                      {nomeRepresentante(representante)}{" "}
+                      {representante.nomeExibicao}{" "}
                       <span aria-hidden="true">{aberto ? "⌃" : "›"}</span>
                     </button>
                   </h2>
@@ -411,7 +407,7 @@ export function PaginaRepresentantes({
                             aria-expanded={aberto}
                             onClick={() => abrirDetalhe(representante.id, "tabela")}
                           >
-                            {nomeRepresentante(representante)}{" "}
+                            {representante.nomeExibicao}{" "}
                             <span aria-hidden="true">{aberto ? "⌃" : "›"}</span>
                           </button>
                         </td>
@@ -470,7 +466,7 @@ function DetalheRepresentante({ id }: { id: number }) {
   return (
     <section
       className="detalhe-representante-publico"
-      aria-label={`Dados de ${nomeRepresentante(item)}`}
+      aria-label={`Dados de ${item.nomeExibicao}, turma ${item.turma}`}
     >
       <dl className="dados-mandato">
         <div>
