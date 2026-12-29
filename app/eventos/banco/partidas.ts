@@ -388,7 +388,7 @@ export async function validarAlteracaoPartida(linha: Linha, valor: unknown, edic
       mesclado.placarPublicado = false;
     }
   }
-  const dados = validarPartida(mesclado, false);
+  const dados = validarPartida(mesclado, false, atual);
   // mudar só o local ou a data não reabre a conferência de um placar antigo
   const resultadoMudou = resultadoDivergiu(linha, dados);
   if (resultadoMudou) {

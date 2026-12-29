@@ -34,6 +34,8 @@ import {
   obterDocumentoParaSincronizacao,
 } from "../../eventos/banco/comum";
 import { booleano, dadosDoCorpo, ErroEventos, objetoRecebido } from "../../eventos/validacao";
+import { campoMotivo } from "../../eventos/campos-texto";
+import { textoRecebido } from "../../lib/entrada";
 import {
   edicaoDoCorpo,
   prepararEscrita,
@@ -134,7 +136,7 @@ export async function PUT(request: Request) {
               corpo.partidaId,
               corpo.dados,
               booleano(corpo.confirmarImpacto, false),
-              String(corpo.motivo ?? ""),
+              textoRecebido(corpo.motivo, ...campoMotivo),
               edicaoDoCorpo(corpo),
             ),
           );
@@ -144,7 +146,7 @@ export async function PUT(request: Request) {
             corpo.partidaId,
             corpo.dados,
             booleano(corpo.confirmarImpacto, false),
-            String(corpo.motivo ?? ""),
+            textoRecebido(corpo.motivo, ...campoMotivo),
             edicaoDoCorpo(corpo),
           ),
         );
@@ -182,7 +184,7 @@ export async function PUT(request: Request) {
             corpo.id,
             dados,
             booleano(corpo.confirmarImpacto ?? dados.confirmarImpacto, false),
-            String(corpo.motivo ?? dados.motivo ?? ""),
+            textoRecebido(corpo.motivo ?? dados.motivo, ...campoMotivo),
             edicaoDoCorpo(corpo),
           ),
         });

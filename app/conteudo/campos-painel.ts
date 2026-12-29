@@ -18,8 +18,12 @@ export type CampoPainel = {
   dependeDe?: string;
   obrigatorio?: boolean;
   dica?: string;
+  limite?: number;
   opcoes?: Array<{ valor: string; nome: string }>;
 };
+
+// vale para os campos que não têm um limite próprio
+export const limiteTextoConteudo = 12_000;
 
 // define os textos e campos de cada seção do painel
 export const configuracaoPainel: Record<
@@ -38,18 +42,20 @@ export const configuracaoPainel: Record<
     descricao: "Banner da gestão, eleição, plano de ação, fotos e links.",
     campos: [
       { chave: "ano", rotulo: "Ano da gestão", tipo: "number", obrigatorio: true },
-      { chave: "nome", rotulo: "Nome da chapa", tipo: "text", obrigatorio: true },
+      { chave: "nome", rotulo: "Nome da chapa", tipo: "text", limite: 120, obrigatorio: true },
       {
         chave: "tituloBanner",
         rotulo: "Título do banner",
         tipo: "text",
+        limite: 100,
         dica: "Opcional. Ex.: Gestão Chapa União.",
       },
-      { chave: "numeroChapa", rotulo: "Número da chapa", tipo: "text" },
+      { chave: "numeroChapa", rotulo: "Número da chapa", tipo: "text", limite: 30 },
       {
         chave: "resumo",
         rotulo: "Apresentação curta",
         tipo: "textarea",
+        limite: 300,
         obrigatorio: true,
         dica: "Um texto curto para apresentar a chapa no banner.",
       },
@@ -82,7 +88,7 @@ export const configuracaoPainel: Record<
     singular: "compromisso",
     descricao: "Datas, avisos e links para notícias, jogos, projetos e outras páginas.",
     campos: [
-      { chave: "titulo", rotulo: "Título", tipo: "text", obrigatorio: true },
+      { chave: "titulo", rotulo: "Título", tipo: "text", limite: 180, obrigatorio: true },
       { chave: "data", rotulo: "Primeiro dia", tipo: "date", obrigatorio: true },
       {
         chave: "dataFim",
@@ -101,7 +107,13 @@ export const configuracaoPainel: Record<
           { valor: "semestral", nome: "Semestral e subsequente" },
         ],
       },
-      { chave: "descricao", rotulo: "Descrição curta", tipo: "textarea", obrigatorio: true },
+      {
+        chave: "descricao",
+        rotulo: "Descrição curta",
+        tipo: "textarea",
+        limite: 1600,
+        obrigatorio: true,
+      },
       {
         chave: "paginaUrl",
         rotulo: "Página relacionada",
@@ -116,7 +128,7 @@ export const configuracaoPainel: Record<
     singular: "item de cardápio",
     descricao: "Merenda por data e turno e cardápios da APMF, GECEP e robótica.",
     campos: [
-      { chave: "titulo", rotulo: "Prato ou produto", tipo: "text", obrigatorio: true },
+      { chave: "titulo", rotulo: "Prato ou produto", tipo: "text", limite: 180, obrigatorio: true },
       {
         chave: "categoria",
         rotulo: "Setor",
@@ -175,11 +187,12 @@ export const configuracaoPainel: Record<
         obrigatorio: true,
         dica: "O portal começa no ano atual e preserva as gestões anteriores no arquivo.",
       },
-      { chave: "nome", rotulo: "Nome completo", tipo: "text", obrigatorio: true },
+      { chave: "nome", rotulo: "Nome completo", tipo: "text", limite: 180, obrigatorio: true },
       {
         chave: "nomeExibicao",
         rotulo: "Nome de exibição",
         tipo: "text",
+        limite: 180,
         dica: "Opcional. Aparece em destaque, com o nome completo logo abaixo.",
       },
       { chave: "cargo", rotulo: "Cargo", tipo: "text", obrigatorio: true },
@@ -205,7 +218,7 @@ export const configuracaoPainel: Record<
     singular: "evento",
     descricao: "Agenda, reuniões, assembleias, campanhas e atividades.",
     campos: [
-      { chave: "titulo", rotulo: "Título", tipo: "text", obrigatorio: true },
+      { chave: "titulo", rotulo: "Título", tipo: "text", limite: 180, obrigatorio: true },
       { chave: "data", rotulo: "Data", tipo: "date", obrigatorio: true },
       { chave: "horario", rotulo: "Horário", tipo: "text", obrigatorio: true, dica: "Ex.: 12h30" },
       { chave: "local", rotulo: "Local", tipo: "text", obrigatorio: true },
@@ -220,7 +233,7 @@ export const configuracaoPainel: Record<
     singular: "notícia",
     descricao: "Avisos, resultados, campanhas e comunicados públicos.",
     campos: [
-      { chave: "titulo", rotulo: "Título", tipo: "text", obrigatorio: true },
+      { chave: "titulo", rotulo: "Título", tipo: "text", limite: 180, obrigatorio: true },
       { chave: "data", rotulo: "Data de publicação", tipo: "date", obrigatorio: true },
       { chave: "categoria", rotulo: "Categoria", tipo: "text", obrigatorio: true },
       { chave: "resumo", rotulo: "Resumo", tipo: "textarea", obrigatorio: true },
@@ -318,7 +331,7 @@ export const configuracaoPainel: Record<
         obrigatorio: true,
         dica: "O portal começa no ano atual e preserva as gestões anteriores no arquivo.",
       },
-      { chave: "titulo", rotulo: "Título", tipo: "text", obrigatorio: true },
+      { chave: "titulo", rotulo: "Título", tipo: "text", limite: 180, obrigatorio: true },
       { chave: "categoria", rotulo: "Categoria", tipo: "text", obrigatorio: true },
       {
         chave: "estado",
@@ -341,7 +354,7 @@ export const configuracaoPainel: Record<
     singular: "documento",
     descricao: "Biblioteca privada, versões do Estatuto e Regimento e documentos publicados.",
     campos: [
-      { chave: "titulo", rotulo: "Título", tipo: "text", obrigatorio: true },
+      { chave: "titulo", rotulo: "Título", tipo: "text", limite: 180, obrigatorio: true },
       { chave: "categoria", rotulo: "Categoria", tipo: "text", obrigatorio: true },
       {
         chave: "tipo",
@@ -363,7 +376,7 @@ export const configuracaoPainel: Record<
     descricao:
       "Atualize os endereços de atendimento presencial, Instagram e WhatsApp. As mensagens pelo portal ficam em Sugestões.",
     campos: [
-      { chave: "titulo", rotulo: "Nome do canal", tipo: "text", obrigatorio: true },
+      { chave: "titulo", rotulo: "Nome do canal", tipo: "text", limite: 180, obrigatorio: true },
       { chave: "descricao", rotulo: "Descrição", tipo: "textarea", obrigatorio: true },
       { chave: "link", rotulo: "Endereço de destino", tipo: "url", obrigatorio: true },
       {
@@ -394,7 +407,7 @@ export const configuracaoPainel: Record<
     singular: "movimentação",
     descricao: "Entradas, saídas, categorias, valores e comprovantes.",
     campos: [
-      { chave: "descricao", rotulo: "Descrição", tipo: "text", obrigatorio: true },
+      { chave: "descricao", rotulo: "Descrição", tipo: "text", limite: 180, obrigatorio: true },
       { chave: "data", rotulo: "Data", tipo: "date", obrigatorio: true },
       {
         chave: "tipo",
@@ -412,6 +425,18 @@ export const configuracaoPainel: Record<
     ],
   },
 };
+
+// completa os campos que a ficha da equipe mostra fora da lista
+const camposDaEquipe: CampoPainel[] = [
+  { chave: "cargoExibicao", rotulo: "Cargo", tipo: "text", limite: 120 },
+  { chave: "contato", rotulo: "Contato", tipo: "url" },
+];
+
+// o servidor usa o mesmo nome e o mesmo limite que a tela mostra
+export function campoDoConteudo(tipo: TipoConteudo, chave: string): CampoPainel | undefined {
+  const extras = tipo === "membros" ? camposDaEquipe : [];
+  return [...extras, ...configuracaoPainel[tipo].campos].find((campo) => campo.chave === chave);
+}
 
 // define a ordem das seções no painel
 export const tiposConteudoPainel: TipoConteudo[] = [

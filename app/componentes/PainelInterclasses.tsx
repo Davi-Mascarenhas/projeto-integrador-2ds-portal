@@ -58,6 +58,14 @@ import {
   type ParticipantePainel as Participante,
   type PartidaPainel as Partida,
 } from "../eventos/respostas-painel";
+import {
+  campoMotivo,
+  camposAtualizacao,
+  camposCampeonato,
+  camposDocumento,
+  camposFase,
+  camposPartida,
+} from "../eventos/campos-texto";
 
 type FormularioAtualizacao = Omit<AtualizacaoCampeonato, "atualizadoEm" | "publicado"> & {
   publicacao: "manter" | "publicar" | "ocultar";
@@ -352,7 +360,7 @@ export default function PainelInterclasses({
           ? {
               ...atual,
               arquivoUrl: resultado.url,
-              titulo: atual.titulo || resultado.nome || arquivo.name,
+              titulo: atual.titulo || (resultado.nome || arquivo.name).slice(0, 180),
             }
           : atual,
       );
@@ -2073,11 +2081,17 @@ function EtapaInformacoes({
       </p>
       <div className="pev-grade-campos">
         <Campo rotulo="Nome do campeonato">
-          <input value={formulario.nome} onChange={(e) => mudar("nome", e.target.value)} required />
+          <input
+            value={formulario.nome}
+            maxLength={camposCampeonato.nome[1]}
+            onChange={(e) => mudar("nome", e.target.value)}
+            required
+          />
         </Campo>
         <Campo rotulo="Edição">
           <input
             value={formulario.edicao}
+            maxLength={camposCampeonato.edicao[1]}
             onChange={(e) => mudar("edicao", e.target.value)}
             placeholder="Ex.: 2026 ou 12ª edição"
           />
@@ -2124,6 +2138,7 @@ function EtapaInformacoes({
           <textarea
             rows={7}
             value={formulario.descricao}
+            maxLength={camposCampeonato.descricao[1]}
             onChange={(e) => mudar("descricao", e.target.value)}
           />
         </Campo>
@@ -2135,6 +2150,7 @@ function EtapaInformacoes({
           <textarea
             rows={3}
             value={formulario.premiacao}
+            maxLength={camposCampeonato.premiacao[1]}
             onChange={(e) => mudar("premiacao", e.target.value)}
             placeholder="1º lugar: troféu e medalhas&#10;2º lugar: medalhas"
           />
@@ -2142,16 +2158,22 @@ function EtapaInformacoes({
         <Campo rotulo="Organização">
           <input
             value={formulario.organizacao}
+            maxLength={camposCampeonato.organizacao[1]}
             onChange={(e) => mudar("organizacao", e.target.value)}
           />
         </Campo>
         <Campo rotulo="Local ou locais">
-          <input value={formulario.locais} onChange={(e) => mudar("locais", e.target.value)} />
+          <input
+            value={formulario.locais}
+            maxLength={camposCampeonato.locais[1]}
+            onChange={(e) => mudar("locais", e.target.value)}
+          />
         </Campo>
         <Campo rotulo="Endereço da imagem de capa" dica="Aceita endereço HTTPS ou arquivo interno.">
           <input
             type="text"
             value={formulario.imagemCapaUrl}
+            maxLength={camposCampeonato.imagemCapaUrl[1]}
             onChange={(e) => mudar("imagemCapaUrl", e.target.value)}
             placeholder="https:// ou /api/arquivos/…"
           />
@@ -2260,6 +2282,7 @@ function EtapaModalidade({
         <Campo rotulo="Categoria">
           <input
             value={formulario.categoria}
+            maxLength={camposCampeonato.categoria[1]}
             onChange={(e) => mudar("categoria", e.target.value)}
             placeholder="Ex.: feminino, masculino ou mista"
           />
@@ -2276,6 +2299,7 @@ function EtapaModalidade({
         <Campo rotulo="Fase atual">
           <input
             value={formulario.faseAtual}
+            maxLength={camposCampeonato.faseAtual[1]}
             onChange={(e) => mudar("faseAtual", e.target.value)}
             placeholder="Ex.: quartas de final"
           />
@@ -2284,6 +2308,7 @@ function EtapaModalidade({
           <textarea
             rows={8}
             value={formulario.regulamento}
+            maxLength={camposCampeonato.regulamento[1]}
             onChange={(e) => mudar("regulamento", e.target.value)}
           />
         </Campo>
@@ -2291,6 +2316,7 @@ function EtapaModalidade({
           <textarea
             rows={4}
             value={formulario.observacoesPublicas}
+            maxLength={camposCampeonato.observacoesPublicas[1]}
             onChange={(e) => mudar("observacoesPublicas", e.target.value)}
           />
         </Campo>
@@ -2298,6 +2324,7 @@ function EtapaModalidade({
           <textarea
             rows={4}
             value={formulario.observacoesInternas}
+            maxLength={camposCampeonato.observacoesInternas[1]}
             onChange={(e) => mudar("observacoesInternas", e.target.value)}
           />
         </Campo>
@@ -2383,6 +2410,7 @@ function GestaoConteudoInterclasse({
           <Campo rotulo="Título">
             <input
               value={documento.titulo}
+              maxLength={camposDocumento.titulo[1]}
               onChange={(e) => setDocumento({ ...documento, titulo: e.target.value })}
               required
             />
@@ -2412,6 +2440,7 @@ function GestaoConteudoInterclasse({
             <textarea
               rows={4}
               value={documento.descricao}
+              maxLength={camposDocumento.descricao[1]}
               onChange={(e) => setDocumento({ ...documento, descricao: e.target.value })}
             />
           </Campo>
@@ -2419,6 +2448,7 @@ function GestaoConteudoInterclasse({
             <input
               type="text"
               value={documento.linkExterno}
+              maxLength={camposDocumento.linkExterno[1]}
               onChange={(e) => setDocumento({ ...documento, linkExterno: e.target.value })}
               placeholder="https://"
             />
@@ -2504,6 +2534,7 @@ function GestaoConteudoInterclasse({
           <Campo rotulo="Título">
             <input
               value={atualizacao.titulo}
+              maxLength={camposAtualizacao.titulo[1]}
               onChange={(e) => setAtualizacao({ ...atualizacao, titulo: e.target.value })}
               required
             />
@@ -2527,6 +2558,7 @@ function GestaoConteudoInterclasse({
             <textarea
               rows={6}
               value={atualizacao.texto}
+              maxLength={camposAtualizacao.texto[1]}
               onChange={(e) => setAtualizacao({ ...atualizacao, texto: e.target.value })}
             />
           </Campo>
@@ -3027,6 +3059,7 @@ function EtapaChave({
             <Campo rotulo="Nome">
               <input
                 value={fase.nome}
+                maxLength={camposFase.nome[1]}
                 onChange={(e) => setFase({ ...fase, nome: e.target.value })}
                 required
               />
@@ -3140,6 +3173,7 @@ function EtapaChave({
             <Campo rotulo="Rodada">
               <input
                 value={partida.rodada}
+                maxLength={camposPartida.rodada[1]}
                 onChange={(e) => setPartida({ ...partida, rodada: e.target.value })}
               />
             </Campo>
@@ -3160,6 +3194,7 @@ function EtapaChave({
             <Campo rotulo="Local">
               <input
                 value={partida.local}
+                maxLength={camposPartida.local[1]}
                 onChange={(e) => setPartida({ ...partida, local: e.target.value })}
               />
             </Campo>
@@ -3757,6 +3792,7 @@ function FormularioResultadoRapido({
             <Campo rotulo="Local" largo>
               <input
                 value={resultado.local}
+                maxLength={camposPartida.local[1]}
                 onChange={(evento) => setResultado({ ...resultado, local: evento.target.value })}
               />
             </Campo>
@@ -3764,6 +3800,7 @@ function FormularioResultadoRapido({
               <textarea
                 rows={3}
                 value={resultado.resumo}
+                maxLength={camposPartida.resumo[1]}
                 onChange={(evento) => setResultado({ ...resultado, resumo: evento.target.value })}
                 placeholder="Conte como foi a partida…"
               />
@@ -3776,6 +3813,7 @@ function FormularioResultadoRapido({
                 <Campo rotulo="Forma da vitória" largo>
                   <input
                     value={resultado.formaVitoria}
+                    maxLength={camposPartida.formaVitoria[1]}
                     onChange={(evento) =>
                       setResultado({ ...resultado, formaVitoria: evento.target.value })
                     }
@@ -3787,6 +3825,7 @@ function FormularioResultadoRapido({
                 <textarea
                   rows={3}
                   value={resultado.destaques}
+                  maxLength={camposPartida.destaques[1]}
                   onChange={(evento) =>
                     setResultado({ ...resultado, destaques: evento.target.value })
                   }
@@ -3796,6 +3835,7 @@ function FormularioResultadoRapido({
                 <textarea
                   rows={3}
                   value={resultado.observacoesPublicas}
+                  maxLength={camposPartida.observacoesPublicas[1]}
                   onChange={(evento) =>
                     setResultado({ ...resultado, observacoesPublicas: evento.target.value })
                   }
@@ -3805,6 +3845,7 @@ function FormularioResultadoRapido({
                 <textarea
                   rows={3}
                   value={resultado.observacoesInternas}
+                  maxLength={camposPartida.observacoesInternas[1]}
                   onChange={(evento) =>
                     setResultado({ ...resultado, observacoesInternas: evento.target.value })
                   }
@@ -3817,6 +3858,7 @@ function FormularioResultadoRapido({
               <textarea
                 rows={2}
                 value={resultado.motivo}
+                maxLength={campoMotivo[1]}
                 onChange={(evento) => setResultado({ ...resultado, motivo: evento.target.value })}
                 required
               />
@@ -3956,6 +3998,7 @@ function FormularioResultado({
           <Campo rotulo="Rodada">
             <input
               value={resultado.rodada}
+              maxLength={camposPartida.rodada[1]}
               onChange={(e) => setResultado({ ...resultado, rodada: e.target.value })}
             />
           </Campo>
@@ -4066,6 +4109,7 @@ function FormularioResultado({
           <Campo rotulo="Local">
             <input
               value={resultado.local}
+              maxLength={camposPartida.local[1]}
               onChange={(e) => setResultado({ ...resultado, local: e.target.value })}
             />
           </Campo>
@@ -4146,6 +4190,7 @@ function FormularioResultado({
               <Campo rotulo="Forma da vitória">
                 <input
                   value={resultado.formaVitoria}
+                  maxLength={camposPartida.formaVitoria[1]}
                   onChange={(e) => setResultado({ ...resultado, formaVitoria: e.target.value })}
                   placeholder="Placar, W.O., decisão…"
                 />
@@ -4176,6 +4221,7 @@ function FormularioResultado({
             <textarea
               rows={4}
               value={resultado.resumo}
+              maxLength={camposPartida.resumo[1]}
               onChange={(e) => setResultado({ ...resultado, resumo: e.target.value })}
             />
           </Campo>
@@ -4183,6 +4229,7 @@ function FormularioResultado({
             <textarea
               rows={3}
               value={resultado.destaques}
+              maxLength={camposPartida.destaques[1]}
               onChange={(e) => setResultado({ ...resultado, destaques: e.target.value })}
             />
           </Campo>
@@ -4190,6 +4237,7 @@ function FormularioResultado({
             <textarea
               rows={3}
               value={resultado.observacoesPublicas}
+              maxLength={camposPartida.observacoesPublicas[1]}
               onChange={(e) => setResultado({ ...resultado, observacoesPublicas: e.target.value })}
             />
           </Campo>
@@ -4197,6 +4245,7 @@ function FormularioResultado({
             <textarea
               rows={3}
               value={resultado.observacoesInternas}
+              maxLength={camposPartida.observacoesInternas[1]}
               onChange={(e) => setResultado({ ...resultado, observacoesInternas: e.target.value })}
             />
           </Campo>
@@ -4209,6 +4258,7 @@ function FormularioResultado({
               <textarea
                 rows={3}
                 value={resultado.motivo}
+                maxLength={campoMotivo[1]}
                 onChange={(e) => setResultado({ ...resultado, motivo: e.target.value })}
                 required
               />

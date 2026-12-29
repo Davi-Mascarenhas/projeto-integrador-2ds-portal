@@ -3,6 +3,7 @@ import { garantirBanco } from "../../../db/inicializar";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
 import { contemTexto } from "../../lib/busca";
 import { ErroJsonInvalido, lerObjetoJson } from "../../lib/corpo-json";
+import { idRecebido, textoRecebido } from "../../lib/entrada";
 import {
   consumirTentativa,
   guardarNavegador,
@@ -111,15 +112,17 @@ export async function POST(request: Request) {
     // campo escondido para bloquear robôs simples
     if (String(corpo.site ?? "").trim()) return new Response(null, { status: 204 });
 
-    // limpa e limita todos os campos
+    // limpa e confere todos os campos
     const anonimo = corpo.anonimo === true;
-    const nome = anonimo ? "" : texto(corpo.nome, 100);
-    const turma = anonimo ? "" : texto(corpo.turma, 60);
-    const assunto = texto(corpo.assunto, 80);
-    const titulo = texto(corpo.titulo, 160);
-    const mensagem = texto(corpo.mensagem, 5000);
-    const tipoContato = anonimo ? "" : texto(corpo.tipoContato, 20).toLowerCase();
-    const contato = anonimo ? "" : texto(corpo.contato, 200);
+    const nome = anonimo ? "" : textoRecebido(corpo.nome, "Nome", 100);
+    const turma = anonimo ? "" : textoRecebido(corpo.turma, "Turma", 60);
+    const assunto = textoRecebido(corpo.assunto, "Tipo de participação", 80);
+    const titulo = textoRecebido(corpo.titulo, "Título da mensagem", 160);
+    const mensagem = textoRecebido(corpo.mensagem, "Mensagem", 5000);
+    const tipoContato = anonimo
+      ? ""
+      : textoRecebido(corpo.tipoContato, "Tipo de contato", 20).toLowerCase();
+    const contato = anonimo ? "" : textoRecebido(corpo.contato, "Meio de contato", 200);
 
     // confirma os campos obrigatórios
     if ((!anonimo && (!nome || !turma)) || !assunto || !titulo || mensagem.length < 10) {
@@ -204,9 +207,9 @@ export async function PUT(request: Request) {
     await garantirBanco();
     const corpo = await lerObjetoJson(request);
     // valida o identificador e o novo estado
-    const id = Number(corpo.id);
+    const id = idRecebido(corpo.id, "Dados inválidos.");
     const status = String(corpo.status ?? "");
-    if (!Number.isInteger(id) || !estados.includes(status)) {
+    if (!estados.includes(status)) {
       return Response.json({ erro: "Dados inválidos." }, { status: 400 });
     }
     // atualiza o estado da mensagem
@@ -232,13 +235,6 @@ export async function DELETE(request: Request) {
     { erro: "As mensagens não podem ser apagadas. Arquive a mensagem para mantê-la no histórico." },
     { status: 405, headers: { Allow: "GET, POST, PUT" } },
   );
-}
-
-// transforma um valor em texto curto
-function texto(valor: unknown, limite: number) {
-  return String(valor ?? "")
-    .trim()
-    .slice(0, limite);
 }
 
 // transforma uma linha do banco em resposta da api

@@ -240,7 +240,11 @@ async function salvarParticipante(idRecebido: unknown, valor: unknown, inicio: E
     .first<Linha>();
   if (!linha) throw new ErroEventos("Participante não encontrado.", 404);
   const existente = formatarParticipante(linha);
-  const dados = validarParticipante({ ...existente, ...(valor as object) }, existente.nome);
+  const dados = validarParticipante(
+    { ...existente, ...(valor as object) },
+    existente.nome,
+    existente,
+  );
   await validarTurmasRelacionadas([dados]);
   if (dados.ativo)
     await impedirParticipanteDuplicado(numero(linha.campeonato_id), dados.nomeNormalizado, id);

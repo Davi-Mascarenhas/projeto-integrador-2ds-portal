@@ -139,7 +139,10 @@ test("o portal guarda o título e a miniatura sem mudar a foto nem o cargo das a
     const publicos = (
       await (await portal.chamar(api + "?tipo=membros&ano=todos", { jar: new Map() })).json()
     ).itens;
-    assert.deepEqual(publicos.find((pessoa) => pessoa.id === item.id).dados, item.dados);
+    // a área do painel não faz parte da ficha pública
+    const ficha = { ...item.dados };
+    delete ficha.areaResponsavel;
+    assert.deepEqual(publicos.find((pessoa) => pessoa.id === item.id).dados, ficha);
     assert.equal(item.dados.diretoria, "Diretoria de Assuntos de Esporte e Lazer");
     assert.equal(item.dados.cargo, item.dados.diretoria);
     assert.equal(item.dados.cargoExibicao, dados.cargoExibicao);

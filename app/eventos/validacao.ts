@@ -36,6 +36,32 @@ import {
   padraoTurmaInterclasse,
   tipoDaVitoria,
 } from "./interclasse-utilitarios";
+import {
+  camposAtualizacao,
+  camposCampeonato,
+  camposDocumento,
+  camposEvento,
+  camposFase,
+  camposItem,
+  camposParticipante,
+  camposPartida,
+  camposPresenca,
+  camposRepresentante,
+  camposReuniao,
+  camposVotacao,
+  limiteOpcao,
+} from "./campos-texto";
+import {
+  enderecoRecebido,
+  idRecebido,
+  leitorDeTextos,
+  numeroRecebido,
+  textoEditado,
+  textoRecebido,
+} from "../lib/entrada";
+
+// o registro como estava antes da edição
+type Salvo = object | null;
 
 export class ErroEventos extends Error {
   status: number;
@@ -63,9 +89,7 @@ export function dadosDoCorpo(valor: unknown) {
 
 export function idPositivo(valor: unknown, rotulo = "registro") {
   // uma lista ou um valor lógico não pode virar número sozinho
-  const id = typeof valor === "number" || typeof valor === "string" ? Number(valor) : 0;
-  if (!Number.isInteger(id) || id <= 0) throw new ErroEventos(`Escolha um ${rotulo} válido.`);
-  return id;
+  return idRecebido(valor, `Escolha um ${rotulo} válido.`);
 }
 
 // lê as presenças marcadas na tela, sempre de 1 a 500 e sem repetir
@@ -86,9 +110,10 @@ export function limiteValido(parametros: URLSearchParams, maximo = 100) {
   return inteiroIntervalo(parametros.get("limite"), 20, 1, maximo, "limite");
 }
 
-export function validarEventoInterno(valor: unknown, slugSalvo = "") {
+export function validarEventoInterno(valor: unknown, slugSalvo = "", salvo?: Salvo) {
   const dados = objetoRecebido(valor);
-  const titulo = textoObrigatorio(dados.titulo, 180, "título");
+  const texto = leitorDeTextos(camposEvento, dados, salvo);
+  const titulo = obrigatorio(texto("titulo"), "título");
   const dataInicial = data(dados.dataInicial, "data inicial");
   const dataFinal = data(dados.dataFinal, "data final");
   validarPeriodo(dataInicial, dataFinal, "A data final não pode ser anterior à data inicial.");
@@ -114,30 +139,38 @@ export function validarEventoInterno(valor: unknown, slugSalvo = "") {
   return {
     slug: enderecoDoRegistro(dados.slug || titulo, "evento", slugSalvo),
     titulo,
-    subtitulo: texto(dados.subtitulo, 240),
-    descricaoCurta: textoLongo(dados.descricaoCurta, 600),
-    descricao: textoLongo(dados.descricao, 30_000),
-    categoria: texto(dados.categoria, 100),
-    imagemCapaUrl: link(dados.imagemCapaUrl ?? dados.imagem, "imagem de capa"),
+    subtitulo: texto("subtitulo"),
+    descricaoCurta: texto("descricaoCurta"),
+    descricao: texto("descricao"),
+    categoria: texto("categoria"),
+    imagemCapaUrl: link(
+      dados.imagemCapaUrl ?? dados.imagem,
+      camposEvento.imagemCapaUrl,
+      salvo,
+      "imagemCapaUrl",
+    ),
     dataInicial,
     dataFinal,
     horarioInicial,
     horarioFinal,
     diaTodo,
-    local: texto(dados.local, 240),
+    local: texto("local"),
     turno,
-    publicoDestinado: texto(dados.publicoDestinado ?? dados.publico, 240),
-    organizacao: texto(dados.organizacao, 240),
-    programacao: textoLongo(dados.programacao, 20_000),
-    orientacoes: textoLongo(dados.orientacoes, 10_000),
-    linkExterno: link(dados.linkExterno, "link externo"),
-    observacoesPublicas: textoLongo(dados.observacoesPublicas ?? dados.observacoes, 10_000),
-    observacoesInternas: textoLongo(dados.observacoesInternas, 10_000),
+    publicoDestinado: texto("publicoDestinado", dados.publicoDestinado ?? dados.publico),
+    organizacao: texto("organizacao"),
+    programacao: texto("programacao"),
+    orientacoes: texto("orientacoes"),
+    linkExterno: link(dados.linkExterno, camposEvento.linkExterno, salvo, "linkExterno"),
+    observacoesPublicas: texto(
+      "observacoesPublicas",
+      dados.observacoesPublicas ?? dados.observacoes,
+    ),
+    observacoesInternas: texto("observacoesInternas"),
     situacao,
     publicado: booleano(dados.publicado, false),
     ativo: booleano(dados.ativo, true),
-    documentos: listaLinks(dados.documentos, "documentos"),
-    imagens: listaLinks(dados.imagens, "imagens"),
+    documentos: listaLinks(dados.documentos, "documentos", salvo),
+    imagens: listaLinks(dados.imagens, "imagens", salvo),
   };
 }
 
@@ -147,17 +180,23 @@ function enderecoDoRegistro(valor: unknown, prefixo: string, slugSalvo: string) 
   return slug === slugSalvo ? slug : prefixarSlugNumerico(slug, prefixo);
 }
 
-export function validarDocumento(valor: unknown) {
+export function validarDocumento(valor: unknown, salvo?: Salvo) {
   const dados = objetoRecebido(valor);
-  const arquivoUrl = link(dados.arquivoUrl ?? dados.url, "arquivo");
-  const linkExterno = link(dados.linkExterno, "link externo");
+  const texto = leitorDeTextos(camposDocumento, dados, salvo);
+  const arquivoUrl = link(
+    dados.arquivoUrl ?? dados.url,
+    camposDocumento.arquivoUrl,
+    salvo,
+    "arquivoUrl",
+  );
+  const linkExterno = link(dados.linkExterno, camposDocumento.linkExterno, salvo, "linkExterno");
   if (!arquivoUrl && !linkExterno)
     throw new ErroEventos("Informe o arquivo ou o link do documento.");
   return {
-    titulo: textoObrigatorio(dados.titulo ?? dados.nome, 180, "título do documento"),
+    titulo: obrigatorio(texto("titulo", dados.titulo ?? dados.nome), "título do documento"),
     tipo: identificador(dados.tipo, "anexo"),
-    descricao: textoLongo(dados.descricao, 2000),
-    arquivoChave: texto(dados.arquivoChave ?? dados.chave, 500),
+    descricao: texto("descricao"),
+    arquivoChave: texto("arquivoChave", dados.arquivoChave ?? dados.chave),
     arquivoUrl,
     linkExterno,
     data: data(dados.data, "data do documento"),
@@ -175,7 +214,7 @@ type CampeonatoSalvo = { ano: number | null; dataInicial: string };
 // usa a mesma faixa no ano informado e no tirado da data, sem mexer no que já estava salvo
 function anoDoCampeonato(valor: unknown, dataInicial: string, salvo?: CampeonatoSalvo) {
   const informado = valor !== undefined && valor !== null && valor !== "";
-  const ano = Number(informado ? valor : dataInicial.slice(0, 4) || anoDoPortal());
+  const ano = numeroRecebido(informado ? valor : dataInicial.slice(0, 4) || anoDoPortal());
   if (Number.isInteger(ano) && ano >= ANO_MINIMO && ano <= ANO_MAXIMO) return ano;
   if (salvo && ano === salvo.ano) return ano;
   if (salvo?.ano === null && !informado && dataInicial === salvo.dataInicial) return null;
@@ -184,7 +223,8 @@ function anoDoCampeonato(valor: unknown, dataInicial: string, salvo?: Campeonato
 
 export function validarCampeonato(valor: unknown, salvo?: CampeonatoSalvo) {
   const dados = objetoRecebido(valor);
-  const nome = textoObrigatorio(dados.nome ?? dados.titulo, 180, "nome do campeonato");
+  const texto = leitorDeTextos(camposCampeonato, dados, salvo);
+  const nome = obrigatorio(texto("nome", dados.nome ?? dados.titulo), "nome do campeonato");
   const dataInicial = data(dados.dataInicial, "data inicial");
   const dataFinal = data(dados.dataFinal, "data final");
   validarPeriodo(
@@ -206,41 +246,50 @@ export function validarCampeonato(valor: unknown, salvo?: CampeonatoSalvo) {
   return {
     slug: normalizarSlugPublico(dados.slug || nome),
     nome,
-    edicao: texto(dados.edicao, 100),
+    edicao: texto("edicao"),
     ano,
-    modalidade: textoObrigatorio(dados.modalidade, 100, "modalidade"),
-    categoria: texto(dados.categoria, 100),
+    modalidade: obrigatorio(texto("modalidade"), "modalidade"),
+    categoria: texto("categoria"),
     turno: turnoOpcional(dados.turno),
-    descricao: textoLongo(dados.descricao, 30_000),
-    premiacao: textoLongo(dados.premiacao, 5000),
+    descricao: texto("descricao"),
+    premiacao: texto("premiacao"),
     diferencaMaximaAnos: inteiroOpcional(
       dados.diferencaMaximaAnos,
       1,
       3,
       "diferença máxima entre séries",
     ),
-    regulamento: textoLongo(dados.regulamento, 30_000),
-    organizacao: texto(dados.organizacao, 240),
-    locais: textoLongo(dados.locais ?? dados.local, 2000),
-    observacoesPublicas: textoLongo(dados.observacoesPublicas ?? dados.observacoes, 10_000),
-    observacoesInternas: textoLongo(dados.observacoesInternas, 10_000),
+    regulamento: texto("regulamento"),
+    organizacao: texto("organizacao"),
+    locais: texto("locais", dados.locais ?? dados.local),
+    observacoesPublicas: texto(
+      "observacoesPublicas",
+      dados.observacoesPublicas ?? dados.observacoes,
+    ),
+    observacoesInternas: texto("observacoesInternas"),
     formato,
     situacao,
-    faseAtual: texto(dados.faseAtual, 120),
+    faseAtual: texto("faseAtual"),
     dataInicial,
     dataFinal,
-    imagemCapaUrl: link(dados.imagemCapaUrl ?? dados.imagem, "imagem de capa"),
+    imagemCapaUrl: link(
+      dados.imagemCapaUrl ?? dados.imagem,
+      camposCampeonato.imagemCapaUrl,
+      salvo,
+      "imagemCapaUrl",
+    ),
     chavePublicada: booleano(dados.chavePublicada, false),
     publicado: booleano(dados.publicado, false),
     ativo: booleano(dados.ativo, true),
   };
 }
 
-export function validarAtualizacaoCampeonato(valor: unknown) {
+export function validarAtualizacaoCampeonato(valor: unknown, salvo?: Salvo) {
   const dados = objetoRecebido(valor);
+  const texto = leitorDeTextos(camposAtualizacao, dados, salvo);
   return {
-    titulo: textoObrigatorio(dados.titulo, 180, "título da atualização"),
-    texto: textoLongo(dados.texto, 20_000),
+    titulo: obrigatorio(texto("titulo"), "título da atualização"),
+    texto: texto("texto"),
     data: data(dados.data, "data da atualização"),
     ordem: inteiro(dados.ordem),
     publicado: booleano(dados.publicado, false),
@@ -248,9 +297,10 @@ export function validarAtualizacaoCampeonato(valor: unknown) {
   };
 }
 
-export function validarParticipante(valor: unknown, nomeLegado?: string) {
+export function validarParticipante(valor: unknown, nomeLegado?: string, salvo?: Salvo) {
   const dados = objetoRecebido(valor);
-  const recebido = textoObrigatorio(dados.nome, 160, "nome do participante");
+  const texto = leitorDeTextos(camposParticipante, dados, salvo);
+  const recebido = obrigatorio(texto("nome"), "nome do participante");
   const nome = recebido === nomeLegado ? recebido : normalizarNomeTurma(recebido);
   if (recebido !== nomeLegado && !padraoTurmaInterclasse.test(nome))
     throw new ErroEventos(
@@ -260,17 +310,18 @@ export function validarParticipante(valor: unknown, nomeLegado?: string) {
     turmaAtividadeId: idOpcional(dados.turmaAtividadeId, "turma"),
     nome,
     nomeNormalizado: normalizarTextoBusca(nome),
-    nomeExibicao: texto(dados.nomeExibicao, 160),
-    apelido: texto(dados.apelido, 100),
+    nomeExibicao: texto("nomeExibicao"),
+    apelido: texto("apelido"),
     posicaoInicial: inteiroIntervalo(dados.posicaoInicial, 0, 0, 10_000, "posição inicial"),
     ativo: booleano(dados.ativo, true),
   };
 }
 
-export function validarFase(valor: unknown) {
+export function validarFase(valor: unknown, salvo?: Salvo) {
   const dados = objetoRecebido(valor);
+  const texto = leitorDeTextos(camposFase, dados, salvo);
   return {
-    nome: textoObrigatorio(dados.nome, 120, "nome da fase"),
+    nome: obrigatorio(texto("nome"), "nome da fase"),
     ordem: inteiroIntervalo(dados.ordem, 0, 0, 10_000, "ordem da fase"),
     tipo: enumValor(dados.tipo ?? "eliminatoria", tiposFase, "tipo de fase") as TipoFase,
     quantidadeJogos: inteiroIntervalo(dados.quantidadeJogos, 0, 0, 10_000, "quantidade de jogos"),
@@ -359,8 +410,9 @@ export function conferirResultado(dados: ResultadoRecebido): { vencedorId: numbe
 }
 
 // o resultado antigo só passa pela regra atual quando for gravado de novo
-export function validarPartida(valor: unknown, conferirVencedor = true) {
+export function validarPartida(valor: unknown, conferirVencedor = true, salvo?: Salvo) {
   const dados = objetoRecebido(valor);
+  const texto = leitorDeTextos(camposPartida, dados, salvo);
   const participanteAId = idOpcional(dados.participanteAId, "participante A");
   const participanteBId = idOpcional(dados.participanteBId, "participante B");
   if (participanteAId && participanteBId && participanteAId === participanteBId) {
@@ -380,19 +432,19 @@ export function validarPartida(valor: unknown, conferirVencedor = true) {
     situacoesPartida,
     "situação da partida",
   ) as SituacaoPartida;
-  const formaVitoria = texto(dados.formaVitoria, 160);
+  const formaVitoria = texto("formaVitoria");
   if (conferirVencedor && situacao === "wo" && !vencedorId)
     throw new ErroEventos("Escolha o vencedor da partida por W.O.");
   if (conferirVencedor && situacao === "encerrada" && !vencedorId) {
     throw new ErroEventos("Escolha o vencedor para encerrar a partida.");
   }
-  const proximaPosicao = texto(dados.proximaPosicao, 1).toLowerCase();
+  const proximaPosicao = palavra(dados.proximaPosicao, "Posição na próxima partida").toLowerCase();
   if (proximaPosicao && proximaPosicao !== "a" && proximaPosicao !== "b") {
     throw new ErroEventos("Escolha a posição A ou B na próxima partida.");
   }
   return {
     faseId: idPositivo(dados.faseId, "fase"),
-    rodada: texto(dados.rodada, 100),
+    rodada: texto("rodada"),
     ordem: inteiroIntervalo(dados.ordem, 0, 0, 10_000, "ordem da partida"),
     participanteAId,
     participanteBId,
@@ -402,13 +454,16 @@ export function validarPartida(valor: unknown, conferirVencedor = true) {
     formaVitoria,
     data: data(dados.data, "data da partida"),
     horario: horario(dados.horario, "horário da partida"),
-    local: texto(dados.local, 240),
+    local: texto("local"),
     situacao,
     placarPublicado: booleano(dados.placarPublicado, false),
-    resumo: textoLongo(dados.resumo, 20_000),
-    destaques: textoLongo(dados.destaques, 10_000),
-    observacoesPublicas: textoLongo(dados.observacoesPublicas ?? dados.observacoes, 10_000),
-    observacoesInternas: textoLongo(dados.observacoesInternas, 10_000),
+    resumo: texto("resumo"),
+    destaques: texto("destaques"),
+    observacoesPublicas: texto(
+      "observacoesPublicas",
+      dados.observacoesPublicas ?? dados.observacoes,
+    ),
+    observacoesInternas: texto("observacoesInternas"),
     proximaPartidaId: idOpcional(dados.proximaPartidaId, "próxima partida"),
     proximaPosicao: proximaPosicao as "" | "a" | "b",
     publicado: booleano(dados.publicado, false),
@@ -416,20 +471,21 @@ export function validarPartida(valor: unknown, conferirVencedor = true) {
   };
 }
 
-export function validarRepresentante(valor: unknown) {
+export function validarRepresentante(valor: unknown, salvo?: Salvo) {
   const dados = objetoRecebido(valor);
-  const nome = textoObrigatorio(dados.nome, 180, "nome do representante");
-  const nomeExibicao = texto(dados.nomeExibicao, 180);
-  const turma = textoObrigatorio(dados.turma, 100, "turma");
+  const texto = leitorDeTextos(camposRepresentante, dados, salvo);
+  const nome = obrigatorio(texto("nome"), "nome do representante");
+  const nomeExibicao = texto("nomeExibicao");
+  const turma = obrigatorio(texto("turma"), "turma");
   const turno = normalizarTurno(dados.turno);
   if (!turno || !turnosEventos.includes(turno as TurnoEvento))
     throw new ErroEventos("Escolha um turno válido.");
   const funcao = enumValor(dados.funcao, funcoesRepresentante, "função") as FuncaoRepresentante;
   const datas = validarDatasMandato(dados);
-  const contatos = validarContatosRepresentante(dados.contatos);
+  const contatos = validarContatosRepresentante(dados.contatos, salvo);
   const ativo = booleano(dados.ativo, true);
   return {
-    ano: Number(dados.ano || anoDoPortal()),
+    ano: numeroRecebido(dados.ano || anoDoPortal()),
     turmaAtividadeId: idOpcional(dados.turmaAtividadeId, "turma cadastrada"),
     nome,
     nomeExibicao,
@@ -437,8 +493,11 @@ export function validarRepresentante(valor: unknown) {
     nomeNormalizado: [normalizarTextoBusca(nome), normalizarTextoBusca(nomeExibicao)]
       .filter(Boolean)
       .join(" "),
-    nivelEnsino: textoObrigatorio(dados.nivelEnsino ?? dados.nivel, 120, "nível de ensino"),
-    serie: textoObrigatorio(dados.serie ?? dados.anoSerie, 80, "ano ou série"),
+    nivelEnsino: obrigatorio(
+      texto("nivelEnsino", dados.nivelEnsino ?? dados.nivel),
+      "nível de ensino",
+    ),
+    serie: obrigatorio(texto("serie", dados.serie ?? dados.anoSerie), "ano ou série"),
     turma,
     turmaNormalizada: normalizarTurma(turma),
     turno: turno as TurnoEvento,
@@ -447,8 +506,8 @@ export function validarRepresentante(valor: unknown) {
     contatos,
     contatosPublicos: contatos.length > 0 && booleano(dados.contatosPublicos, false),
     ordem: inteiro(dados.ordem),
-    observacaoPublica: textoLongo(dados.observacaoPublica ?? dados.observacoes, 4000),
-    observacaoInterna: textoLongo(dados.observacaoInterna, 4000),
+    observacaoPublica: texto("observacaoPublica", dados.observacaoPublica ?? dados.observacoes),
+    observacaoInterna: texto("observacaoInterna"),
     ativo,
     publicado: ativo,
   };
@@ -468,10 +527,11 @@ export function validarDatasMandato(dados: Record<string, unknown>, encerrado = 
 }
 
 // aceita até duas formas de contato e confere cada endereço antes de salvar
-function validarContatosRepresentante(valor: unknown): ContatoRepresentante[] {
+function validarContatosRepresentante(valor: unknown, salvo?: Salvo): ContatoRepresentante[] {
   if (valor === undefined) return [];
   if (!Array.isArray(valor) || valor.length > 2)
     throw new ErroEventos("Cadastre no máximo dois contatos para o representante.");
+  const anteriores = (salvo as { contatos?: ContatoRepresentante[] } | undefined)?.contatos;
   return valor.map((contato) => {
     const dados = objetoRecebido(contato, "Informe uma forma de contato válida.");
     const tipo = enumValor(
@@ -479,7 +539,15 @@ function validarContatosRepresentante(valor: unknown): ContatoRepresentante[] {
       ["whatsapp", "email", "telefone"] as const,
       "forma de contato",
     ) as ContatoRepresentante["tipo"];
-    const endereco = textoObrigatorio(dados.valor, 254, "contato");
+    const endereco = obrigatorio(
+      textoEditado(
+        dados.valor,
+        "Contato",
+        254,
+        anteriores?.find((item) => item.tipo === tipo && item.valor === dados.valor)?.valor,
+      ),
+      "contato",
+    );
     if (tipo === "email" && !/^[^\s@<>]+@[a-z0-9.-]+\.[a-z]{2,}$/i.test(endereco))
       throw new ErroEventos("Informe um e-mail válido.");
     if (tipo !== "email") {
@@ -497,13 +565,14 @@ function validarContatosRepresentante(valor: unknown): ContatoRepresentante[] {
   });
 }
 
-export function validarReuniao(valor: unknown, slugSalvo = "") {
+export function validarReuniao(valor: unknown, slugSalvo = "", salvo?: Salvo) {
   const dados = objetoRecebido(valor);
-  const titulo = textoObrigatorio(dados.titulo, 180, "título da reunião");
+  const texto = leitorDeTextos(camposReuniao, dados, salvo);
+  const titulo = obrigatorio(texto("titulo"), "título da reunião");
   const horarioInicial = horario(dados.horarioInicial ?? dados.horario, "horário inicial");
   const horarioFinal = horario(dados.horarioFinal, "horário final");
   const turno = turnoOpcional(dados.turno);
-  const niveis = listaTextos(dados.niveisEnsino ?? dados.nivelEnsino, 120, 20);
+  const niveis = listaTextos(dados.niveisEnsino ?? dados.nivelEnsino, 120, 20, salvo);
   return {
     slug: enderecoDoRegistro(dados.slug || titulo, "reuniao", slugSalvo),
     titulo,
@@ -511,22 +580,25 @@ export function validarReuniao(valor: unknown, slugSalvo = "") {
     data: data(dados.data, "data da reunião"),
     horarioInicial,
     horarioFinal,
-    local: texto(dados.local, 240),
+    local: texto("local"),
     turno,
     niveisEnsino: niveis,
-    descricaoCurta: textoLongo(dados.descricaoCurta, 600),
-    responsaveis: textoLongo(dados.responsaveis, 2000),
-    pauta: textoLongo(dados.pauta, 30_000),
-    pautaInterna: textoLongo(dados.pautaInterna, 30_000),
-    discussoes: textoLongo(dados.discussoes ?? dados.assuntosDiscutidos, 30_000),
-    resumo: textoLongo(dados.resumo, 30_000),
-    decisoes: textoLongo(dados.decisoes, 30_000),
-    propostas: textoLongo(dados.propostas, 30_000),
-    encaminhamentos: textoLongo(dados.encaminhamentos, 30_000),
-    ata: textoLongo(dados.ata, 60_000),
-    transcricao: textoLongo(dados.transcricao, 60_000),
-    observacoesPublicas: textoLongo(dados.observacoesPublicas ?? dados.observacoes, 10_000),
-    observacoesInternas: textoLongo(dados.observacoesInternas, 10_000),
+    descricaoCurta: texto("descricaoCurta"),
+    responsaveis: texto("responsaveis"),
+    pauta: texto("pauta"),
+    pautaInterna: texto("pautaInterna"),
+    discussoes: texto("discussoes", dados.discussoes ?? dados.assuntosDiscutidos),
+    resumo: texto("resumo"),
+    decisoes: texto("decisoes"),
+    propostas: texto("propostas"),
+    encaminhamentos: texto("encaminhamentos"),
+    ata: texto("ata"),
+    transcricao: texto("transcricao"),
+    observacoesPublicas: texto(
+      "observacoesPublicas",
+      dados.observacoesPublicas ?? dados.observacoes,
+    ),
+    observacoesInternas: texto("observacoesInternas"),
     quantidadeParticipantesPublicada: booleano(dados.quantidadeParticipantesPublicada, false),
     situacao: enumValor(
       dados.situacao ?? "agendada",
@@ -538,17 +610,18 @@ export function validarReuniao(valor: unknown, slugSalvo = "") {
   };
 }
 
-export function validarItemReuniao(valor: unknown) {
+export function validarItemReuniao(valor: unknown, salvo?: Salvo) {
   const dados = objetoRecebido(valor);
+  const texto = leitorDeTextos(camposItem, dados, salvo);
   const tipo = identificador(dados.tipo, "item");
-  const titulo = texto(dados.titulo, 180);
-  const conteudo = textoLongo(dados.conteudo ?? dados.descricao, 20_000);
+  const titulo = texto("titulo");
+  const conteudo = texto("conteudo", dados.conteudo ?? dados.descricao);
   if (!titulo && !conteudo) throw new ErroEventos("Informe o título ou o conteúdo do item.");
   return {
     tipo,
     titulo,
     conteudo,
-    responsaveis: textoLongo(dados.responsaveis, 2000),
+    responsaveis: texto("responsaveis"),
     prazo: data(dados.prazo, "prazo"),
     ordem: inteiro(dados.ordem),
     publicado: booleano(dados.publicado, false),
@@ -556,19 +629,20 @@ export function validarItemReuniao(valor: unknown) {
   };
 }
 
-export function validarVotacao(valor: unknown) {
+export function validarVotacao(valor: unknown, salvo?: Salvo) {
   const dados = objetoRecebido(valor);
+  const texto = leitorDeTextos(camposVotacao, dados, salvo);
   // sem a lista, as opções salvas ficam como estão
-  const opcoes = dados.opcoes === undefined ? null : validarOpcoesVotacao(dados.opcoes);
+  const opcoes = dados.opcoes === undefined ? null : validarOpcoesVotacao(dados.opcoes, salvo);
   return {
-    titulo: textoObrigatorio(dados.titulo, 180, "título da votação"),
-    pergunta: textoLongo(dados.pergunta ?? dados.proposta, 4000),
-    contexto: textoLongo(dados.contexto, 10_000),
+    titulo: obrigatorio(texto("titulo"), "título da votação"),
+    pergunta: texto("pergunta", dados.pergunta ?? dados.proposta),
+    contexto: texto("contexto"),
     abstencoes: inteiroIntervalo(dados.abstencoes, 0, 0, 100_000, "abstenções"),
-    resultado: textoLongo(dados.resultado, 4000),
-    decisaoFinal: textoLongo(dados.decisaoFinal, 4000),
-    observacaoPublica: textoLongo(dados.observacaoPublica ?? dados.observacoes, 4000),
-    observacaoInterna: textoLongo(dados.observacaoInterna, 4000),
+    resultado: texto("resultado"),
+    decisaoFinal: texto("decisaoFinal"),
+    observacaoPublica: texto("observacaoPublica", dados.observacaoPublica ?? dados.observacoes),
+    observacaoInterna: texto("observacaoInterna"),
     ordem: inteiro(dados.ordem),
     publicado: booleano(dados.publicado, false),
     interno: booleano(dados.interno, true),
@@ -578,20 +652,30 @@ export function validarVotacao(valor: unknown) {
 }
 
 // a lista enviada substitui a anterior e por isso nunca pode chegar vazia
-function validarOpcoesVotacao(valor: unknown) {
+function validarOpcoesVotacao(valor: unknown, salvo?: Salvo) {
   if (!Array.isArray(valor) || !valor.length)
     throw new ErroEventos("Informe as opções da votação em uma lista.");
-  const opcoes = valor.map(validarOpcaoVotacao);
+  const anteriores = (salvo as { opcoes?: { id: number; texto: string }[] } | undefined)?.opcoes;
+  const opcoes = valor.map((opcao, indice) =>
+    validarOpcaoVotacao(
+      opcao,
+      indice + 1,
+      anteriores?.find((item) => item.id === Number(opcao?.id))?.texto,
+    ),
+  );
   const ids = opcoes.flatMap((opcao) => opcao.id ?? []);
   if (new Set(ids).size !== ids.length) throw new ErroEventos("A votação tem opções repetidas.");
   return opcoes;
 }
 
-export function validarOpcaoVotacao(valor: unknown) {
+export function validarOpcaoVotacao(valor: unknown, numero = 1, salvo?: string) {
   const dados = objetoRecebido(valor, "Envie uma opção de votação válida.");
   return {
     id: dados.id === undefined ? null : idPositivo(dados.id, "opção"),
-    texto: textoObrigatorio(dados.texto ?? dados.titulo, 300, "texto da opção"),
+    texto: obrigatorio(
+      textoEditado(dados.texto ?? dados.titulo, `Opção ${numero}`, limiteOpcao, salvo),
+      "texto da opção",
+    ),
     quantidadeVotos: inteiroIntervalo(
       dados.quantidadeVotos ?? dados.votos,
       0,
@@ -604,29 +688,33 @@ export function validarOpcaoVotacao(valor: unknown) {
   };
 }
 
-export function validarPresenca(valor: unknown) {
+export function validarPresenca(valor: unknown, salvo?: Salvo) {
   const dados = objetoRecebido(valor);
+  const texto = leitorDeTextos(camposPresenca, dados, salvo);
   const representanteId = idOpcional(dados.representanteId, "representante");
-  const nomeSnapshot = textoObrigatorio(dados.nomeSnapshot ?? dados.nome, 180, "nome na presença");
-  const turmaSnapshot = texto(dados.turmaSnapshot ?? dados.turma, 100);
+  const nomeSnapshot = obrigatorio(
+    texto("nome", dados.nomeSnapshot ?? dados.nome),
+    "nome na presença",
+  );
+  const turmaSnapshot = texto("turma", dados.turmaSnapshot ?? dados.turma);
   const turnoRecebido = dados.turnoSnapshot ?? dados.turno;
   const turnoSnapshot = turnoRecebido ? turnoOpcional(turnoRecebido) : "";
   return {
     representanteId,
     nomeSnapshot,
-    nivelEnsinoSnapshot: texto(dados.nivelEnsinoSnapshot ?? dados.nivelEnsino, 120),
-    serieSnapshot: texto(dados.serieSnapshot ?? dados.serie, 80),
+    nivelEnsinoSnapshot: texto("nivelEnsino", dados.nivelEnsinoSnapshot ?? dados.nivelEnsino),
+    serieSnapshot: texto("serie", dados.serieSnapshot ?? dados.serie),
     turmaSnapshot,
     turmaNormalizadaSnapshot: normalizarTurma(turmaSnapshot),
     turnoSnapshot,
-    funcaoSnapshot: texto(dados.funcaoSnapshot ?? dados.funcao, 80),
+    funcaoSnapshot: texto("funcao", dados.funcaoSnapshot ?? dados.funcao),
     situacao: enumValor(
       dados.situacao ?? "nao_informada",
       situacoesPresenca,
       "situação da presença",
     ) as SituacaoPresenca,
-    observacaoPublica: textoLongo(dados.observacaoPublica ?? dados.observacoes, 2000),
-    observacaoInterna: textoLongo(dados.observacaoInterna, 2000),
+    observacaoPublica: texto("observacaoPublica", dados.observacaoPublica ?? dados.observacoes),
+    observacaoInterna: texto("observacaoInterna"),
     publicado: booleano(dados.publicado, false),
     ativo: booleano(dados.ativo, true),
   };
@@ -645,6 +733,7 @@ export function booleano(valor: unknown, padrao: boolean) {
   throw new ErroEventos("Há um campo de seleção com formato inválido.");
 }
 
+// corta apenas os filtros de busca, que não são gravados
 export function texto(valor: unknown, limite: number) {
   if (valor === undefined || valor === null) return "";
   if (typeof valor !== "string" && typeof valor !== "number")
@@ -652,14 +741,14 @@ export function texto(valor: unknown, limite: number) {
   return String(valor).trim().slice(0, limite);
 }
 
-function textoObrigatorio(valor: unknown, limite: number, rotulo: string) {
-  const resultado = texto(valor, limite);
-  if (!resultado) throw new ErroEventos(`Informe ${rotulo}.`);
-  return resultado;
+// lê inteiro um valor curto que tem o próprio formato conferido depois
+function palavra(valor: unknown, campo: string) {
+  return textoRecebido(typeof valor === "number" ? String(valor) : valor, campo, 1000);
 }
 
-function textoLongo(valor: unknown, limite: number) {
-  return texto(valor, limite).replace(/\r\n?/g, "\n");
+function obrigatorio(valor: string, rotulo: string) {
+  if (!valor) throw new ErroEventos(`Informe ${rotulo}.`);
+  return valor;
 }
 
 function identificador(valor: unknown, padrao: string) {
@@ -679,7 +768,7 @@ function inteiroIntervalo(
   rotulo: string,
 ) {
   if (valor === undefined || valor === null || valor === "") return padrao;
-  const numero = Number(valor);
+  const numero = numeroRecebido(valor);
   if (!Number.isInteger(numero) || numero < minimo || numero > maximo)
     throw new ErroEventos(`Informe ${rotulo} válido.`);
   return numero;
@@ -701,7 +790,7 @@ function placar(valor: unknown, rotulo: string) {
 }
 
 function data(valor: unknown, rotulo: string) {
-  const resultado = texto(valor, 10);
+  const resultado = palavra(valor, rotulo);
   if (!resultado) return "";
   if (!/^\d{4}-\d{2}-\d{2}$/.test(resultado))
     throw new ErroEventos(`Informe uma data válida para ${rotulo}.`);
@@ -713,7 +802,7 @@ function data(valor: unknown, rotulo: string) {
 }
 
 function horario(valor: unknown, rotulo: string) {
-  const resultado = texto(valor, 5);
+  const resultado = palavra(valor, rotulo);
   if (!resultado) return "";
   if (!/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(resultado))
     throw new ErroEventos(`Informe um horário válido para ${rotulo}.`);
@@ -724,35 +813,45 @@ function validarPeriodo(inicio: string, fim: string, mensagem: string) {
   if (inicio && fim && fim < inicio) throw new ErroEventos(mensagem);
 }
 
-function link(valor: unknown, rotulo: string) {
-  const resultado = texto(valor, 1200);
-  if (!resultado) return "";
-  if (resultado.startsWith("/") && !resultado.startsWith("//")) return resultado;
-  try {
-    const url = new URL(resultado);
-    if (url.protocol === "http:" || url.protocol === "https:") return url.toString();
-  } catch {
-    // a mensagem abaixo cobre também endereços incompletos
-  }
-  throw new ErroEventos(`Informe um endereço válido para ${rotulo}.`);
+function link(
+  valor: unknown,
+  [rotulo, limite]: readonly [string, number],
+  salvo: Salvo | undefined,
+  campo: string,
+) {
+  const antes = (salvo as Record<string, unknown> | undefined)?.[campo];
+  return enderecoRecebido(valor, rotulo, limite, antes);
 }
 
-function listaLinks(valor: unknown, rotulo: string) {
+const enderecoDoItem = (item: unknown) => {
+  if (typeof item === "string") return item;
+  const dados = objetoRecebido(item);
+  return dados.arquivoUrl ?? dados.url ?? dados.linkExterno;
+};
+
+function listaLinks(valor: unknown, campo: "documentos" | "imagens", salvo?: Salvo) {
   if (valor === undefined || valor === null || valor === "") return [] as string[];
   if (!Array.isArray(valor) || valor.length > 100)
-    throw new ErroEventos(`Envie uma lista válida de ${rotulo}.`);
-  return valor.map((item) => {
-    if (typeof item === "string") return link(item, rotulo);
-    const dados = objetoRecebido(item);
-    return link(dados.arquivoUrl ?? dados.url ?? dados.linkExterno, rotulo);
+    throw new ErroEventos(`Envie uma lista válida de ${campo}.`);
+  const lista = (salvo as Record<string, unknown> | undefined)?.[campo];
+  const anteriores = Array.isArray(lista) ? lista.map(enderecoDoItem) : [];
+  const nome = campo === "imagens" ? "Imagem" : "Documento";
+  return valor.map((item, indice) => {
+    const endereco = enderecoDoItem(item);
+    const antes = anteriores.includes(endereco) ? endereco : undefined;
+    return enderecoRecebido(endereco, `${nome} ${indice + 1}`, 1200, antes);
   });
 }
 
-function listaTextos(valor: unknown, limiteItem: number, maximoItens: number) {
+function listaTextos(valor: unknown, limiteItem: number, maximoItens: number, salvo?: Salvo) {
   if (valor === undefined || valor === null || valor === "") return [] as string[];
-  const itens = Array.isArray(valor) ? valor : String(valor).split(/[,;\n]+/);
+  const campo = "Níveis de ensino";
+  const itens = Array.isArray(valor) ? valor : palavra(valor, campo).split(/[,;\n]+/);
   if (itens.length > maximoItens) throw new ErroEventos("A lista contém itens demais.");
-  return [...new Set(itens.map((item) => texto(item, limiteItem)).filter(Boolean))];
+  const anteriores = (salvo as { niveisEnsino?: unknown[] } | undefined)?.niveisEnsino;
+  const ler = (item: unknown) =>
+    textoEditado(item, campo, limiteItem, anteriores?.includes(item) ? item : undefined);
+  return [...new Set(itens.map(ler).filter(Boolean))];
 }
 
 function turnoOpcional(valor: unknown) {

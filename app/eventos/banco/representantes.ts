@@ -213,7 +213,7 @@ export async function atualizarRepresentante(idRecebido: unknown, valor: unknown
   if (reativando && existente.fimMandato && existente.fimMandato < dataDoPortal())
     throw new ErroEventos("O período deste mandato já terminou.", 409);
   const combinado = { ...existente, ...recebido, ...(arquivar ? { ativo: false } : {}) };
-  const validado = validarRepresentante(combinado);
+  const validado = validarRepresentante(combinado, existente);
   if (existente.destituidoEm) validarDatasMandato(combinado, true);
   const historico = !validado.ativo && !existente.ativo;
   const dados = historico

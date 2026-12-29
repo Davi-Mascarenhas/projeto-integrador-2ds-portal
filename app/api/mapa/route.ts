@@ -22,6 +22,7 @@ import { normalizarTurno } from "../../mapa/normalizacao";
 import { ErroMapa, objetoRecebido } from "../../mapa/validacao";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
 import { ErroJsonInvalido } from "../../lib/corpo-json";
+import { ErroEntrada } from "../../lib/entrada";
 import type { UsuarioPainel } from "../../lib/sessao";
 import {
   ErroArmazenamento,
@@ -282,6 +283,7 @@ async function conferirFotos(
     }
     throw erroFotosMudaram();
   } catch (erro) {
+    if (erro instanceof ErroEntrada) throw erro;
     if (erro instanceof ErroArquivoPrivado)
       throw new ErroMapa(
         "A foto da sala é privada de outra área do grêmio. Troque a foto ou peça ajuda à área que a enviou.",
@@ -316,6 +318,9 @@ function responderErro(erro: unknown) {
       { status: erro.status },
     );
   }
+  // explica qual campo precisa ser corrigido
+  if (erro instanceof ErroEntrada)
+    return Response.json({ erro: erro.message }, { status: erro.status });
   // informa quando o json recebido está quebrado
   if (erro instanceof SyntaxError) {
     return Response.json(

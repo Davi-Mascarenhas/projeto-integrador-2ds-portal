@@ -12,6 +12,7 @@ import {
   normalizarTextoBusca,
   normalizarTurno,
 } from "./normalizacao";
+import { numeroRecebido } from "../lib/entrada";
 import type {
   CategoriaMapa,
   DadosMapa,
@@ -313,11 +314,11 @@ export async function fotosParaConferir(locais: unknown[], completar: boolean) {
   const mantidas: string[] = [];
   const novas = locais.flatMap((item) => {
     const recebido = objetoRecebido(item);
-    const salvo = salvos.get(Number(recebido.id));
+    const salvo = recebido.id == null ? undefined : salvos.get(idPositivo(recebido.id));
     // a edição de uma sala que não existe é recusada na gravação
     if (completar && !salvo) return [];
     // usa o resultado final porque a edição pode enviar só alguns campos
-    const final = validarLocalMapa(completar ? { ...salvo, ...recebido } : recebido);
+    const final = validarLocalMapa(completar ? { ...salvo, ...recebido } : recebido, salvo);
     const continuaIgual =
       salvo?.imagemUrl === final.imagemUrl &&
       ((salvo.ativo && salvo.publicado) || !final.ativo || !final.publicado);
@@ -396,7 +397,7 @@ export async function atualizarRegistroMapa(
   if (entidade === "categorias") {
     const existente = await buscarCategoria(id);
     if (!existente) throw new ErroMapa("Categoria não encontrada.", 404);
-    const dados = validarCategoriaMapa(valor);
+    const dados = validarCategoriaMapa(valor, existente);
     // impede trocar o grupo de uma categoria usada
     if (
       existente.grupo !== dados.grupo &&
@@ -459,8 +460,9 @@ export async function atualizarRegistroMapa(
   }
 
   // atualiza um ensalamento
-  if (!(await buscarEnsalamento(id))) throw new ErroMapa("Ensalamento não encontrado.", 404);
-  const dados = validarEnsalamentoMapa(valor);
+  const existente = await buscarEnsalamento(id);
+  if (!existente) throw new ErroMapa("Ensalamento não encontrado.", 404);
+  const dados = validarEnsalamentoMapa(valor, existente);
   await validarReferenciasEnsalamento(dados);
   await d1
     .prepare(`${sqlAtualizarEnsalamento} WHERE id = ?`)
@@ -545,7 +547,7 @@ async function salvarLocalComTurma(id: number | null, valor: unknown, fotos?: Fo
   const recebido = objetoRecebido(valor);
   const existente = id ? await buscarLocal(id) : null;
   if (id && !existente) throw new ErroMapa("Sala ou local não encontrado.", 404);
-  const dados = validarLocalMapa({ ...existente, ...recebido });
+  const dados = validarLocalMapa({ ...existente, ...recebido }, existente);
   exigirFotoReservada(dados.imagemUrl, fotos);
   await exigirCategoria("local", dados.tipo);
   const d1 = getD1();
@@ -650,6 +652,7 @@ async function salvarTurmaComSala(id: number | null, valor: unknown) {
         : {}),
     },
     mesmoAno,
+    existente,
   );
   if (!dados.ativo) dados.publicado = false;
   await exigirCategoria("atividade", dados.tipo);
@@ -902,7 +905,7 @@ export async function excluirRegistroMapa(entidade: EntidadeMapa, idRecebido: un
 export async function importarDadosMapa(valor: unknown, fotos?: FotosReservadas) {
   // valida o arquivo e sua versão
   const raiz = objetoRecebido(valor, "Escolha um arquivo de dados válido.");
-  if (raiz.versao !== undefined && Number(raiz.versao) !== 1) {
+  if (raiz.versao !== undefined && numeroRecebido(raiz.versao) !== 1) {
     throw new ErroMapa("A versão da cópia de dados não é compatível.");
   }
   // limita o tamanho de cada lista recebida
@@ -919,20 +922,31 @@ export async function importarDadosMapa(valor: unknown, fotos?: FotosReservadas)
     throw new ErroMapa("A cópia não contém registros do mapa.");
   }
 
-  // valida todos os registros antes de alterar o banco
-  const categorias = categoriasRecebidas.map(validarCategoriaMapa);
+  // valida todos os registros e aceita os textos que já estão guardados no portal
+  const atuais = await obterDadosMapa({ todos: true });
+  const salvoDe = (lista: { id: number }[]) => {
+    const porId = new Map(lista.map((item) => [item.id, item]));
+    return (item: Record<string, unknown>) => porId.get(Number(item.id));
+  };
+  const localSalvo = salvoDe(atuais.locais);
+  const turmaSalva = salvoDe(atuais.turmas);
+  const ensalamentoSalvo = salvoDe(atuais.ensalamentos);
+  const categoriaSalva = salvoDe(atuais.categorias);
+  const categorias = categoriasRecebidas.map((item) =>
+    validarCategoriaMapa(item, categoriaSalva(item)),
+  );
   const locais = locaisRecebidos.map((item) => ({
     id: idImportacao(item),
-    dados: validarLocalMapa(item),
+    dados: validarLocalMapa(item, localSalvo(item)),
   }));
   locais.forEach(({ dados }) => exigirFotoReservada(dados.imagemUrl, fotos));
   const turmas = turmasRecebidas.map((item) => ({
     id: idImportacao(item),
-    dados: validarTurmaMapa(item),
+    dados: validarTurmaMapa(item, false, turmaSalva(item)),
   }));
   const ensalamentos = ensalamentosRecebidos.map((item) => ({
     id: idImportacao(item),
-    dados: validarEnsalamentoMapa(item),
+    dados: validarEnsalamentoMapa(item, ensalamentoSalvo(item)),
   }));
   // impede identificadores repetidos nas listas
   validarIdsUnicos(locais, "locais");

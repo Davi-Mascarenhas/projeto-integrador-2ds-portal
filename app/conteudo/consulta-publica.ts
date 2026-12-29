@@ -33,8 +33,8 @@ export type LinhaConteudo = {
   atualizado_em: string;
 };
 
-// só estes campos entram no html das páginas
-const camposPublicos: { [T in TipoConteudo]: readonly (keyof DadosPorTipo[T])[] } = {
+// só estes campos saem do servidor para o público
+export const camposPublicos: Record<TipoConteudo, readonly string[]> = {
   agenda: ["titulo", "data", "dataFim", "horario", "modalidade", "descricao", "paginaUrl"],
   cardapios: ["titulo", "categoria", "data", "dataFim", "turno", "descricao", "preco", "imagemUrl"],
   membros: [
@@ -89,6 +89,15 @@ const camposPublicos: { [T in TipoConteudo]: readonly (keyof DadosPorTipo[T])[] 
     "destaqueAte",
     "imagemUrl",
     "imagemAlt",
+    "conteudo",
+    "creditoImagem",
+    "link",
+    "botaoInternoAtivo",
+    "botaoInternoTexto",
+    "botaoInternoUrl",
+    "botaoExternoAtivo",
+    "botaoExternoTexto",
+    "botaoExternoUrl",
   ],
   projetos: ["ano", "titulo", "categoria", "texto", "estado", "link"],
   documentos: [
@@ -103,7 +112,18 @@ const camposPublicos: { [T in TipoConteudo]: readonly (keyof DadosPorTipo[T])[] 
   ],
   movimentos: ["data", "tipo", "descricao", "categoria", "valor", "comprovanteUrl"],
   canais: ["titulo", "descricao", "link", "icone"],
-};
+} satisfies { [T in TipoConteudo]: readonly (keyof DadosPorTipo[T])[] };
+
+// o texto completo da notícia só vai na página dela
+const camposCartaoNoticia = [
+  "data",
+  "categoria",
+  "titulo",
+  "resumo",
+  "cor",
+  "imagemUrl",
+  "imagemAlt",
+] as const satisfies readonly (keyof NoticiaGecep)[];
 
 // ordena pela data do conteúdo ou pela data de criação
 const dataDaOrdem = `COALESCE(
@@ -196,15 +216,15 @@ export async function listarConteudoPublico<T extends TipoConteudo>(
   }));
   // usa a mesma ordem que o navegador aplica ao completar a lista
   return ordenarConteudosMaisRecentes(registros).map((item) =>
-    separarCampos(item as unknown as DadosPorTipo[T], camposPublicos[tipo]),
+    separarCampos(item as unknown as DadosPorTipo[T], ["id", ...camposPublicos[tipo]]),
   );
 }
 
-// leva para a página somente os campos pedidos
-function separarCampos<T extends RegistroBase>(item: T, campos: readonly (keyof T)[]) {
+// leva somente os campos pedidos e deixa de fora os que o registro não tem
+export function separarCampos<T extends object>(item: T, campos: readonly string[]) {
   return Object.fromEntries(
-    (["id", ...campos] as (keyof T)[])
-      .map((campo) => [campo, item[campo]])
+    campos
+      .map((campo) => [campo, (item as Record<string, unknown>)[campo]])
       .filter(([, valor]) => valor !== undefined),
   ) as T;
 }
@@ -239,9 +259,7 @@ export async function anosComRegistros(
       WHERE (${condicaoRepresentantePublicado()}) OR (${condicaoRepresentanteAnterior()})`,
   };
   const { results } = await getD1()
-    .prepare(
-      `SELECT DISTINCT ano FROM (${consultas[area]}) WHERE ano BETWEEN 1900 AND ?`,
-    )
+    .prepare(`SELECT DISTINCT ano FROM (${consultas[area]}) WHERE ano BETWEEN 1900 AND ?`)
     // as notícias com data adiante já aparecem para o público
     .bind(area === "noticias" ? 2199 : atual)
     .all<{ ano: number }>();
@@ -294,12 +312,7 @@ export function lerDocumentosIniciais() {
 
 // o prazo do destaque já foi conferido aqui e não precisa ir para o cartão
 function prepararCartoes(noticias: NoticiaGecep[]) {
-  return noticias.map((noticia) =>
-    separarCampos(
-      noticia,
-      camposPublicos.noticias.filter((campo) => campo !== "destaque" && campo !== "destaqueAte"),
-    ),
-  );
+  return noticias.map((noticia) => separarCampos(noticia, ["id", ...camposCartaoNoticia]));
 }
 
 export function lerDestaquesIniciais() {

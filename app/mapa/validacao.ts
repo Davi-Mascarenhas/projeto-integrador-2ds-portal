@@ -9,6 +9,14 @@ import {
 } from "./normalizacao";
 import { alasMapa, type AlaMapa, type GrupoCategoriaMapa, type TurnoMapa } from "./tipos";
 import { diasDeAula, type DiaDeAula } from "./dias-de-aula";
+import { camposCategoria, camposEnsalamento, camposLocal, camposTurma } from "./campos-texto";
+import {
+  enderecoRecebido,
+  idRecebido,
+  leitorDeTextos,
+  numeroRecebido,
+  textoRecebido,
+} from "../lib/entrada";
 
 // define um erro esperado nas operações do mapa
 export class ErroMapa extends Error {
@@ -105,16 +113,17 @@ export function objetoRecebido(valor: unknown, mensagem = "Envie os dados do reg
 }
 
 // valida e limpa uma categoria do mapa
-export function validarCategoriaMapa(valor: unknown): CategoriaMapaValidada {
+export function validarCategoriaMapa(valor: unknown, salvo?: object | null): CategoriaMapaValidada {
   // lê os campos básicos da categoria
   const dados = objetoRecebido(valor);
-  const grupo = texto(dados.grupo, 20).toLowerCase();
+  const texto = leitorDeTextos(camposCategoria, dados, salvo);
+  const grupo = palavra(dados.grupo, "Grupo").toLowerCase();
   // aceita somente os dois grupos conhecidos
   if (grupo !== "atividade" && grupo !== "local") {
     throw new ErroMapa("Escolha um grupo de categoria válido.");
   }
   // cria o identificador pelo nome quando necessário
-  const nome = texto(dados.nome, 100);
+  const nome = texto("nome");
   const slug = normalizarSlug(dados.slug || nome);
   if (!nome) throw new ErroMapa("Informe o nome da categoria.");
   if (!slug) throw new ErroMapa("Informe um identificador válido para a categoria.");
@@ -123,15 +132,16 @@ export function validarCategoriaMapa(valor: unknown): CategoriaMapaValidada {
 }
 
 // valida e limpa um local do mapa
-export function validarLocalMapa(valor: unknown): LocalMapaValidado {
+export function validarLocalMapa(valor: unknown, salvo?: object | null): LocalMapaValidado {
   // exige um nome ou número
   const dados = objetoRecebido(valor);
-  const nome = texto(dados.nome, 160);
-  const numero = texto(dados.numero, 30);
+  const texto = leitorDeTextos(camposLocal, dados, salvo);
+  const nome = texto("nome");
+  const numero = texto("numero");
   if (!nome && !numero) throw new ErroMapa("Informe o nome ou o número do local.");
 
   // normaliza os campos usados nos filtros
-  const nomeAlternativo = texto(dados.nomeAlternativo, 240);
+  const nomeAlternativo = texto("nomeAlternativo");
   const tipo = normalizarSlug(dados.tipo) || "outro";
   const ala = normalizarAlaMapa(dados.ala);
   const publicado = booleano(dados.publicado, false);
@@ -149,17 +159,21 @@ export function validarLocalMapa(valor: unknown): LocalMapaValidado {
     nomeAlternativoNormalizado: normalizarTextoBusca(nomeAlternativo),
     tipo,
     ala,
-    andar: texto(dados.andar, 80),
-    bloco: texto(dados.bloco, 100),
-    setor: texto(dados.setor, 100),
-    corredor: texto(dados.corredor, 100),
-    referencia: textoLongo(dados.referencia, 1000),
-    descricao: textoLongo(dados.descricao, 4000),
-    instrucoes: textoLongo(dados.instrucoes, 4000),
-    observacoes: textoLongo(dados.observacoes, 4000),
-    acessibilidade: textoLongo(dados.acessibilidade, 2000),
-    horario: textoLongo(dados.horario, 1000),
-    imagemUrl: validarLink(dados.imagemUrl),
+    andar: texto("andar"),
+    bloco: texto("bloco"),
+    setor: texto("setor"),
+    corredor: texto("corredor"),
+    referencia: texto("referencia"),
+    descricao: texto("descricao"),
+    instrucoes: texto("instrucoes"),
+    observacoes: texto("observacoes"),
+    acessibilidade: texto("acessibilidade"),
+    horario: texto("horario"),
+    imagemUrl: enderecoRecebido(
+      dados.imagemUrl,
+      ...camposLocal.imagemUrl,
+      (salvo as { imagemUrl?: unknown } | null | undefined)?.imagemUrl,
+    ),
     ordem: inteiro(dados.ordem),
     ativo: booleano(dados.ativo, true),
     publicado,
@@ -168,7 +182,7 @@ export function validarLocalMapa(valor: unknown): LocalMapaValidado {
 
 // encontra uma ala aceita pelo mapa
 export function normalizarAlaMapa(valor: unknown): AlaMapa | "" {
-  const ala = texto(valor, 80);
+  const ala = palavra(valor, "Ala");
   if (!ala) return "";
   // compara a ala sem diferenças de acentos
   const chave = normalizarTextoBusca(ala);
@@ -180,11 +194,16 @@ export function normalizarAlaMapa(valor: unknown): AlaMapa | "" {
 }
 
 // valida e limpa uma turma ou atividade
-export function validarTurmaMapa(valor: unknown, manterValidade = false): TurmaMapaValidada {
+export function validarTurmaMapa(
+  valor: unknown,
+  manterValidade = false,
+  salvo?: object | null,
+): TurmaMapaValidada {
   // normaliza os campos principais
   const dados = objetoRecebido(valor);
-  const nome = texto(dados.nome, 160);
-  const nomeNormalizado = normalizarTextoBusca(texto(dados.nomeNormalizado, 160) || nome);
+  const texto = leitorDeTextos(camposTurma, dados, salvo);
+  const nome = texto("nome");
+  const nomeNormalizado = normalizarTextoBusca(texto("nomeNormalizado") || nome);
   const turno = normalizarTurno(dados.turno);
   const tipo = normalizarSlug(dados.tipo);
   // confirma os campos obrigatórios
@@ -192,11 +211,13 @@ export function validarTurmaMapa(valor: unknown, manterValidade = false): TurmaM
   if (!turno) throw new ErroMapa("Escolha um turno válido.");
   if (!tipo) throw new ErroMapa("Escolha o tipo da turma ou atividade.");
   // valida as datas de vigência
-  const aliases = textoLongo(dados.aliases, 2000);
+  const aliases = texto("aliases");
   const inicioAntigo = data(dados.inicioValidade, "início da validade");
   const fimAntigo = data(dados.fimValidade, "fim da validade");
   validarPeriodo(inicioAntigo, fimAntigo);
-  const ano = Number(dados.ano ?? (inicioAntigo ? inicioAntigo.slice(0, 4) : anoDoPortal()));
+  const ano = numeroRecebido(
+    dados.ano ?? (inicioAntigo ? inicioAntigo.slice(0, 4) : anoDoPortal()),
+  );
   if (!Number.isInteger(ano) || ano < 1900 || ano > 2199)
     throw new ErroMapa("Informe um ano escolar válido.");
   const usarDatasInformadas = dados.ano === undefined || manterValidade;
@@ -204,8 +225,8 @@ export function validarTurmaMapa(valor: unknown, manterValidade = false): TurmaM
   const fimValidade = usarDatasInformadas ? fimAntigo : `${ano}-12-31`;
   // turmas de turno inteiro têm os dois horários vazios
   const parcial = booleano(dados.turnoParcial, Boolean(dados.horarioInicial || dados.horarioFinal));
-  const horarioInicial = parcial ? texto(dados.horarioInicial, 12) : "";
-  const horarioFinal = parcial ? texto(dados.horarioFinal, 12) : "";
+  const horarioInicial = parcial ? palavra(dados.horarioInicial, "Das") : "";
+  const horarioFinal = parcial ? palavra(dados.horarioFinal, "Até") : "";
   const horaValida = /^(?:[01]\d|2[0-3]):[0-5]\d$/;
   if (
     parcial &&
@@ -230,11 +251,11 @@ export function validarTurmaMapa(valor: unknown, manterValidade = false): TurmaM
     horarioFinal,
     diasSemana: parcial ? validarDiasDeAula(dados.diasSemana) : [],
     tipo,
-    curso: texto(dados.curso, 160),
-    serie: texto(dados.serie, 80),
-    turma: texto(dados.turma, 80),
-    descricao: textoLongo(dados.descricao, 4000),
-    observacoes: textoLongo(dados.observacoes, 4000),
+    curso: texto("curso"),
+    serie: texto("serie"),
+    turma: texto("turma"),
+    descricao: texto("descricao"),
+    observacoes: texto("observacoes"),
     inicioValidade,
     fimValidade,
     ordem: inteiro(dados.ordem),
@@ -258,9 +279,13 @@ function validarDiasDeAula(valor: unknown): DiaDeAula[] {
 }
 
 // valida e limpa um ensalamento
-export function validarEnsalamentoMapa(valor: unknown): EnsalamentoMapaValidado {
+export function validarEnsalamentoMapa(
+  valor: unknown,
+  salvo?: object | null,
+): EnsalamentoMapaValidado {
   // exige uma turma e aceita um local vazio
   const dados = objetoRecebido(valor);
+  const texto = leitorDeTextos(camposEnsalamento, dados, salvo);
   const turmaAtividadeId = idPositivo(dados.turmaAtividadeId, "turma ou atividade");
   // transforma o local vazio em valor nulo
   const localId =
@@ -281,7 +306,7 @@ export function validarEnsalamentoMapa(valor: unknown): EnsalamentoMapaValidado 
     localId,
     turno,
     tipo,
-    observacoes: textoLongo(dados.observacoes, 4000),
+    observacoes: texto("observacoes"),
     inicioValidade,
     fimValidade,
     ordem: inteiro(dados.ordem),
@@ -292,29 +317,18 @@ export function validarEnsalamentoMapa(valor: unknown): EnsalamentoMapaValidado 
 
 // valida um identificador positivo
 export function idPositivo(valor: unknown, nome = "registro") {
-  const id = Number(valor);
-  if (!Number.isInteger(id) || id <= 0) throw new ErroMapa(`Escolha um ${nome} válido.`);
-  return id;
+  return idRecebido(valor, `Escolha um ${nome} válido.`);
 }
 
-// transforma um valor em texto limitado
-function texto(valor: unknown, limite: number) {
-  if (valor === undefined || valor === null) return "";
-  if (typeof valor !== "string" && typeof valor !== "number") {
-    throw new ErroMapa("Há um campo de texto com formato inválido.");
-  }
-  return String(valor).trim().slice(0, limite);
-}
-
-// padroniza as quebras de linha de um texto longo
-function textoLongo(valor: unknown, limite: number) {
-  return texto(valor, limite).replace(/\r\n?/g, "\n");
+// lê inteiro um valor curto que tem o próprio formato conferido depois
+function palavra(valor: unknown, campo: string) {
+  return textoRecebido(typeof valor === "number" ? String(valor) : valor, campo, 1000);
 }
 
 // transforma a ordem recebida em número inteiro
 function inteiro(valor: unknown) {
   if (valor === undefined || valor === null || valor === "") return 0;
-  const numero = Number(valor);
+  const numero = numeroRecebido(valor);
   if (!Number.isInteger(numero) || Math.abs(numero) > 1_000_000) {
     throw new ErroMapa("Informe uma ordem de exibição válida.");
   }
@@ -331,7 +345,7 @@ function booleano(valor: unknown, padrao: boolean) {
 
 // valida uma data no formato de ano mês e dia
 function data(valor: unknown, rotulo: string) {
-  const textoData = texto(valor, 10);
+  const textoData = palavra(valor, rotulo);
   if (!textoData) return "";
   // confirma o formato básico da data
   if (!/^\d{4}-\d{2}-\d{2}$/.test(textoData)) {
@@ -350,19 +364,4 @@ function validarPeriodo(inicio: string, fim: string) {
   if (inicio && fim && fim < inicio) {
     throw new ErroMapa("A data final da validade deve ser igual ou posterior à data inicial.");
   }
-}
-
-// aceita somente links internos ou endereços web
-function validarLink(valor: unknown) {
-  const link = texto(valor, 1000);
-  if (!link) return "";
-  if (link.startsWith("/") && !link.startsWith("//")) return link;
-  try {
-    // confirma o protocolo do endereço
-    const url = new URL(link);
-    if (url.protocol === "http:" || url.protocol === "https:") return url.toString();
-  } catch {
-    // a mensagem abaixo também cobre endereços incompletos
-  }
-  throw new ErroMapa("Informe um endereço válido para a imagem ou mapa.");
 }

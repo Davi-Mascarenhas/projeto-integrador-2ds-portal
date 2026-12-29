@@ -40,6 +40,7 @@ import {
   lerRepresentanteSalvo,
   type RepresentantePainel as Representante,
 } from "../eventos/respostas-painel";
+import { camposRepresentante } from "../eventos/campos-texto";
 
 type FormularioRepresentante = Omit<
   Representante,
@@ -687,6 +688,7 @@ export default function PainelRepresentantes({
                 <textarea
                   rows={3}
                   value={formulario.observacaoPublica}
+                  maxLength={camposRepresentante.observacaoPublica[1]}
                   onChange={(e) => mudar("observacaoPublica", e.target.value)}
                 />
               </Campo>
@@ -694,6 +696,7 @@ export default function PainelRepresentantes({
                 <textarea
                   rows={3}
                   value={formulario.observacaoInterna}
+                  maxLength={camposRepresentante.observacaoInterna[1]}
                   onChange={(e) => mudar("observacaoInterna", e.target.value)}
                 />
               </Campo>

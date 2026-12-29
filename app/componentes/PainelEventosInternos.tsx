@@ -53,6 +53,7 @@ import {
   lerEventoSalvo,
   type EventoPainel as EventoInterno,
 } from "../eventos/respostas-painel";
+import { camposEvento } from "../eventos/campos-texto";
 
 type FormularioEvento = Omit<EventoInterno, "id" | "atualizadoEm" | keyof RegistroAberto>;
 
@@ -496,6 +497,7 @@ export default function PainelEventosInternos({
               <Campo rotulo="Categoria">
                 <input
                   value={formulario.categoria}
+                  maxLength={camposEvento.categoria[1]}
                   onChange={(e) => mudar("categoria", e.target.value)}
                   placeholder="Cultura, esporte, campanha…"
                 />
@@ -512,6 +514,7 @@ export default function PainelEventosInternos({
                 <textarea
                   rows={7}
                   value={formulario.descricao}
+                  maxLength={camposEvento.descricao[1]}
                   onChange={(e) => mudar("descricao", e.target.value)}
                 />
               </Campo>
@@ -565,7 +568,11 @@ export default function PainelEventosInternos({
                 />
               </Campo>
               <Campo rotulo="Local">
-                <input value={formulario.local} onChange={(e) => mudar("local", e.target.value)} />
+                <input
+                  value={formulario.local}
+                  maxLength={camposEvento.local[1]}
+                  onChange={(e) => mudar("local", e.target.value)}
+                />
               </Campo>
               <Campo rotulo="Turno">
                 <select value={formulario.turno} onChange={(e) => mudar("turno", e.target.value)}>
@@ -591,12 +598,14 @@ export default function PainelEventosInternos({
               <Campo rotulo="Público destinado">
                 <input
                   value={formulario.publicoDestinado}
+                  maxLength={camposEvento.publicoDestinado[1]}
                   onChange={(e) => mudar("publicoDestinado", e.target.value)}
                 />
               </Campo>
               <Campo rotulo="Organização responsável">
                 <input
                   value={formulario.organizacao}
+                  maxLength={camposEvento.organizacao[1]}
                   onChange={(e) => mudar("organizacao", e.target.value)}
                 />
               </Campo>
@@ -604,6 +613,7 @@ export default function PainelEventosInternos({
                 <input
                   type="url"
                   value={formulario.linkExterno}
+                  maxLength={camposEvento.linkExterno[1]}
                   onChange={(e) => mudar("linkExterno", e.target.value)}
                   placeholder="https://"
                 />
@@ -618,6 +628,7 @@ export default function PainelEventosInternos({
                 <textarea
                   rows={6}
                   value={formulario.programacao}
+                  maxLength={camposEvento.programacao[1]}
                   onChange={(e) => mudar("programacao", e.target.value)}
                 />
               </Campo>
@@ -625,6 +636,7 @@ export default function PainelEventosInternos({
                 <textarea
                   rows={6}
                   value={formulario.orientacoes}
+                  maxLength={camposEvento.orientacoes[1]}
                   onChange={(e) => mudar("orientacoes", e.target.value)}
                 />
               </Campo>
@@ -632,6 +644,7 @@ export default function PainelEventosInternos({
                 <textarea
                   rows={4}
                   value={formulario.observacoesPublicas}
+                  maxLength={camposEvento.observacoesPublicas[1]}
                   onChange={(e) => mudar("observacoesPublicas", e.target.value)}
                 />
               </Campo>
@@ -643,6 +656,7 @@ export default function PainelEventosInternos({
                 <textarea
                   rows={4}
                   value={formulario.observacoesInternas}
+                  maxLength={camposEvento.observacoesInternas[1]}
                   onChange={(e) => mudar("observacoesInternas", e.target.value)}
                 />
               </Campo>

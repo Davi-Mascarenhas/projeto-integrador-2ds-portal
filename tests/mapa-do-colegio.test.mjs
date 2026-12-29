@@ -41,7 +41,7 @@ test("normaliza variações de turma, sala, acentos e espaços", async () => {
 // verifica as alas aceitas pelo cadastro
 test("restringe a ala dos locais às três opções administráveis", async () => {
   // carrega a validação dos locais
-  const { validarLocalMapa } = await importarValidacao("alas-permitidas");
+  const { validarLocalMapa } = await import("../app/mapa/validacao.ts");
   const localBase = { nome: "Local de teste", tipo: "outro", ativo: true, publicado: true };
 
   // aceita as três alas oferecidas pelo painel
@@ -717,38 +717,6 @@ async function importarNormalizacao(sufixo = "normalizacao") {
 // carrega os dados iniciais do mapa
 async function importarDadosMapa(sufixo) {
   return importarTypeScript("db/dados-mapa-2026.ts", sufixo);
-}
-
-// prepara e carrega a validação do mapa
-async function importarValidacao(sufixo) {
-  // monta os caminhos dos módulos usados
-  const caminho = path.join(raiz, "app/mapa/validacao.ts");
-  const normalizacao = pathToFileURL(path.join(raiz, "app/mapa/normalizacao.ts")).href;
-  // troca os imports locais por endereços completos
-  const fonte = (await readFile(caminho, "utf8"))
-    .replace('from "./normalizacao"', `from "${normalizacao}"`)
-    .replace(
-      'from "../conteudo/periodos"',
-      `from "${pathToFileURL(path.join(raiz, "app/conteudo/periodos.ts")).href}"`,
-    )
-    .replace('from "./tipos"', `from "${pathToFileURL(path.join(raiz, "app/mapa/tipos.ts")).href}"`)
-    .replace(
-      'from "./dias-de-aula"',
-      `from "${pathToFileURL(path.join(raiz, "app/mapa/dias-de-aula.ts")).href}"`,
-    );
-  const moduloTypeScript = await import("typescript");
-  // aceita as duas formas de exportação do compilador
-  const typescript = moduloTypeScript.default ?? moduloTypeScript;
-  // transforma o código tipado em código comum
-  const compilado = typescript.transpileModule(fonte, {
-    compilerOptions: {
-      module: typescript.ModuleKind.ESNext,
-      target: typescript.ScriptTarget.ES2022,
-    },
-  }).outputText;
-  // cria um endereço único para o módulo
-  const url = `data:text/javascript,${encodeURIComponent(compilado)}#${encodeURIComponent(sufixo)}`;
-  return import(url);
 }
 
 // prepara e carrega os cartões do mapa

@@ -8,6 +8,7 @@ import {
   configuracaoPainel,
   tiposConteudoPainel,
   type CampoPainel,
+  limiteTextoConteudo,
 } from "../conteudo/campos-painel";
 import { ordenarRegistrosMaisRecentes } from "../conteudo/ordenacao";
 import type { RegistroConteudo, TipoConteudo, NoticiaGecep, MembroGecep } from "../conteudo/tipos";
@@ -63,6 +64,7 @@ import { confirmarSaida, useAvisoMudancas } from "./painel-eventos-comum";
 import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
 import SessaoEncerrada from "./SessaoEncerrada";
 import { enviando } from "../lib/envios";
+import { valorMaximo } from "../lib/entrada";
 import { ErroRequisicao, requisitar, textoDoErro } from "../lib/requisicao";
 import { reduzirImagem } from "../lib/reduzir-imagem";
 
@@ -449,7 +451,12 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
         configuracao.campos.map((campo) => [
           campo.chave,
           dados[campo.chave] ??
-            (campo.tipo === "checkbox" ? false : campo.tipo === "number" ? 0 : ""),
+            // um valor perdido volta vazio para não virar zero sem a pessoa ver
+            (campo.tipo === "checkbox"
+              ? false
+              : campo.tipo === "number" && campo.chave !== "valor"
+                ? 0
+                : ""),
         ]),
       ),
     );
@@ -1597,6 +1604,10 @@ function CampoFormulario({
   enviarArquivo: (arquivo?: File) => void;
   anoLimite?: number;
 }) {
+  // o valor antigo só passa pelas regras do navegador depois que a pessoa muda o campo
+  const [inicial] = useState(valor);
+  const intocado = valor === inicial;
+  const limite = campo.limite ?? limiteTextoConteudo;
   // mostra uma caixa de seleção
   if (campo.tipo === "checkbox")
     return (
@@ -1619,6 +1630,7 @@ function CampoFormulario({
           rows={5}
           value={String(valor ?? "")}
           onChange={(evento) => mudar(evento.target.value)}
+          maxLength={limite}
           required={campo.obrigatorio}
         />
         {campo.dica && <small>{campo.dica}</small>}
@@ -1654,6 +1666,7 @@ function CampoFormulario({
             value={String(valor ?? "")}
             onChange={(evento) => mudar(evento.target.value)}
             placeholder="Cole um link ou envie um arquivo abaixo"
+            maxLength={limite}
             required={campo.obrigatorio}
           />
           <input
@@ -1669,6 +1682,7 @@ function CampoFormulario({
             onChange={(evento) => enviarArquivo(evento.target.files?.[0])}
           />
           {campo.dica && <small>{campo.dica}</small>}
+          <small>O link deve começar com https:// ou http://, ou com / para algo do portal.</small>
         </label>
         <EscolherArquivo
           aceitar={
@@ -1695,20 +1709,27 @@ function CampoFormulario({
         {campo.dica && <small>{campo.dica}</small>}
       </label>
     );
+  const dinheiro = campo.chave === "valor";
+  const enderecoAntigo =
+    campo.tipo === "url" && intocado && Boolean(valor) && !/^https?:\/\//i.test(String(valor));
   // mostra um campo simples
   return (
     <label className={campo.chave === "destaqueAte" ? "campo-largo" : undefined}>
       <span>{campo.rotulo}</span>
       <input
-        type={campo.tipo}
+        type={enderecoAntigo ? "text" : campo.tipo}
+        inputMode={campo.tipo === "url" ? "url" : undefined}
+        maxLength={["text", "url"].includes(campo.tipo) ? limite : undefined}
         value={String(valor ?? "")}
-        min={anoLimite ? `${anoLimite}-01-01` : undefined}
-        max={anoLimite ? `${anoLimite}-12-31` : undefined}
+        min={anoLimite ? `${anoLimite}-01-01` : dinheiro && !intocado ? 0 : undefined}
+        max={anoLimite ? `${anoLimite}-12-31` : dinheiro && !intocado ? valorMaximo : undefined}
         step={
           campo.tipo === "number"
             ? ["ano", "votos", "votosValidos"].includes(campo.chave)
               ? "1"
-              : "0.01"
+              : intocado
+                ? "any"
+                : "0.01"
             : undefined
         }
         onChange={(evento) =>
@@ -1722,6 +1743,8 @@ function CampoFormulario({
       />
       {anoLimite && <small>O lançamento deve ser de {anoLimite}.</small>}
       {campo.dica && <small>{campo.dica}</small>}
+      {campo.tipo === "url" && <small>Use o endereço completo, com https:// ou http://.</small>}
+      {dinheiro && <small>De 0 até 10.000.000,00, com no máximo duas casas.</small>}
     </label>
   );
 }

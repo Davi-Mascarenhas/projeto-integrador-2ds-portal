@@ -22,8 +22,6 @@ export function validarServico(tipo: string, dados: Record<string, unknown>) {
       falhar("Escolha para qual calendário esta data aparece.");
     if (dados.horario && !/^([01]\d|2[0-3]):[0-5]\d$/.test(String(dados.horario)))
       falhar("Informe um horário válido.");
-    if (String(dados.descricao || "").length > 1600)
-      falhar("Use uma descrição de até 1600 caracteres.");
   }
   if (tipo === "cardapios") {
     if (!["merenda", "apmf", "gecep", "robotica"].includes(String(dados.categoria)))

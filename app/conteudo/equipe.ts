@@ -60,13 +60,10 @@ export async function prepararMembroEquipe(
   if (!vaga) throw new ErroJsonInvalido("Escolha a vaga deste integrante no cargo.");
   if (!turnosEquipe.some((turno) => turno.chave === String(dados.turno || "")))
     throw new ErroJsonInvalido("Escolha um turno válido para este integrante.");
-  if (String(dados.nomeExibicao ?? "").length > 180)
-    throw new ErroJsonInvalido("Informe um nome de exibição com até 180 caracteres.");
   // mantém o título publicado separado do cargo usado nas atas e nas senhas
   const mesmoCargo = anterior && obterCargoEquipe(anterior)?.chave === cargo.chave;
   const titulo = dados.cargoExibicao ?? (mesmoCargo ? apresentacaoMembro(anterior).titulo : "");
-  if (typeof titulo !== "string" || titulo.trim().length > 120)
-    throw new ErroJsonInvalido("Informe um cargo com até 120 caracteres.");
+  if (typeof titulo !== "string") throw new ErroJsonInvalido("Confira o campo “Cargo”.");
   const apresentacao = apresentacaoCargo(cargo);
   dados.cargoExibicao = titulo.trim() || apresentacao.titulo;
   dados.diretoria = apresentacao.area;

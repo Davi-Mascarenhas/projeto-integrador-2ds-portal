@@ -5,10 +5,9 @@ import { anoDoPortal } from "../conteudo/periodos";
 import type { RegistroConteudo } from "../conteudo/tipos";
 import { useConsultaPublica } from "../eventos/useConsultaPublica";
 import { formatarData } from "../eventos/modelo-publico";
+import { centavosSalvos, formatarCentavos } from "../lib/dinheiro";
 import { EstadoCarregando, EstadoErro, EstadoVazio } from "./EstadoConsultaPublica";
 import TabelaRolavel from "./TabelaRolavel";
-
-const moeda = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 
 // consulta os lançamentos encerrados em uma tela somente de leitura
 export default function ArquivoMovimentos({ voltar }: { voltar: () => void }) {
@@ -102,7 +101,7 @@ export default function ArquivoMovimentos({ voltar }: { voltar: () => void }) {
                       {item.tipo === "entrada" ? "Entrada" : "Saída"}
                     </span>
                   </td>
-                  <td>{moeda.format(item.valor)}</td>
+                  <td>{formatarCentavos(centavosSalvos(item.valor))}</td>
                   <td>
                     {item.comprovanteUrl ? (
                       <a href={item.comprovanteUrl} target="_blank" rel="noreferrer">

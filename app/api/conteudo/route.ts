@@ -6,17 +6,30 @@ import { garantirBanco } from "../../../db/inicializar";
 import { prepararAnoGestao, tiposDaGestao } from "../../conteudo/gestao-anual";
 import { condicaoChapaLivre, validarChapa, validarMidiaChapa } from "../../conteudo/chapas";
 import {
+  camposPublicos,
   colunaDoAno,
   formatarLinha,
   anosComRegistros,
   lerRegistrosPublicos,
   listarNoticiasPublicas,
   ordemMaisRecente,
+  separarCampos,
   type LinhaConteudo,
 } from "../../conteudo/consulta-publica";
 import type { TipoConteudo } from "../../conteudo/tipos";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
 import { ErroJsonInvalido, lerObjetoJson } from "../../lib/corpo-json";
+import {
+  centavos,
+  enderecoRecebido,
+  ErroEntrada,
+  idRecebido,
+  semMudanca,
+  textoEditado,
+} from "../../lib/entrada";
+import { centavosSalvos } from "../../lib/dinheiro";
+import { apresentacaoMembro } from "../../lib/equipe";
+import { campoDoConteudo, limiteTextoConteudo } from "../../conteudo/campos-painel";
 // valida os botões e protege os documentos que têm uma versão central
 import { paginasPublicadas, caminhoInterno } from "../../conteudo/paginas";
 
@@ -156,6 +169,11 @@ export async function GET(request: Request) {
         }));
       }
     }
+    // as anotações e os campos do painel ficam no servidor
+    itens = itens.map((item) => ({
+      ...item,
+      dados: separarCampos(item.dados, camposPublicos[tipo]),
+    }));
     return Response.json({ itens }, { headers: { "cache-control": "no-store" } });
   } catch (erro) {
     return respostaErro(erro);
@@ -261,8 +279,7 @@ export async function PUT(request: Request) {
     // prepara o banco e lê o identificador
     await garantirBanco();
     const dadosRecebidos = await lerObjetoJson(request);
-    const id = Number(dadosRecebidos.id);
-    if (!Number.isInteger(id) || id <= 0) throw new Error("Registro inválido.");
+    const id = idRecebido(dadosRecebidos.id);
     // retira do portal sem revalidar os campos de um cadastro antigo
     if (dadosRecebidos.acao === "arquivar") {
       const registro = await getD1()
@@ -299,12 +316,16 @@ export async function PUT(request: Request) {
         ? Response.json({ item: formatarLinha(item) })
         : Response.json({ erro: "Registro não encontrado." }, { status: 404 });
     }
-    // valida o restante do conteúdo
-    const corpo = validarCorpo(dadosRecebidos);
+    // valida o restante do conteúdo e aceita o que o registro já tinha
     const anterior = await getD1()
       .prepare("SELECT * FROM conteudos WHERE id = ?")
       .bind(id)
       .first<LinhaConteudo>();
+    const dadosAnteriores = anterior ? JSON.parse(anterior.dados_json) : {};
+    const corpo = validarCorpo(
+      dadosRecebidos,
+      anterior?.tipo === dadosRecebidos.tipo ? dadosAnteriores : {},
+    );
     const { resposta: bloqueio } = await exigirAdministradorApi(recursoConteudo(corpo.tipo));
     if (bloqueio) return bloqueio;
     if (tiposDaGestao.includes(corpo.tipo)) {
@@ -319,13 +340,10 @@ export async function PUT(request: Request) {
     }
     if (anterior?.tipo === "movimentos" && !movimentoDoAnoAtual(anterior))
       return erroMovimentoArquivado();
-    const areaAnterior = anterior
-      ? JSON.parse(anterior.dados_json).areaResponsavel || "geral"
-      : "geral";
+    const areaAnterior = dadosAnteriores.areaResponsavel || "geral";
     if (anterior && corpo.tipo !== "movimentos" && !areaPermitida(usuario, areaAnterior))
       return erroArea();
     corpo.dados.areaResponsavel = escolherArea(usuario, corpo.dados.areaResponsavel, areaAnterior);
-    const dadosAnteriores = anterior ? JSON.parse(anterior.dados_json) : {};
     liberar = await reservarArquivos(
       {
         pedido: request.url,
@@ -344,7 +362,7 @@ export async function PUT(request: Request) {
         corpo.dados,
         corpo.publicado,
         id,
-        anterior && JSON.parse(anterior.dados_json),
+        anterior ? dadosAnteriores : undefined,
       );
     await protegerDocumentoOficial(id);
     if (corpo.publicado) await validarBotoes(corpo.tipo, corpo.dados);
@@ -421,8 +439,7 @@ export async function DELETE(request: Request) {
   try {
     // prepara o banco e valida o identificador
     await garantirBanco();
-    const id = Number(new URL(request.url).searchParams.get("id"));
-    if (!Number.isInteger(id) || id <= 0) throw new Error("Registro inválido.");
+    const id = idRecebido(new URL(request.url).searchParams.get("id"));
     const registro = await getD1()
       .prepare("SELECT * FROM conteudos WHERE id = ?")
       .bind(id)
@@ -509,7 +526,7 @@ async function validarBotoes(tipo: TipoConteudo, dados: Record<string, unknown>)
 
 // lê e valida o corpo da chamada
 // valida os dados de um conteúdo
-function validarCorpo(corpo: Record<string, unknown>) {
+function validarCorpo(corpo: Record<string, unknown>, salvo: Record<string, unknown> = {}) {
   // confirma o tipo e o formato dos dados
   const tipo = corpo.tipo as TipoConteudo;
   if (!tiposPermitidos.includes(tipo)) throw new Error("Tipo de conteúdo inválido.");
@@ -519,16 +536,17 @@ function validarCorpo(corpo: Record<string, unknown>) {
 
   // limpa os campos e encontra o título principal
   const entrada = corpo.dados as Record<string, unknown>;
-  const dados: Record<string, unknown> = limparObjeto(entrada);
+  // a tela mostra o cargo calculado quando a ficha antiga não tem um título próprio
+  if (tipo === "membros" && Object.keys(salvo).length)
+    salvo = { ...salvo, cargoExibicao: apresentacaoMembro(salvo).titulo };
+  const dados = lerCampos(tipo, entrada, salvo);
   // o período e a antecipação são calculados pelo servidor
   delete dados.antecipado;
   delete dados.agendado;
   delete dados.anoGestaoAutorizado;
   delete dados.senhaProximaGestao;
   delete dados.arquivadoAno;
-  if (tipo === "chapas") Object.assign(dados, validarMidiaChapa(entrada));
-  if (tipo === "agenda" && String(entrada.paginaUrl || "").trim() && !dados.paginaUrl)
-    throw new ErroJsonInvalido("Escolha um endereço interno válido para o compromisso.");
+  if (tipo === "chapas") Object.assign(dados, validarMidiaChapa(entrada, salvo));
   // salva a lista de contatos e substitui o campo antigo quando ela é enviada
   if (tipo === "membros" && entrada.contatos !== undefined) {
     dados.contatos = validarContatosEquipe(entrada.contatos);
@@ -550,7 +568,7 @@ function validarCorpo(corpo: Record<string, unknown>) {
     dados.ano = anoDoRegistro(dados);
   }
   const titulo = obterTitulo(tipo, dados);
-  if (!titulo || titulo.length > 180) throw new Error("Informe um título válido.");
+  if (!titulo) throw new Error("Informe um título válido.");
 
   // encontra os campos obrigatórios vazios
   const rascunhoNoticia = tipo === "noticias" && corpo.publicado === false;
@@ -562,7 +580,7 @@ function validarCorpo(corpo: Record<string, unknown>) {
     (campo) => dados[campo] === "" || dados[campo] === undefined || dados[campo] === null,
   );
   if (ausentes.length) throw new Error(`Preencha os campos obrigatórios: ${ausentes.join(", ")}.`);
-  if (tipo === "chapas") validarChapa(dados);
+  if (tipo === "chapas") validarChapa(dados, salvo);
   if (
     ["noticias", "movimentos", "eventos"].includes(tipo) ||
     (tipo === "documentos" && dados.dataDocumento)
@@ -586,8 +604,9 @@ function validarCorpo(corpo: Record<string, unknown>) {
       throw new ErroJsonInvalido("A data do lançamento deve ser do ano atual.");
     if (!["entrada", "saida"].includes(String(dados.tipo)))
       throw new Error("Escolha entrada ou saída.");
-    if (!Number.isFinite(Number(dados.valor)) || Number(dados.valor) < 0)
-      throw new Error("Informe um valor válido.");
+    // o valor antigo só é mantido quando ainda pode ser entendido
+    if (!semMudanca(dados.valor, salvo.valor) || centavosSalvos(dados.valor) === null)
+      dados.valor = centavos(dados.valor) / 100;
   }
   if (
     tipo === "noticias" &&
@@ -606,34 +625,47 @@ function validarCorpo(corpo: Record<string, unknown>) {
   };
 }
 
-// limpa os valores enviados no objeto
-function limparObjeto(objeto: Record<string, unknown>) {
-  // percorre cada campo e mantém somente valores simples
+// estes campos guardam listas e têm uma conferência própria
+const camposCompostos = ["fotos", "links", "contatos", "enquadramentoFoto"];
+
+// confere cada campo enviado e diz o nome dele quando algo não pode ser salvo
+function lerCampos(
+  tipo: TipoConteudo,
+  entrada: Record<string, unknown>,
+  salvo: Record<string, unknown>,
+): Record<string, unknown> {
   return Object.fromEntries(
-    Object.entries(objeto).map(([chave, valor]) => {
+    Object.entries(entrada).map(([chave, valor]) => {
+      if (valor === null || camposCompostos.includes(chave)) return [chave, ""];
+      const campo = campoDoConteudo(tipo, chave);
+      const rotulo = campo?.rotulo ?? chave;
+      const limite = campo?.limite ?? limiteTextoConteudo;
+      // um número salvo em campo de texto volta como o texto que a tela mostra
+      if (typeof valor === "number" && campo && !["number", "checkbox"].includes(campo.tipo))
+        valor = String(valor);
       if (typeof valor === "string") {
-        // limita textos e protege campos de endereço
-        const texto = valor.trim().slice(0, 12000);
-        if (/url|link|contato/i.test(chave)) return [chave, limparLink(texto)];
-        return [chave, texto];
+        if (!/url|link|contato/i.test(chave))
+          return [chave, textoEditado(valor, rotulo, limite, salvo[chave])];
+        try {
+          return [chave, enderecoRecebido(valor, rotulo, limite, salvo[chave])];
+        } catch (erro) {
+          // a tela esconde este campo e a pessoa não teria como corrigir
+          if (campo?.dependeDe && !entrada[campo.dependeDe]) return [chave, ""];
+          throw erro;
+        }
       }
-      if (typeof valor === "number" || typeof valor === "boolean") return [chave, valor];
-      return [chave, ""];
+      // só o campo de texto do formulário recusa números e opções
+      const simples = typeof valor === "number" || typeof valor === "boolean";
+      const aceito =
+        !campo ||
+        campo.tipo === "checkbox" ||
+        (campo.tipo === "number" && typeof valor === "number");
+      if (simples && aceito) return [chave, valor];
+      // o que não faz parte do formulário continua sem ser gravado
+      if (!campo) return [chave, ""];
+      throw new ErroEntrada(`Confira o campo “${rotulo}”. O formato recebido não é válido.`);
     }),
   );
-}
-
-// aceita somente links internos ou endereços web
-function limparLink(link: string) {
-  if (!link) return "";
-  if (link.startsWith("/") && !link.startsWith("//")) return link;
-  try {
-    // verifica se o protocolo do endereço é permitido
-    const url = new URL(link);
-    return ["http:", "https:"].includes(url.protocol) ? url.toString() : "";
-  } catch {
-    return "";
-  }
 }
 
 // escolhe o campo usado como título

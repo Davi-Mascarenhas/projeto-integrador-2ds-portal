@@ -1,5 +1,6 @@
 import { ErroArmazenamento, ErroArquivoPrivado, reservarArquivos } from "../../arquivos/acesso";
 import { ErroJsonInvalido } from "../../lib/corpo-json";
+import { ErroEntrada } from "../../lib/entrada";
 import { getD1 } from "../../../db";
 import { areaRestrita, type RecursoPainel } from "../../lib/cargos";
 import { escolherArea } from "../../lib/areas-registros";
@@ -232,6 +233,8 @@ export function responderErroEventos(erro: unknown, contexto: string) {
       { status: erro.status },
     );
   }
+  if (erro instanceof ErroEntrada)
+    return Response.json({ erro: erro.message }, { status: erro.status });
   if (erro instanceof Error && erro.message.includes("registro_ja_publicado")) {
     return Response.json(
       { erro: "Este registro já foi publicado. Use a opção Arquivar." },
@@ -247,7 +250,7 @@ export function conferirAnexos(documentos: unknown) {
   if (!Array.isArray(documentos)) return;
   if (documentos.length > 30)
     throw new ErroEventos("Adicione no máximo 30 documentos por salvamento.");
-  documentos.forEach(validarDocumento);
+  documentos.forEach((documento) => validarDocumento(documento));
 }
 
 // atualiza a visibilidade depois de conferir os vínculos salvos

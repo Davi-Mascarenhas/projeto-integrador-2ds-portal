@@ -99,6 +99,38 @@ test.describe("conta geral", () => {
     await expect(registro(page, titulo)).toBeVisible();
   });
 
+  test("o registro com link do portal aceita mudar os outros campos", async ({ page, api }) => {
+    const titulo = unico("Projeto com link");
+    await api("POST", "/api/conteudo", {
+      tipo: "projetos",
+      publicado: false,
+      dados: { ano, titulo, categoria: "Teste", estado: "Planejado", texto: "Texto", link: "/projetos" },
+    });
+    await abrir(page, "/painel");
+    await abrirSecao(page, "Projetos");
+    const editar = registro(page, titulo).getByRole("button", { name: "Editar", exact: true });
+    await editar.click();
+    const campo = page.getByRole("textbox", { name: "Título", exact: true });
+    await expect(campo).toHaveAttribute("maxlength", "180");
+    await page.getByLabel("Categoria").fill("Cultura");
+    await page.locator("form").filter({ has: campo }).locator('button[type="submit"]').click();
+    await editar.click();
+    await expect(page.getByLabel("Categoria")).toHaveValue("Cultura");
+    await expect(page.getByLabel("Link para mais informações")).toHaveValue("/projetos");
+  });
+
+  test("o endereço errado mostra o nome do campo e mantém o que foi digitado", async ({ page }) => {
+    await abrir(page, "/painel");
+    await escreverNoticia(page, unico("Notícia com endereço"));
+    const link = page.getByLabel("Fonte ou publicação relacionada");
+    await link.fill("www.exemplo.com");
+    await page.getByRole("button", { name: "Salvar em rascunho" }).click();
+    await expect(
+      page.getByRole("alert").filter({ hasText: "Fonte ou publicação relacionada" }),
+    ).toContainText("https://");
+    await expect(link).toHaveValue("www.exemplo.com");
+  });
+
   test("o erro antigo some ao trocar de seção", async ({ page }) => {
     await abrir(page, "/painel");
     await escreverNoticia(page, unico("Notícia abandonada"));

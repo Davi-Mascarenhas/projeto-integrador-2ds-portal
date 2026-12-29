@@ -20,6 +20,7 @@ import AvisoErro, { AvisoLista, useErro } from "./AvisoErro";
 import { requisitar, textoDoErro } from "../lib/requisicao";
 import { reduzirImagem } from "../lib/reduzir-imagem";
 import { conflitosDaSala } from "../mapa/conflitos";
+import { camposLocal } from "../mapa/campos-texto";
 type ValorFormulario = string | number | boolean | null;
 type FormularioMapa = Record<string, ValorFormulario>;
 const dadosVazios: DadosMapa = { categorias: [], locais: [], turmas: [], ensalamentos: [] };
@@ -592,12 +593,14 @@ function Campo({
   // escolhe o tamanho e o valor do campo
   const classe = largo ? "campo-largo" : undefined;
   const valor = formulario[chave] ?? "";
+  const limite = tipo === "number" ? undefined : camposLocal[chave as keyof typeof camposLocal]?.[1];
   return (
     <label className={classe}>
       <span>{rotulo}</span>
       {textarea ? (
         <textarea
           rows={4}
+          maxLength={limite}
           value={String(valor)}
           onChange={(evento) => mudar(chave, evento.target.value)}
           required={obrigatorio}
@@ -605,6 +608,7 @@ function Campo({
       ) : (
         <input
           type={tipo}
+          maxLength={limite}
           value={String(valor)}
           step={tipo === "number" ? "1" : undefined}
           onChange={(evento) =>

@@ -1,10 +1,11 @@
 import { ErroJsonInvalido } from "../lib/corpo-json";
+import { ajudaEndereco, semMudanca, textoEditado } from "../lib/entrada";
 import { dataValida } from "../servicos/calendario";
 
 // aceita links web e arquivos do próprio portal
-function endereco(valor: unknown) {
+function endereco(valor: unknown, campo: string, salvo?: unknown) {
   const texto = String(valor || "").trim();
-  if (!texto) return "";
+  if (!texto || semMudanca(texto, salvo)) return texto;
   if (texto.startsWith("/") && !texto.startsWith("//") && !/[\\\u0000-\u001f]/.test(texto))
     return texto;
   try {
@@ -12,31 +13,43 @@ function endereco(valor: unknown) {
     if (["http:", "https:"].includes(url.protocol) && !url.username && !url.password)
       return url.toString();
   } catch {}
-  throw new ErroJsonInvalido("Informe um endereço válido para os materiais da chapa.");
+  throw new ErroJsonInvalido(`Confira o campo “${campo}”. ${ajudaEndereco}`);
+}
+
+// procura pelo endereço e, se ele mudou, pela posição, porque os materiais não têm número
+function materialSalvo(lista: unknown, url: unknown, indice: number): Record<string, unknown> {
+  if (!Array.isArray(lista)) return {};
+  return lista.find((item) => item?.url === url) ?? lista[indice] ?? {};
 }
 
 // limita a galeria e os links sem perder as descrições de cada material
-export function validarMidiaChapa(entrada: Record<string, unknown>) {
+export function validarMidiaChapa(
+  entrada: Record<string, unknown>,
+  salvo: Record<string, unknown> = {},
+) {
   const fotos = entrada.fotos ?? [];
   const links = entrada.links ?? [];
   if (!Array.isArray(fotos) || fotos.length > 6 || !Array.isArray(links) || links.length > 5)
     throw new ErroJsonInvalido("Adicione até seis fotos e cinco links para a chapa.");
   return {
-    fotos: fotos.map((foto) => {
+    fotos: fotos.map((foto, indice) => {
       if (!foto || typeof foto !== "object" || Array.isArray(foto))
         throw new ErroJsonInvalido("Confira as fotos da chapa.");
-      const url = endereco(foto.url);
-      const descricao = String(foto.descricao || "").trim();
-      if (!url || !descricao || descricao.length > 200)
+      const antes = materialSalvo(salvo.fotos, foto.url, indice);
+      const url = endereco(foto.url, `Foto ${indice + 1}`, antes.url);
+      const campo = `Descrição da foto ${indice + 1}`;
+      const descricao = textoEditado(foto.descricao, campo, 200, antes.descricao);
+      if (!url || !descricao)
         throw new ErroJsonInvalido("Adicione a foto e uma descrição de até 200 caracteres.");
       return { url, descricao };
     }),
-    links: links.map((link) => {
+    links: links.map((link, indice) => {
       if (!link || typeof link !== "object" || Array.isArray(link))
         throw new ErroJsonInvalido("Confira os links da chapa.");
-      const url = endereco(link.url);
-      const titulo = String(link.titulo || "").trim();
-      if (!url || !titulo || titulo.length > 100)
+      const antes = materialSalvo(salvo.links, link.url, indice);
+      const url = endereco(link.url, `Endereço do link ${indice + 1}`, antes.url);
+      const titulo = textoEditado(link.titulo, `Título do link ${indice + 1}`, 100, antes.titulo);
+      if (!url || !titulo)
         throw new ErroJsonInvalido("Adicione o endereço e um título de até 100 caracteres.");
       return { url, titulo };
     }),
@@ -44,16 +57,7 @@ export function validarMidiaChapa(entrada: Record<string, unknown>) {
 }
 
 // confere os dados da eleição sem inventar resultados para os campos vazios
-export function validarChapa(dados: Record<string, unknown>) {
-  if (
-    String(dados.nome).length > 120 ||
-    String(dados.resumo).length > 300 ||
-    String(dados.tituloBanner || "").length > 100 ||
-    String(dados.numeroChapa || "").length > 30
-  )
-    throw new ErroJsonInvalido(
-      "Use até 120 caracteres no nome, 100 no título e 300 na apresentação curta.",
-    );
+export function validarChapa(dados: Record<string, unknown>, salvo: Record<string, unknown> = {}) {
   if (dados.dataEleicao && !dataValida(String(dados.dataEleicao)))
     throw new ErroJsonInvalido("Informe uma data válida para a eleição.");
   for (const campo of ["votos", "votosValidos"]) {
@@ -69,8 +73,12 @@ export function validarChapa(dados: Record<string, unknown>) {
     Number(dados.votos) > Number(dados.votosValidos)
   )
     throw new ErroJsonInvalido("Os votos da chapa não podem superar o total de votos válidos.");
-  dados.logoUrl = endereco(dados.logoUrl);
-  dados.planoAcaoUrl = endereco(dados.planoAcaoUrl);
+  dados.logoUrl = endereco(dados.logoUrl, "Logo da chapa", salvo.logoUrl);
+  dados.planoAcaoUrl = endereco(
+    dados.planoAcaoUrl,
+    "Plano de ação proposto na eleição",
+    salvo.planoAcaoUrl,
+  );
 }
 
 // só uma chapa eleita pode estar publicada para cada gestão

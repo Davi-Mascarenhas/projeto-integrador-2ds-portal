@@ -185,7 +185,7 @@ async function salvarEvento(
   const area = escolherArea(existente.areaResponsavel);
   const recebido = conferirEdicao(existente, valor as Record<string, unknown>, edicao);
   const estado = visibilidadeAoSalvar(existente, recebido);
-  const dados = validarEventoInterno({ ...existente, ...recebido, ...estado }, existente.slug);
+  const dados = validarEventoInterno({ ...existente, ...recebido, ...estado }, existente.slug, existente);
   try {
     const d1 = getD1();
     const comandos: D1PreparedStatement[] = [
@@ -278,7 +278,8 @@ export async function atualizarDocumentoEvento(idRecebido: unknown, valor: unkno
     .bind(id)
     .first<Linha>();
   if (!existente) throw new ErroEventos("Documento não encontrado.", 404);
-  const dados = validarDocumento({ ...formatarDocumento(existente, true), ...(valor as object) });
+  const salvo = formatarDocumento(existente, true);
+  const dados = validarDocumento({ ...salvo, ...(valor as object) }, salvo);
   await salvarDocumento("documentos_eventos", id, dados);
   await avancarVersaoDoEvento(numero(existente.evento_id));
   const linha = await getD1()

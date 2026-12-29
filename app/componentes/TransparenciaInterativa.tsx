@@ -4,6 +4,7 @@ import { useState } from "react";
 import { ordenarConteudosMaisRecentes } from "../conteudo/ordenacao";
 import type { MovimentoGecep } from "../conteudo/tipos";
 import { useConsultaPublica } from "../eventos/useConsultaPublica";
+import { centavosSalvos, formatarCentavos } from "../lib/dinheiro";
 import { SeletorAnoConsulta } from "./SeletorAno";
 import { EstadoErro } from "./EstadoConsultaPublica";
 import TabelaRolavel from "./TabelaRolavel";
@@ -56,23 +57,18 @@ function MovimentosDoAno({
   const doPeriodo = ordenarConteudosMaisRecentes(
     (dados?.itens || []).map((item) => ({ ...item.dados, id: item.id, criadoEm: item.criadoEm })),
   );
-  // prepara valores no formato brasileiro
-  const formatarDinheiro = new Intl.NumberFormat("pt-BR", {
-    style: "currency",
-    currency: "BRL",
-  });
   // filtra as movimentações pelo tipo
   const movimentos = doPeriodo.filter(
     (movimento) => filtro === "todos" || movimento.tipo === filtro,
   );
-  // soma todas as entradas
-  const entradas = doPeriodo
-    .filter((item) => item.tipo === "entrada")
-    .reduce((total, item) => total + item.valor, 0);
-  // soma todas as saídas
-  const saidas = doPeriodo
-    .filter((item) => item.tipo === "saida")
-    .reduce((total, item) => total + item.valor, 0);
+  // soma em centavos e deixa de fora o valor que não pode ser entendido
+  const somar = (tipo: string) =>
+    doPeriodo
+      .filter((item) => item.tipo === tipo)
+      .reduce((total, item) => total + (centavosSalvos(item.valor) ?? 0), 0);
+  const entradas = somar("entrada");
+  const saidas = somar("saida");
+  const aConferir = doPeriodo.filter((item) => centavosSalvos(item.valor) === null).length;
   // encontra a data mais recente
   const ultimaData = [...doPeriodo].sort((a, b) => b.data.localeCompare(a.data))[0]?.data;
 
@@ -89,17 +85,17 @@ function MovimentosDoAno({
       <div className="resumo-financeiro">
         <article>
           <small>Saldo do período</small>
-          <strong>{formatarDinheiro.format(entradas - saidas)}</strong>
+          <strong>{formatarCentavos(entradas - saidas)}</strong>
           <span>Entradas menos saídas publicadas</span>
         </article>
         <article>
           <small>Total de entradas</small>
-          <strong className="valor-entrada">{formatarDinheiro.format(entradas)}</strong>
+          <strong className="valor-entrada">{formatarCentavos(entradas)}</strong>
           <span>{doPeriodo.filter((item) => item.tipo === "entrada").length} registro(s)</span>
         </article>
         <article>
           <small>Total de saídas</small>
-          <strong className="valor-saida">{formatarDinheiro.format(saidas)}</strong>
+          <strong className="valor-saida">{formatarCentavos(saidas)}</strong>
           <span>{doPeriodo.filter((item) => item.tipo === "saida").length} registro(s)</span>
         </article>
         <article className="cartao-prestacao">
@@ -117,6 +113,13 @@ function MovimentosDoAno({
           <p>
             Registros publicados em {ano}. Os totais consideram entradas e saídas deste exercício.
           </p>
+          {aConferir > 0 && (
+            <p>
+              {aConferir === 1
+                ? "1 lançamento com valor a conferir ficou fora dos totais."
+                : `${aConferir} lançamentos com valor a conferir ficaram fora dos totais.`}
+            </p>
+          )}
         </div>
         <label>
           Mostrar
@@ -161,8 +164,9 @@ function MovimentosDoAno({
                   </span>
                 </td>
                 <td className={`valor-tabela valor-${movimento.tipo}`}>
-                  {movimento.tipo === "entrada" ? "+ " : "− "}
-                  {formatarDinheiro.format(movimento.valor)}
+                  {centavosSalvos(movimento.valor) !== null &&
+                    (movimento.tipo === "entrada" ? "+ " : "− ")}
+                  {formatarCentavos(centavosSalvos(movimento.valor))}
                 </td>
                 <td>
                   {movimento.comprovanteUrl ? (

@@ -105,8 +105,9 @@ async function salvarPresenca(
     )
       throw new ErroEventos("Esta presença não está mais na lista da reunião.");
     const existente = formatarPresenca(linha, true);
-    const ler = (dados: object) => valoresPresenca(validarPresenca({ ...existente, ...dados }));
-    const [atuais, antigos, novos] = [ler({}), ler(daTela), ler(recebido)];
+    const ler = (dados: object, salvo: object = existente) =>
+      valoresPresenca(validarPresenca({ ...existente, ...dados }, salvo));
+    const [atuais, antigos, novos] = [ler({}), ler(daTela, daTela), ler(recebido)];
     const mudou = (coluna: string) => {
       const posicao = colunasPresenca.indexOf(coluna);
       return novos[posicao] !== atuais[posicao];

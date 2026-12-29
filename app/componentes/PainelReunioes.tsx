@@ -59,6 +59,14 @@ import {
   type ReuniaoPainel as Reuniao,
   type VotacaoPainel as VotacaoReuniao,
 } from "../eventos/respostas-painel";
+import {
+  camposDocumento,
+  camposItem,
+  camposPresenca,
+  camposReuniao,
+  camposVotacao,
+  limiteOpcao,
+} from "../eventos/campos-texto";
 
 type PresencaManual = Omit<PresencaReuniao, "id">;
 
@@ -577,7 +585,7 @@ export default function PainelReunioes({
           ? {
               ...atual,
               arquivoUrl: resultado.url,
-              titulo: atual.titulo || resultado.nome || arquivo.name,
+              titulo: atual.titulo || (resultado.nome || arquivo.name).slice(0, 180),
             }
           : atual,
       );
@@ -604,7 +612,7 @@ export default function PainelReunioes({
           ...atuais,
           {
             ...documentoVazio,
-            titulo: resultado.nome || arquivo.name,
+            titulo: (resultado.nome || arquivo.name).slice(0, 180),
             tipo: "anexo",
             arquivoUrl: resultado.url,
             ordem: atuais.length + 1,
@@ -1279,6 +1287,7 @@ function FormularioInformacoes({
           <Campo rotulo="Título">
             <input
               value={formulario.titulo}
+              maxLength={camposReuniao.titulo[1]}
               onChange={(e) => mudar("titulo", e.target.value)}
               required
             />
@@ -1327,7 +1336,11 @@ function FormularioInformacoes({
             />
           </Campo>
           <Campo rotulo="Local">
-            <input value={formulario.local} onChange={(e) => mudar("local", e.target.value)} />
+            <input
+              value={formulario.local}
+              maxLength={camposReuniao.local[1]}
+              onChange={(e) => mudar("local", e.target.value)}
+            />
           </Campo>
           <Campo rotulo="Turno">
             <select value={formulario.turno} onChange={(e) => mudar("turno", e.target.value)}>
@@ -1378,6 +1391,7 @@ function FormularioInformacoes({
           <Campo rotulo="Responsáveis" largo>
             <input
               value={formulario.responsaveis}
+              maxLength={camposReuniao.responsaveis[1]}
               onChange={(e) => mudar("responsaveis", e.target.value)}
               placeholder="Nomes ou funções responsáveis"
             />
@@ -1386,6 +1400,7 @@ function FormularioInformacoes({
             <textarea
               rows={3}
               value={formulario.descricaoCurta}
+              maxLength={camposReuniao.descricaoCurta[1]}
               onChange={(e) => mudar("descricaoCurta", e.target.value)}
             />
           </Campo>
@@ -1403,6 +1418,7 @@ function FormularioInformacoes({
             <textarea
               rows={6}
               value={formulario.pauta}
+              maxLength={camposReuniao.pauta[1]}
               onChange={(e) => mudar("pauta", e.target.value)}
             />
           </Campo>
@@ -1410,6 +1426,7 @@ function FormularioInformacoes({
             <textarea
               rows={6}
               value={formulario.pautaInterna}
+              maxLength={camposReuniao.pautaInterna[1]}
               onChange={(e) => mudar("pautaInterna", e.target.value)}
             />
           </Campo>
@@ -1417,6 +1434,7 @@ function FormularioInformacoes({
             <textarea
               rows={6}
               value={formulario.discussoes}
+              maxLength={camposReuniao.discussoes[1]}
               onChange={(e) => mudar("discussoes", e.target.value)}
             />
           </Campo>
@@ -1424,6 +1442,7 @@ function FormularioInformacoes({
             <textarea
               rows={6}
               value={formulario.resumo}
+              maxLength={camposReuniao.resumo[1]}
               onChange={(e) => mudar("resumo", e.target.value)}
             />
           </Campo>
@@ -1431,6 +1450,7 @@ function FormularioInformacoes({
             <textarea
               rows={5}
               value={formulario.decisoes}
+              maxLength={camposReuniao.decisoes[1]}
               onChange={(e) => mudar("decisoes", e.target.value)}
             />
           </Campo>
@@ -1438,6 +1458,7 @@ function FormularioInformacoes({
             <textarea
               rows={5}
               value={formulario.propostas}
+              maxLength={camposReuniao.propostas[1]}
               onChange={(e) => mudar("propostas", e.target.value)}
             />
           </Campo>
@@ -1445,6 +1466,7 @@ function FormularioInformacoes({
             <textarea
               rows={5}
               value={formulario.encaminhamentos}
+              maxLength={camposReuniao.encaminhamentos[1]}
               onChange={(e) => mudar("encaminhamentos", e.target.value)}
             />
           </Campo>
@@ -1452,6 +1474,7 @@ function FormularioInformacoes({
             <textarea
               rows={9}
               value={formulario.ata}
+              maxLength={camposReuniao.ata[1]}
               onChange={(e) => mudar("ata", e.target.value)}
             />
           </Campo>
@@ -1459,6 +1482,7 @@ function FormularioInformacoes({
             <textarea
               rows={7}
               value={formulario.transcricao}
+              maxLength={camposReuniao.transcricao[1]}
               onChange={(e) => mudar("transcricao", e.target.value)}
             />
           </Campo>
@@ -1466,6 +1490,7 @@ function FormularioInformacoes({
             <textarea
               rows={4}
               value={formulario.observacoesPublicas}
+              maxLength={camposReuniao.observacoesPublicas[1]}
               onChange={(e) => mudar("observacoesPublicas", e.target.value)}
             />
           </Campo>
@@ -1473,6 +1498,7 @@ function FormularioInformacoes({
             <textarea
               rows={4}
               value={formulario.observacoesInternas}
+              maxLength={camposReuniao.observacoesInternas[1]}
               onChange={(e) => mudar("observacoesInternas", e.target.value)}
             />
           </Campo>
@@ -1583,7 +1609,7 @@ function AnexosNovosReuniao({
                 ...documentos,
                 {
                   ...documentoVazio,
-                  titulo: arquivo.nome,
+                  titulo: arquivo.nome.slice(0, 180),
                   tipo: "anexo",
                   arquivoUrl: arquivo.url,
                   ordem: documentos.length + 1,
@@ -1601,6 +1627,7 @@ function AnexosNovosReuniao({
               <Campo rotulo="Título do documento">
                 <input
                   value={item.titulo}
+                  maxLength={camposDocumento.titulo[1]}
                   onChange={(evento) => alterar(indice, { titulo: evento.target.value })}
                   required
                 />
@@ -1724,6 +1751,7 @@ function PainelItens({
           <Campo rotulo="Título">
             <input
               value={item.titulo}
+              maxLength={camposItem.titulo[1]}
               onChange={(e) => setItem({ ...item, titulo: e.target.value })}
             />
           </Campo>
@@ -1731,12 +1759,14 @@ function PainelItens({
             <textarea
               rows={6}
               value={item.conteudo}
+              maxLength={camposItem.conteudo[1]}
               onChange={(e) => setItem({ ...item, conteudo: e.target.value })}
             />
           </Campo>
           <Campo rotulo="Responsáveis">
             <input
               value={item.responsaveis}
+              maxLength={camposItem.responsaveis[1]}
               onChange={(e) => setItem({ ...item, responsaveis: e.target.value })}
               placeholder="Nomes ou funções"
             />
@@ -1882,6 +1912,7 @@ function PainelVotacoes({
           <Campo rotulo="Título">
             <input
               value={votacao.titulo}
+              maxLength={camposVotacao.titulo[1]}
               onChange={(e) => setVotacao({ ...votacao, titulo: e.target.value })}
               required
             />
@@ -1889,6 +1920,7 @@ function PainelVotacoes({
           <Campo rotulo="Pergunta ou proposta">
             <input
               value={votacao.pergunta}
+              maxLength={camposVotacao.pergunta[1]}
               onChange={(e) => setVotacao({ ...votacao, pergunta: e.target.value })}
               required
             />
@@ -1905,6 +1937,7 @@ function PainelVotacoes({
             <textarea
               rows={4}
               value={votacao.contexto}
+              maxLength={camposVotacao.contexto[1]}
               onChange={(e) => setVotacao({ ...votacao, contexto: e.target.value })}
             />
           </Campo>
@@ -1918,6 +1951,7 @@ function PainelVotacoes({
                   <span>Opção {indice + 1}</span>
                   <input
                     value={opcao.texto}
+                    maxLength={limiteOpcao}
                     onChange={(e) => mudarOpcao(indice, { texto: e.target.value })}
                     required
                   />
@@ -1978,6 +2012,7 @@ function PainelVotacoes({
           <Campo rotulo="Resultado">
             <input
               value={votacao.resultado}
+              maxLength={camposVotacao.resultado[1]}
               onChange={(e) => setVotacao({ ...votacao, resultado: e.target.value })}
             />
           </Campo>
@@ -1985,6 +2020,7 @@ function PainelVotacoes({
             <textarea
               rows={3}
               value={votacao.decisaoFinal}
+              maxLength={camposVotacao.decisaoFinal[1]}
               onChange={(e) => setVotacao({ ...votacao, decisaoFinal: e.target.value })}
               placeholder="Decisão ou encaminhamento aprovado"
             />
@@ -1993,6 +2029,7 @@ function PainelVotacoes({
             <textarea
               rows={3}
               value={votacao.observacaoPublica}
+              maxLength={camposVotacao.observacaoPublica[1]}
               onChange={(e) => setVotacao({ ...votacao, observacaoPublica: e.target.value })}
             />
           </Campo>
@@ -2000,6 +2037,7 @@ function PainelVotacoes({
             <textarea
               rows={3}
               value={votacao.observacaoInterna}
+              maxLength={camposVotacao.observacaoInterna[1]}
               onChange={(e) => setVotacao({ ...votacao, observacaoInterna: e.target.value })}
             />
           </Campo>
@@ -2135,6 +2173,7 @@ function PainelDocumentos({
           <Campo rotulo="Título">
             <input
               value={documento.titulo}
+              maxLength={camposDocumento.titulo[1]}
               onChange={(e) => setDocumento({ ...documento, titulo: e.target.value })}
               required
             />
@@ -2157,6 +2196,7 @@ function PainelDocumentos({
             <textarea
               rows={4}
               value={documento.descricao}
+              maxLength={camposDocumento.descricao[1]}
               onChange={(e) => setDocumento({ ...documento, descricao: e.target.value })}
             />
           </Campo>
@@ -2182,6 +2222,7 @@ function PainelDocumentos({
             <input
               type="text"
               value={documento.linkExterno}
+              maxLength={camposDocumento.linkExterno[1]}
               onChange={(e) => setDocumento({ ...documento, linkExterno: e.target.value })}
               placeholder="https:// ou /api/arquivos/…"
             />
@@ -2391,6 +2432,7 @@ function PainelPresencas({
           <Campo rotulo="Nome">
             <input
               value={presencaManual.nome}
+              maxLength={camposPresenca.nome[1]}
               onChange={(e) => mudarPresencaManual({ ...presencaManual, nome: e.target.value })}
               required
             />
@@ -2412,12 +2454,14 @@ function PainelPresencas({
           <Campo rotulo="Ano ou série">
             <input
               value={presencaManual.serie}
+              maxLength={camposPresenca.serie[1]}
               onChange={(e) => mudarPresencaManual({ ...presencaManual, serie: e.target.value })}
             />
           </Campo>
           <Campo rotulo="Turma">
             <input
               value={presencaManual.turma}
+              maxLength={camposPresenca.turma[1]}
               onChange={(e) => mudarPresencaManual({ ...presencaManual, turma: e.target.value })}
             />
           </Campo>
@@ -2436,6 +2480,7 @@ function PainelPresencas({
           <Campo rotulo="Função">
             <input
               value={presencaManual.funcao}
+              maxLength={camposPresenca.funcao[1]}
               onChange={(e) => mudarPresencaManual({ ...presencaManual, funcao: e.target.value })}
               placeholder="Ex.: membro, diretoria, convidado"
             />
@@ -2461,6 +2506,7 @@ function PainelPresencas({
             <textarea
               rows={3}
               value={presencaManual.observacaoPublica}
+              maxLength={camposPresenca.observacaoPublica[1]}
               onChange={(e) =>
                 mudarPresencaManual({ ...presencaManual, observacaoPublica: e.target.value })
               }
@@ -2470,6 +2516,7 @@ function PainelPresencas({
             <textarea
               rows={3}
               value={presencaManual.observacaoInterna}
+              maxLength={camposPresenca.observacaoInterna[1]}
               onChange={(e) =>
                 mudarPresencaManual({ ...presencaManual, observacaoInterna: e.target.value })
               }

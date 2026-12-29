@@ -252,7 +252,7 @@ async function salvarReuniao(
   const area = escolherArea(existente.areaResponsavel);
   const recebido = conferirEdicao(existente, valor as Record<string, unknown>, edicao);
   const estado = visibilidadeAoSalvar(existente, recebido);
-  const dados = validarReuniao({ ...existente, ...recebido, ...estado }, existente.slug);
+  const dados = validarReuniao({ ...existente, ...recebido, ...estado }, existente.slug, existente);
   const membros = await prepararMembrosGecep(
     recebido.membrosGecepPresentes,
     existente.membrosGecepPresentes,
@@ -320,7 +320,7 @@ function documentosNovosReuniao(valor: unknown) {
   if (valor === undefined) return [];
   if (!Array.isArray(valor) || valor.length > 30)
     throw new ErroEventos("Adicione no máximo 30 documentos por salvamento.");
-  return valor.map(validarDocumento);
+  return valor.map((documento) => validarDocumento(documento));
 }
 
 export async function criarItemReuniao(reuniaoIdRecebido: unknown, valor: unknown) {
@@ -341,7 +341,8 @@ export async function atualizarItemReuniao(idRecebido: unknown, valor: unknown) 
     .bind(id)
     .first<Linha>();
   if (!linha) throw new ErroEventos("Item da reunião não encontrado.", 404);
-  const dados = validarItemReuniao({ ...formatarItemReuniao(linha, true), ...(valor as object) });
+  const salvo = formatarItemReuniao(linha, true);
+  const dados = validarItemReuniao({ ...salvo, ...(valor as object) }, salvo);
   await getD1()
     .prepare(`${sqlAtualizarItemReuniao} WHERE id = ?`)
     .bind(...valoresItemReuniao(dados), id)
@@ -375,7 +376,8 @@ export async function atualizarDocumentoReuniao(idRecebido: unknown, valor: unkn
     .bind(id)
     .first<Linha>();
   if (!linha) throw new ErroEventos("Documento não encontrado.", 404);
-  const dados = validarDocumento({ ...formatarDocumento(linha, true), ...(valor as object) });
+  const salvo = formatarDocumento(linha, true);
+  const dados = validarDocumento({ ...salvo, ...(valor as object) }, salvo);
   await salvarDocumento("documentos_reuniao", id, dados);
   const atualizado = await getD1()
     .prepare("SELECT * FROM documentos_reuniao WHERE id = ?")
@@ -436,7 +438,7 @@ async function salvarVotacao(idRecebido: unknown, valor: unknown, inicio: Estado
   if (!reuniaoId) throw new ErroEventos("Votação não encontrada.", 404);
   const comandos = await reservarReuniao(reuniaoId, inicio);
   const existente = await obterVotacao(id, true);
-  const dados = validarVotacao({ ...existente, opcoes: undefined, ...recebido });
+  const dados = validarVotacao({ ...existente, opcoes: undefined, ...recebido }, existente);
   comandos.push(
     d1.prepare(`${sqlAtualizarVotacao} WHERE id = ?`).bind(...valoresVotacao(dados), id),
   );

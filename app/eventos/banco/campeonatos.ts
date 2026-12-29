@@ -344,7 +344,8 @@ export async function atualizarFaseCampeonato(idRecebido: unknown, valor: unknow
     .bind(id)
     .first<Linha>();
   if (!linha) throw new ErroEventos("Fase não encontrada.", 404);
-  const dados = validarFase({ ...formatarFase(linha), ...(valor as object) });
+  const salvo = formatarFase(linha);
+  const dados = validarFase({ ...salvo, ...(valor as object) }, salvo);
   try {
     await getD1()
       .prepare(`${sqlAtualizarFase} WHERE id = ?`)
@@ -415,7 +416,8 @@ export async function atualizarDocumentoCampeonato(idRecebido: unknown, valor: u
     .bind(id)
     .first<Linha>();
   if (!linha) throw new ErroEventos("Documento do campeonato não encontrado.", 404);
-  const dados = validarDocumento({ ...formatarDocumento(linha, true), ...(valor as object) });
+  const salvo = formatarDocumento(linha, true);
+  const dados = validarDocumento({ ...salvo, ...(valor as object) }, salvo);
   const d1 = getD1();
   await d1.batch([
     marcarAnexo("documentos_campeonato", id, dados),
@@ -485,10 +487,8 @@ export async function atualizarAtualizacaoCampeonato(idRecebido: unknown, valor:
     .bind(id)
     .first<Linha>();
   if (!linha) throw new ErroEventos("Atualização do campeonato não encontrada.", 404);
-  const dados = validarAtualizacaoCampeonato({
-    ...formatarAtualizacao(linha, true),
-    ...(valor as object),
-  });
+  const salvo = formatarAtualizacao(linha, true);
+  const dados = validarAtualizacaoCampeonato({ ...salvo, ...(valor as object) }, salvo);
   await getD1()
     .prepare(
       `UPDATE atualizacoes_campeonato SET titulo = ?, texto = ?, data = ?, ordem = ?, publicado = ?,

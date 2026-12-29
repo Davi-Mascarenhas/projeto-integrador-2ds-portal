@@ -23,6 +23,7 @@ import HistoricoTurmaPainel from "./HistoricoTurmaPainel";
 import { depoisDoAviso, useErro } from "./AvisoErro";
 import { requisitar, textoDoErro } from "../lib/requisicao";
 import { conflitosDaSala } from "../mapa/conflitos";
+import { camposTurma } from "../mapa/campos-texto";
 
 type RespostaTurma = { item?: TurmaAtividadeMapa };
 const turmaVazia = {
@@ -516,6 +517,7 @@ export default function PainelTurmas({
                 <input
                   required
                   value={turma.nome}
+                  maxLength={camposTurma.nome[1]}
                   onChange={(e) => {
                     setTurma({ ...turma, nome: e.target.value });
                     setMudou(true);
@@ -539,6 +541,7 @@ export default function PainelTurmas({
               <Campo rotulo="Ano ou série">
                 <input
                   value={turma.serie}
+                  maxLength={camposTurma.serie[1]}
                   onChange={(e) => {
                     setTurma({ ...turma, serie: e.target.value });
                     setMudou(true);
@@ -582,6 +585,7 @@ export default function PainelTurmas({
               <Campo rotulo="Curso (opcional)">
                 <input
                   value={turma.curso}
+                  maxLength={camposTurma.curso[1]}
                   onChange={(e) => {
                     setTurma({ ...turma, curso: e.target.value });
                     setMudou(true);
