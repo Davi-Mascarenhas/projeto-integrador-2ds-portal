@@ -1,5 +1,6 @@
 import ImagemPortal from "../../componentes/ImagemPortal";
 import type { Metadata } from "next";
+import { cache } from "react";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { getD1 } from "../../../db";
@@ -23,10 +24,10 @@ export async function generateMetadata({
 }): Promise<Metadata> {
   // busca a notícia pelo endereço
   const noticia = await buscarNoticia((await params).id);
-  // usa dados simples quando a notícia não existe
+  // usa título de página não encontrada quando o registro não está disponível
   return noticia
     ? { title: `${noticia.titulo} | GECEP`, description: noticia.resumo }
-    : { title: "Notícia | GECEP" };
+    : { title: "Página não encontrada | GECEP" };
 }
 
 // monta a página completa da notícia
@@ -82,34 +83,28 @@ export default async function PaginaNoticia({ params }: { params: Promise<{ id: 
   );
 }
 
-// busca uma notícia pública no banco
-async function buscarNoticia(idTexto: string) {
+// busca uma notícia pública no banco sem repetir a consulta no mesmo pedido
+const buscarNoticia = cache(async (idTexto: string) => {
   // transforma o código do endereço em número
   const id = Number(idTexto);
   // rejeita códigos inválidos
   if (!Number.isInteger(id) || id <= 0) return null;
-  // tenta encontrar a notícia no banco
-  try {
-    // prepara as tabelas antes da consulta
-    await garantirBanco();
-    // procura somente uma notícia publicada
-    const linha = await getD1()
-      .prepare(
-        "SELECT id, dados_json, publicado FROM conteudos WHERE id = ? AND tipo = 'noticias' AND publicado = 1",
-      )
-      .bind(id)
-      .first<Linha>();
-    // encerra quando a notícia não existe
-    if (!linha) return null;
-    // junta o código com os dados salvos
-    const noticia = JSON.parse(linha.dados_json) as NoticiaGecep;
-    if (destinoDaCentralRemovida(noticia.botaoInternoUrl)) {
-      noticia.botaoInternoAtivo = false;
-      noticia.botaoInternoUrl = "";
-    }
-    return { ...noticia, id: linha.id };
-  } catch {
-    // evita quebrar a página quando o banco falha
-    return null;
+  // prepara as tabelas antes da consulta
+  await garantirBanco();
+  // procura somente uma notícia publicada
+  const linha = await getD1()
+    .prepare(
+      "SELECT id, dados_json, publicado FROM conteudos WHERE id = ? AND tipo = 'noticias' AND publicado = 1",
+    )
+    .bind(id)
+    .first<Linha>();
+  // encerra quando a notícia não existe
+  if (!linha) return null;
+  // junta o código com os dados salvos
+  const noticia = JSON.parse(linha.dados_json) as NoticiaGecep;
+  if (destinoDaCentralRemovida(noticia.botaoInternoUrl)) {
+    noticia.botaoInternoAtivo = false;
+    noticia.botaoInternoUrl = "";
   }
-}
+  return { ...noticia, id: linha.id };
+});

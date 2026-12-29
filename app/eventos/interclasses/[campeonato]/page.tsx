@@ -1,12 +1,31 @@
 import type { Metadata } from "next";
+import { cache } from "react";
+import { notFound } from "next/navigation";
 import { DetalheInterclasse } from "../../../componentes/InterclassesPublicos";
 import { obterCampeonato } from "../../banco";
-import { exigirPublicacao } from "../../pagina-publica";
+import { carregarPublicacao } from "../../pagina-publica";
 
-export const metadata: Metadata = {
-  title: "Interclasse | GECEP",
-  description: "Página pública de campeonato com chave, partidas, classificação e documentos.",
-};
+export const dynamic = "force-dynamic";
+
+// evita repetir a busca entre o título da aba e o corpo da página
+const buscarCampeonato = cache((campeonato: string) =>
+  carregarPublicacao(() => obterCampeonato(campeonato)),
+);
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ campeonato: string }>;
+}): Promise<Metadata> {
+  const detalhe = await buscarCampeonato((await params).campeonato);
+  if (!detalhe) return { title: "Página não encontrada | GECEP" };
+  return {
+    title: `${detalhe.item.nome} | GECEP`,
+    description:
+      detalhe.item.descricao ||
+      "Página pública de campeonato com chave, partidas, classificação e documentos.",
+  };
+}
 
 type Busca = Record<string, string | string[] | undefined>;
 function primeiro(valor: string | string[] | undefined) {
@@ -21,6 +40,6 @@ export default async function PaginaInterclasse({
   searchParams: Promise<Busca>;
 }) {
   const { campeonato } = await params;
-  await exigirPublicacao(() => obterCampeonato(campeonato));
+  if (!(await buscarCampeonato(campeonato))) notFound();
   return <DetalheInterclasse slug={campeonato} guiaInicial={primeiro((await searchParams).guia)} />;
 }

@@ -81,37 +81,6 @@ export default async function PaginaGestao() {
         </div>
       </section>
 
-      {/* exemplos de metas da gestão */}
-      <section className="secao-cinza">
-        <div className="limite grade-duas-colunas">
-          <div>
-            <span className="rotulo-secao">PLANO DE AÇÃO</span>
-            <h2>Metas que podem ser acompanhadas</h2>
-            <p>
-              A página está preparada para mostrar cada compromisso da gestão, seu responsável,
-              prazo e situação.
-            </p>
-          </div>
-          <div className="lista-metas-exemplo">
-            <article>
-              <span>Planejada</span>
-              <strong>Meta da gestão</strong>
-              <small>Descrição, prazo e responsável serão adicionados aqui.</small>
-            </article>
-            <article>
-              <span>Em andamento</span>
-              <strong>Projeto acompanhado</strong>
-              <small>Atualizações periódicas poderão ser publicadas nesta área.</small>
-            </article>
-            <article>
-              <span>Concluída</span>
-              <strong>Resultado entregue</strong>
-              <small>Registro final e documentos relacionados ficarão disponíveis.</small>
-            </article>
-          </div>
-        </div>
-      </section>
-
       {/* botão para falar com a gestão */}
       <section className="limite chamada-interna">
         <div>

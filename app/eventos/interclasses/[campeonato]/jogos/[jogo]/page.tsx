@@ -1,16 +1,48 @@
 import type { Metadata } from "next";
+import { cache } from "react";
+import { notFound } from "next/navigation";
 import { DetalheJogo } from "../../../../../componentes/InterclassesPublicos";
+import { obterPartida } from "../../../../banco";
+import { carregarPublicacao } from "../../../../pagina-publica";
 
-export const metadata: Metadata = {
-  title: "Partida de interclasse | GECEP",
-  description: "Participantes, programação, placar e informações públicas da partida.",
-};
+export const dynamic = "force-dynamic";
+
+// evita repetir a busca entre o título da aba e o corpo da página
+const buscarPartida = cache(async (campeonato: string, jogo: string) => {
+  if (!/^[1-9]\d{0,14}$/.test(jogo)) return null;
+  return carregarPublicacao(() => obterPartida(campeonato, jogo));
+});
+
+function tituloPartida(partida: NonNullable<Awaited<ReturnType<typeof buscarPartida>>>) {
+  const confronto = `${partida.participanteANome || "Participante a definir"} × ${partida.participanteBNome || "Participante a definir"}`;
+  return partida.campeonatoNome
+    ? `${confronto} — ${partida.campeonatoNome} | GECEP`
+    : `${confronto} | GECEP`;
+}
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ campeonato: string; jogo: string }>;
+}): Promise<Metadata> {
+  const { campeonato, jogo } = await params;
+  const partida = await buscarPartida(campeonato, jogo);
+  if (!partida) return { title: "Página não encontrada | GECEP" };
+  return {
+    title: tituloPartida(partida),
+    description:
+      [partida.campeonatoNome, partida.faseNome, partida.rodada ? `Rodada ${partida.rodada}` : ""]
+        .filter(Boolean)
+        .join(" · ") || "Participantes, programação, placar e informações públicas da partida.",
+  };
+}
 
 export default async function PaginaJogo({
   params,
 }: {
   params: Promise<{ campeonato: string; jogo: string }>;
 }) {
-  const valores = await params;
-  return <DetalheJogo campeonato={valores.campeonato} jogo={valores.jogo} />;
+  const { campeonato, jogo } = await params;
+  if (!(await buscarPartida(campeonato, jogo))) notFound();
+  return <DetalheJogo campeonato={campeonato} jogo={jogo} />;
 }

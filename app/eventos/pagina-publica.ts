@@ -1,13 +1,13 @@
-import { notFound } from "next/navigation";
 import { garantirBanco } from "../../db/inicializar";
 import { ErroEventos } from "./validacao";
 
-export async function exigirPublicacao(carregar: () => Promise<unknown>) {
+// carrega o registro público; devolve nulo só quando ele não existe ou não está publicado
+export async function carregarPublicacao<T>(carregar: () => Promise<T>): Promise<T | null> {
   await garantirBanco();
   try {
-    await carregar();
+    return await carregar();
   } catch (erro) {
-    if (erro instanceof ErroEventos && erro.status === 404) notFound();
+    if (erro instanceof ErroEventos && erro.status === 404) return null;
     throw erro;
   }
 }

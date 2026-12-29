@@ -1,12 +1,27 @@
 import type { Metadata } from "next";
+import { cache } from "react";
+import { notFound } from "next/navigation";
 import { DetalheReuniaoPublica } from "../../../componentes/ReunioesPublicas";
 import { obterReuniao } from "../../banco";
-import { exigirPublicacao } from "../../pagina-publica";
+import { carregarPublicacao } from "../../pagina-publica";
 
-export const metadata: Metadata = {
-  title: "Reunião e ata | GECEP",
-  description: "Resumo, presenças, ata e documentos públicos da reunião.",
-};
+export const dynamic = "force-dynamic";
+
+// evita repetir a busca entre o título da aba e o corpo da página
+const buscarReuniao = cache((slug: string) => carregarPublicacao(() => obterReuniao(slug)));
+
+export async function generateMetadata({
+  params,
+}: {
+  params: Promise<{ slug: string }>;
+}): Promise<Metadata> {
+  const reuniao = await buscarReuniao((await params).slug);
+  if (!reuniao) return { title: "Página não encontrada | GECEP" };
+  return {
+    title: `${reuniao.item.titulo} | GECEP`,
+    description: reuniao.item.resumo || "Resumo, presenças, ata e documentos públicos da reunião.",
+  };
+}
 
 type Busca = Record<string, string | string[] | undefined>;
 function primeiro(valor: string | string[] | undefined) {
@@ -21,6 +36,6 @@ export default async function PaginaReuniao({
   searchParams: Promise<Busca>;
 }) {
   const { slug } = await params;
-  await exigirPublicacao(() => obterReuniao(slug));
+  if (!(await buscarReuniao(slug))) notFound();
   return <DetalheReuniaoPublica slug={slug} guiaInicial={primeiro((await searchParams).guia)} />;
 }

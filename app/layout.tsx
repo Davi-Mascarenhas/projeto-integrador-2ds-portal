@@ -28,8 +28,16 @@ async function lerModulos() {
     return await obterModulos();
   } catch (erro) {
     console.error("Não foi possível ler as páginas ativas.", erro);
-    // sem a configuração as páginas que a gestão pode desligar ficam fora do menu
-    return { ...modulosPadrao, calendario: false, cantina: false };
+    // sem a configuração os módulos que a gestão pode desligar ficam fora do menu
+    return {
+      ...modulosPadrao,
+      calendario: false,
+      cantina: false,
+      merenda: false,
+      apmf: false,
+      gecep: false,
+      robotica: false,
+    };
   }
 }
 
