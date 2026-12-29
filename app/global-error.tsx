@@ -1,7 +1,6 @@
 "use client";
 
-import "./globals.css";
-import "./eventos.css";
+import "./estilos/base.css";
 
 // abre em português mesmo se o layout principal falhar, sem depender do banco
 export default function ErroGlobalPortal({

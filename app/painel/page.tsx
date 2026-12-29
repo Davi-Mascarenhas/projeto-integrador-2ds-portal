@@ -1,3 +1,5 @@
+import "../estilos/painel.css";
+import "../painel-eventos.css";
 import type { Metadata } from "next";
 import PainelAdministrativo from "../componentes/PainelAdministrativo";
 import { AvisosPublicacao } from "../componentes/ResultadoPublicacao";

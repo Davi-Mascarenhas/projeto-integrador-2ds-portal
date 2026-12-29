@@ -1,0 +1,573 @@
+/* estilos do mapa do colégio: busca, locais, galeria e ensalamento */
+
+.topo-resultado-mapa :focus-visible {
+  outline: 3px solid var(--foco-halo);
+  outline-offset: 2px;
+  box-shadow: none;
+}
+
+.pagina-mapa-colegio {
+  display: grid;
+  gap: 34px;
+}
+
+.introducao-mapa-colegio {
+  max-width: 790px;
+}
+
+.introducao-mapa-colegio h2 {
+  margin: 11px 0 13px;
+  color: #304952;
+  font-size: 2.2em;
+  line-height: 1.2;
+  font-weight: 500;
+}
+
+.introducao-mapa-colegio p {
+  margin: 0;
+  color: #627279;
+  font-size: 1.08em;
+  line-height: 1.7;
+}
+
+.cartao-busca-mapa {
+  min-width: 0;
+  overflow: hidden;
+  background: #ffffff;
+  border: 1px solid #dbe3e6;
+  border-top: 5px solid var(--azul);
+  box-shadow: 0 8px 22px rgba(31, 68, 83, 0.1);
+}
+
+.cabecalho-busca-mapa {
+  display: grid;
+  grid-template-columns: 48px minmax(0, 1fr);
+  align-items: start;
+  gap: 17px;
+  padding: 27px 29px 22px;
+  background: #eef4f6;
+  border-bottom: 1px solid #dce5e8;
+}
+
+.cabecalho-busca-mapa > span {
+  width: 45px;
+  height: 45px;
+  display: grid;
+  place-items: center;
+  color: #ffffff;
+  background: var(--azul);
+  font-size: 0.78em;
+  font-weight: 800;
+}
+
+.cabecalho-busca-mapa h2 {
+  margin: 0 0 7px;
+  color: #304952;
+  font-size: 1.65em;
+  line-height: 1.2;
+  font-weight: 500;
+}
+
+.cabecalho-busca-mapa p {
+  margin: 0;
+  color: var(--texto-suave);
+  line-height: 1.55;
+}
+
+.cartao-busca-mapa > .periodo-recolhido,
+.cartao-busca-mapa > .erro-lista {
+  margin: 1rem clamp(1rem, 3vw, 1.75rem) 0;
+}
+
+.formulario-busca-mapa {
+  padding: 27px 29px 29px;
+}
+
+.grade-filtros-mapa {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+}
+
+.grade-filtros-local {
+  grid-template-columns: minmax(280px, 1.4fr) repeat(2, minmax(180px, 0.8fr));
+}
+
+.grade-filtros-mapa label {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.grade-filtros-mapa label > span {
+  color: #475b63;
+  font-size: 0.76em;
+  font-weight: 700;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}
+
+.grade-filtros-mapa input,
+.grade-filtros-mapa select {
+  width: 100%;
+  min-height: 43px;
+  padding: 10px 11px;
+  border: 1px solid var(--borda-campo);
+  border-radius: 0;
+  color: #3e535c;
+  background: #ffffff;
+  font: inherit;
+}
+
+.grade-filtros-mapa input:focus,
+.grade-filtros-mapa select:focus {
+  border-color: var(--azul);
+  box-shadow: 0 0 0 2px rgba(0, 114, 187, 0.12);
+}
+
+.grade-filtros-mapa input:disabled,
+.grade-filtros-mapa select:disabled {
+  color: #7c898e;
+  background: #edf1f2;
+  cursor: not-allowed;
+}
+
+.grade-filtros-mapa label > small {
+  min-height: 2.8em;
+  color: var(--texto-suave);
+  font-size: 0.76em;
+  line-height: 1.4;
+}
+
+.formulario-busca-mapa > button,
+.estado-mapa button {
+  padding: 11px 17px;
+  border: 1px solid var(--azul);
+  color: #ffffff;
+  background: var(--azul);
+  cursor: pointer;
+  font: inherit;
+  font-weight: 700;
+}
+
+.formulario-busca-mapa > button {
+  margin-top: 19px;
+}
+
+.formulario-busca-mapa > button:hover,
+.formulario-busca-mapa > button:focus,
+.estado-mapa button:hover,
+.estado-mapa button:focus {
+  background: var(--azul-escuro);
+}
+
+.resultados-mapa {
+  padding: 0 29px 30px;
+}
+
+.estado-mapa {
+  display: grid;
+  grid-template-columns: 45px minmax(0, 1fr);
+  align-items: center;
+  gap: 15px;
+  padding: 20px;
+  color: #53676f;
+  background: #f2f6f7;
+  border-left: 5px solid var(--azul-claro);
+}
+
+.estado-mapa > span {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  color: var(--azul);
+  border: 2px solid currentColor;
+  border-radius: 50%;
+  font-size: 1.25em;
+  font-weight: 800;
+}
+
+.estado-mapa strong {
+  display: block;
+  color: #3c535c;
+  font-size: 1.08em;
+}
+
+.estado-mapa p {
+  margin: 5px 0 0;
+  line-height: 1.55;
+}
+
+.estado-mapa button {
+  display: block;
+  margin-top: 13px;
+}
+
+.estado-mapa-erro {
+  color: #73251f;
+  background: #fff0ef;
+  border-left-color: #b3261e;
+}
+
+.estado-mapa-erro > span,
+.estado-mapa-erro strong {
+  color: #8a2922;
+}
+
+.estado-mapa-vazio {
+  background: #fff9e4;
+  border-left-color: #e4b926;
+}
+
+.resumo-resultados-mapa {
+  margin: 0 0 13px;
+  color: #63747b;
+}
+
+.resumo-resultados-mapa strong {
+  color: var(--azul-escuro);
+  font-size: 1.15em;
+}
+
+.lista-resultados-mapa {
+  display: grid;
+  gap: 17px;
+}
+
+.cartao-resultado-mapa {
+  min-width: 0;
+  overflow: hidden;
+  border: 1px solid #dbe3e6;
+  background: #ffffff;
+  box-shadow: 0 4px 12px rgba(28, 62, 78, 0.07);
+}
+
+.topo-resultado-mapa {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 20px;
+  padding: 21px 23px;
+  color: #ffffff;
+  background: linear-gradient(135deg, #076ca8, #034971);
+}
+
+.topo-resultado-mapa span {
+  display: block;
+  margin-bottom: 5px;
+  color: #ffffff;
+  font-size: 0.72em;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+
+.topo-resultado-mapa h3 {
+  margin: 0;
+  font-size: 1.65em;
+  line-height: 1.2;
+}
+
+.topo-resultado-mapa > b {
+  flex: 0 0 auto;
+  padding: 7px 9px;
+  color: #21404d;
+  background: #f2ca3c;
+  font-size: 0.76em;
+  text-transform: uppercase;
+}
+
+.detalhes-mapa {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  margin: 0;
+}
+
+.detalhes-mapa > div {
+  min-width: 0;
+  padding: 16px 18px;
+  border-right: 1px solid #dde5e8;
+  border-bottom: 1px solid #dde5e8;
+}
+
+.detalhes-mapa > div:nth-child(3n) {
+  border-right: 0;
+}
+
+.detalhes-mapa dt {
+  margin-bottom: 6px;
+  color: var(--texto-suave);
+  font-size: 0.7em;
+  font-weight: 700;
+  letter-spacing: 0.045em;
+  text-transform: uppercase;
+}
+
+.detalhes-mapa dd {
+  margin: 0;
+  overflow-wrap: anywhere;
+  color: #3d535c;
+  line-height: 1.45;
+  font-weight: 700;
+}
+
+.detalhes-destaque-mapa {
+  background: #eef4f6;
+}
+
+.detalhes-complementares-mapa {
+  border-top: 1px solid #dde5e8;
+}
+
+.blocos-informacao-mapa,
+.grade-observacoes-mapa {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 1px;
+  background: #dfe7ea;
+}
+
+.blocos-informacao-mapa > section,
+.grade-observacoes-mapa > section {
+  padding: 19px 21px;
+  background: #ffffff;
+}
+
+.blocos-informacao-mapa h4,
+.grade-observacoes-mapa h4,
+.observacoes-mapa > h4,
+.usos-local-mapa > h4 {
+  margin: 0 0 8px;
+  color: #3f5660;
+  font-size: 0.78em;
+  letter-spacing: 0.035em;
+  text-transform: uppercase;
+}
+
+.blocos-informacao-mapa p,
+.grade-observacoes-mapa p {
+  margin: 0;
+  color: #627279;
+  line-height: 1.62;
+  white-space: pre-line;
+}
+
+.observacoes-mapa {
+  padding: 21px;
+  background: #fff8dc;
+  border-top: 1px solid #eadba3;
+  border-bottom: 1px solid #eadba3;
+}
+
+.observacoes-mapa > h4 {
+  color: #665418;
+}
+
+.grade-observacoes-mapa {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  background: #eadba3;
+}
+
+.grade-observacoes-mapa > section {
+  background: rgba(255, 255, 255, 0.68);
+}
+
+.informacao-ausente-mapa {
+  color: var(--texto-suave) !important;
+  font-weight: 400 !important;
+  font-style: italic;
+}
+
+.usos-local-mapa {
+  padding: 23px;
+  border-top: 1px solid #dde5e8;
+}
+
+.usos-local-mapa ul {
+  display: grid;
+  gap: 9px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.usos-local-mapa li {
+  padding: 14px 16px;
+  background: #eef4f6;
+  border-left: 4px solid var(--azul-claro);
+}
+
+.usos-local-mapa li > div {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 15px;
+}
+
+.usos-local-mapa li strong {
+  color: #304952;
+}
+
+.usos-local-mapa li span {
+  color: #61747c;
+  font-size: 0.82em;
+}
+
+.usos-local-mapa li p {
+  margin: 9px 0 0;
+  color: #5e6e74;
+  line-height: 1.5;
+}
+
+.imagem-local-mapa {
+  margin: 0;
+  padding: 23px;
+  border-top: 1px solid #dde5e8;
+}
+
+.imagem-local-mapa img {
+  width: 100%;
+  max-height: 520px;
+  display: block;
+  object-fit: contain;
+  background: #f0f3f4;
+}
+
+.imagem-local-mapa figcaption {
+  margin-top: 8px;
+  color: var(--texto-suave);
+  font-size: 0.76em;
+}
+
+.atualizacao-mapa {
+  margin: 0;
+  padding: 13px 22px;
+  color: var(--texto-suave);
+  background: #f4f7f8;
+  border-top: 1px solid #dde5e8;
+  font-size: 0.76em;
+  text-align: right;
+}
+
+@media (max-width: 1050px) {
+  .grade-filtros-mapa,
+  .grade-filtros-local {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .grade-filtros-turma > label:last-child,
+  .campo-busca-local {
+    grid-column: 1 / -1;
+  }
+}
+
+@media (max-width: 780px) {
+  .pagina-mapa-colegio {
+    gap: 25px;
+  }
+
+  .cabecalho-busca-mapa {
+    padding: 23px 21px 19px;
+  }
+
+  .formulario-busca-mapa {
+    padding: 22px 21px 24px;
+  }
+
+  .resultados-mapa {
+    padding: 0 21px 24px;
+  }
+
+  .grade-filtros-mapa,
+  .grade-filtros-local {
+    grid-template-columns: 1fr;
+  }
+
+  .grade-filtros-turma > label:last-child,
+  .campo-busca-local {
+    grid-column: auto;
+  }
+
+  .grade-filtros-mapa label > small {
+    min-height: 0;
+  }
+
+  .detalhes-mapa {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .detalhes-mapa > div:nth-child(3n) {
+    border-right: 1px solid #dde5e8;
+  }
+
+  .detalhes-mapa > div:nth-child(2n) {
+    border-right: 0;
+  }
+
+  .grade-observacoes-mapa {
+    grid-template-columns: 1fr;
+  }
+}
+
+@media (max-width: 450px) {
+  .introducao-mapa-colegio h2 {
+    font-size: 1.8em;
+  }
+
+  .cabecalho-busca-mapa {
+    grid-template-columns: 38px minmax(0, 1fr);
+    gap: 12px;
+    padding-inline: 17px;
+  }
+
+  .cabecalho-busca-mapa > span {
+    width: 36px;
+    height: 36px;
+  }
+
+  .cabecalho-busca-mapa h2 {
+    font-size: 1.4em;
+  }
+
+  .formulario-busca-mapa,
+  .resultados-mapa {
+    padding-inline: 17px;
+  }
+
+  .formulario-busca-mapa > button {
+    width: 100%;
+  }
+
+  .estado-mapa {
+    grid-template-columns: 1fr;
+  }
+
+  .topo-resultado-mapa,
+  .usos-local-mapa li > div {
+    align-items: flex-start;
+    flex-direction: column;
+  }
+
+  .detalhes-mapa,
+  .blocos-informacao-mapa {
+    grid-template-columns: 1fr;
+  }
+
+  .detalhes-mapa > div,
+  .detalhes-mapa > div:nth-child(2n),
+  .detalhes-mapa > div:nth-child(3n) {
+    border-right: 0;
+  }
+
+  .observacoes-mapa,
+  .usos-local-mapa {
+    padding: 18px;
+  }
+
+  .imagem-local-mapa {
+    padding: 18px;
+  }
+}
+

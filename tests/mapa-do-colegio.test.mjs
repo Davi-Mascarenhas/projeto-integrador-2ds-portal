@@ -394,7 +394,7 @@ test("possui página pública, Notícias e menu Mais acessível", async () => {
   const [pagina, menu, estilos] = await Promise.all([
     readFile(path.join(raiz, "app/mapa-do-colegio/page.tsx"), "utf8"),
     readFile(path.join(raiz, "app/componentes/EstruturaPortal.tsx"), "utf8"),
-    readFile(path.join(raiz, "app/globals.css"), "utf8"),
+    readFile(path.join(raiz, "app/estilos/base.css"), "utf8"),
   ]);
 
   assert.match(pagina, /title:\s*["']Mapa do Colégio \| GECEP["']/);

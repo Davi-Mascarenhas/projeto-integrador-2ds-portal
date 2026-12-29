@@ -1,6 +1,33 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
+
+const FOLHAS_CSS_ESTILOS = [
+  "app/estilos/base.css",
+  "app/estilos/noticias.css",
+  "app/estilos/mapa.css",
+  "app/estilos/painel.css",
+  "app/eventos.css",
+  "app/painel-eventos.css",
+  "app/interclasses.css",
+  "app/servicos.css",
+];
+
+function listarCssEmApp(pasta = "app") {
+  const raiz = new URL(`../${pasta}`, import.meta.url);
+  const encontrados = [];
+  for (const entrada of readdirSync(raiz)) {
+    const relativo = path.posix.join(pasta, entrada);
+    const completo = new URL(`../${relativo}`, import.meta.url);
+    if (statSync(completo).isDirectory()) {
+      encontrados.push(...listarCssEmApp(relativo));
+    } else if (entrada.endsWith(".css")) {
+      encontrados.push(relativo);
+    }
+  }
+  return encontrados.sort();
+}
 
 // lê um arquivo do repositório como texto
 function lerArquivo(caminho) {
@@ -77,17 +104,17 @@ function ehMediaCelularOuToque(media) {
 }
 
 test("main e dialog quebram textos longos sem quebrar palavras curtas em botões, menus, etiquetas e tabelas", () => {
-  const regrasGlobals = extrairRegras(lerArquivo("app/globals.css"));
+  const regrasBase = extrairRegras(lerArquivo("app/estilos/base.css"));
 
-  const regraBase = regrasGlobals.find(
+  const regraBase = regrasBase.find(
     (r) =>
       /\bmain\b/.test(r.seletor) &&
       /\bdialog\b/.test(r.seletor) &&
       /overflow-wrap\s*:\s*anywhere\b/.test(r.corpo),
   );
-  assert.ok(regraBase, "app/globals.css deve declarar main, dialog { overflow-wrap: anywhere }");
+  assert.ok(regraBase, "app/estilos/base.css deve declarar main, dialog { overflow-wrap: anywhere }");
 
-  const regraProtecao = regrasGlobals.find(
+  const regraProtecao = regrasBase.find(
     (r) =>
       /overflow-wrap\s*:\s*normal\b/.test(r.corpo) &&
       /\bbutton\b/.test(r.seletor) &&
@@ -97,20 +124,19 @@ test("main e dialog quebram textos longos sem quebrar palavras curtas em botões
   );
   assert.ok(
     regraProtecao,
-    "app/globals.css deve preservar overflow-wrap: normal em botões, menus, etiquetas e tabelas",
+    "app/estilos/base.css deve preservar overflow-wrap: normal em botões, menus, etiquetas e tabelas",
   );
 });
 
-test("itens de grade e blocos principais possuem min-width: 0 nos três arquivos de estilo", () => {
+test("itens de grade e blocos principais possuem min-width: 0 nas folhas de estilo", () => {
   const verificacoes = [
     {
-      arquivo: "app/globals.css",
-      seletores: [
-        ".lista-painel > article",
-        ".grade-projetos > *",
-        ".biblioteca-envio",
-        ".biblioteca-envio > *",
-      ],
+      arquivo: "app/estilos/base.css",
+      seletores: [".grade-projetos > *"],
+    },
+    {
+      arquivo: "app/estilos/painel.css",
+      seletores: [".lista-painel > article", ".biblioteca-envio", ".biblioteca-envio > *"],
     },
     {
       arquivo: "app/eventos.css",
@@ -138,9 +164,9 @@ test("itens de grade e blocos principais possuem min-width: 0 nos três arquivos
 });
 
 test("campos usam 16 px em um único bloco de celular/toque e não mudam a fonte no computador", () => {
-  const regrasGlobals = extrairRegras(lerArquivo("app/globals.css"));
+  const regrasBase = extrairRegras(lerArquivo("app/estilos/base.css"));
 
-  const regrasCampos16 = regrasGlobals.filter(
+  const regrasCampos16 = regrasBase.filter(
     (r) =>
       ehMediaCelularOuToque(r.media) &&
       /\binput\b/.test(r.seletor) &&
@@ -151,7 +177,7 @@ test("campos usam 16 px em um único bloco de celular/toque e não mudam a fonte
   assert.equal(
     regrasCampos16.length,
     1,
-    "app/globals.css deve concentrar o ajuste de 16 px em uma única regra dentro de @media (max-width: 780px), (pointer: coarse)",
+    "app/estilos/base.css deve concentrar o ajuste de 16 px em uma única regra dentro de @media (max-width: 780px), (pointer: coarse)",
   );
   assert.match(
     regrasCampos16[0].seletor,
@@ -159,8 +185,13 @@ test("campos usam 16 px em um único bloco de celular/toque e não mudam a fonte
     "a regra de 16 px deve preservar o tamanho próprio do placar em edição",
   );
 
-  // fora de telas estreitas ou de toque, nenhuma regra dos três estilos pode impor 1rem aos campos
-  for (const arquivo of ["app/globals.css", "app/eventos.css", "app/painel-eventos.css"]) {
+  const todasFolhas = listarCssEmApp("app");
+  for (const folha of FOLHAS_CSS_ESTILOS) {
+    assert.ok(todasFolhas.includes(folha), `folha esperada ausente: ${folha}`);
+  }
+
+  // fora de telas estreitas ou de toque, nenhuma folha pode impor 1rem aos campos
+  for (const arquivo of todasFolhas) {
     const regras = extrairRegras(lerArquivo(arquivo));
     for (const regra of regras) {
       if (ehMediaCelularOuToque(regra.media)) continue;
@@ -174,11 +205,11 @@ test("campos usam 16 px em um único bloco de celular/toque e não mudam a fonte
   }
 
   // os campos de computador originais permanecem com seus tamanhos originais
-  const caixaBusca = regrasGlobals.find((r) => r.seletor === ".caixa-busca input");
+  const caixaBusca = regrasBase.find((r) => r.seletor === ".caixa-busca input");
   assert.ok(caixaBusca, ".caixa-busca input não encontrada");
   assert.match(caixaBusca.corpo, /font-size\s*:\s*0\.8125rem\b/);
 
-  const formParticipacao = regrasGlobals.find((r) =>
+  const formParticipacao = regrasBase.find((r) =>
     r.seletor.includes(".formulario-participacao input"),
   );
   assert.ok(formParticipacao, ".formulario-participacao input não encontrada");

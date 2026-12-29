@@ -1,3 +1,4 @@
+import "./estilos/noticias.css";
 import ImagemPortal from "./componentes/ImagemPortal";
 import type { Metadata } from "next";
 import Link from "next/link";

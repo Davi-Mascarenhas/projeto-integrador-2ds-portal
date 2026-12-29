@@ -1,14 +1,44 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
+import path from "node:path";
 import test from "node:test";
 
 const ARQUIVOS_CSS = [
-  "app/globals.css",
+  "app/estilos/base.css",
+  "app/estilos/noticias.css",
+  "app/estilos/mapa.css",
+  "app/estilos/painel.css",
   "app/servicos.css",
   "app/interclasses.css",
   "app/eventos.css",
   "app/painel-eventos.css",
 ];
+
+// folhas legadas de componentes do painel incluídas na conferência de foco e cobertura de arquivos
+const ARQUIVOS_CSS_COMPONENTES = [
+  "app/componentes/aprovacao-senha.css",
+  "app/componentes/eventos-painel.css",
+  "app/componentes/membros-presentes-reuniao.css",
+  "app/componentes/painel-cargos.css",
+  "app/componentes/painel-consulta.css",
+  "app/componentes/painel-mensagens.css",
+];
+
+// lista todas as folhas css dentro de app/ para impedir que uma folha nova fique fora da varredura
+function listarCssEmApp(pasta = "app") {
+  const raiz = new URL(`../${pasta}`, import.meta.url);
+  const encontrados = [];
+  for (const entrada of readdirSync(raiz)) {
+    const relativo = path.posix.join(pasta, entrada);
+    const completo = new URL(`../${relativo}`, import.meta.url);
+    if (statSync(completo).isDirectory()) {
+      encontrados.push(...listarCssEmApp(relativo));
+    } else if (entrada.endsWith(".css")) {
+      encontrados.push(relativo);
+    }
+  }
+  return encontrados.sort();
+}
 
 // lê um arquivo css do portal
 function lerCss(caminho) {
@@ -81,7 +111,7 @@ function razaoContraste(corA, corB, fundoBase = "#ffffff") {
 function extrairVariaveisRoot(css) {
   const limpo = semComentarios(css);
   const bloco = limpo.match(/:root\s*\{([\s\S]*?)\}/);
-  assert.ok(bloco, "bloco :root não encontrado em app/globals.css");
+  assert.ok(bloco, "bloco :root não encontrado em app/estilos/base.css");
   const mapa = new Map();
   for (const [, nome, valor] of bloco[1].matchAll(/(--[\w-]+)\s*:\s*([^;]+);/g)) {
     mapa.set(nome.trim(), valor.trim());
@@ -170,8 +200,18 @@ function dividirSeletores(texto) {
   return partes;
 }
 
+test("todas as folhas css em app/ estão incluídas na varredura de contraste", () => {
+  const encontradas = listarCssEmApp("app");
+  const cobertas = [...ARQUIVOS_CSS, ...ARQUIVOS_CSS_COMPONENTES].sort();
+  assert.deepEqual(
+    encontradas,
+    cobertas,
+    "toda folha css em app/ precisa constar na varredura de contraste",
+  );
+});
+
 test("variáveis em :root atendem aos mínimos de contraste sobre #ffffff e #eef4f6", () => {
-  const variaveis = extrairVariaveisRoot(lerCss("app/globals.css"));
+  const variaveis = extrairVariaveisRoot(lerCss("app/estilos/base.css"));
 
   const foco = variaveis.get("--foco");
   const textoSuave = variaveis.get("--texto-suave");
@@ -198,16 +238,17 @@ test("variáveis em :root atendem aos mínimos de contraste sobre #ffffff e #eef
 });
 
 test("rodapé, menu do painel e etiquetas de transparência têm contraste adequado", () => {
-  const globalsCss = lerCss("app/globals.css");
+  const baseCss = lerCss("app/estilos/base.css");
   const painelEventosCss = lerCss("app/painel-eventos.css");
-  const variaveis = extrairVariaveisRoot(globalsCss);
+  const variaveis = extrairVariaveisRoot(baseCss);
   const azul = variaveis.get("--azul") ?? "#0072bb";
 
-  const regrasGlobals = extrairRegras(globalsCss);
+  const regrasBase = extrairRegras(baseCss);
   const regrasPainel = extrairRegras(painelEventosCss);
+  const todasRegras = ARQUIVOS_CSS.flatMap((arquivo) => extrairRegras(lerCss(arquivo)));
 
   // texto do rodapé sobre fundo azul
-  const regraRodape = regrasGlobals.find((r) =>
+  const regraRodape = regrasBase.find((r) =>
     dividirSeletores(r.seletor).includes(".redes-rodape a"),
   );
   assert.ok(regraRodape, "regra de texto do rodapé não encontrada");
@@ -233,7 +274,7 @@ test("rodapé, menu do painel e etiquetas de transparência têm contraste adequ
   );
 
   // regra genérica de span na tabela não pode sobrescrever as etiquetas de entrada e saída
-  const regraSpanTabela = regrasGlobals.find((r) =>
+  const regraSpanTabela = todasRegras.find((r) =>
     dividirSeletores(r.seletor).includes(".tabela-movimentos td > span"),
   );
   assert.equal(
@@ -244,15 +285,15 @@ test("rodapé, menu do painel e etiquetas de transparência têm contraste adequ
 });
 
 test("foco visível usa --foco com halo branco e cobre o seletor de status das mensagens", () => {
-  const globalsCss = lerCss("app/globals.css");
-  const variaveis = extrairVariaveisRoot(globalsCss);
-  const todasRegras = ARQUIVOS_CSS.flatMap((arquivo) =>
+  const baseCss = lerCss("app/estilos/base.css");
+  const variaveis = extrairVariaveisRoot(baseCss);
+  const todasRegras = [...ARQUIVOS_CSS, ...ARQUIVOS_CSS_COMPONENTES].flatMap((arquivo) =>
     extrairRegras(lerCss(arquivo)).map((regra) => ({ arquivo, ...regra })),
   );
 
   // regra global :focus-visible
   const focoGlobal = todasRegras.find(
-    (r) => r.arquivo === "app/globals.css" && r.seletor.trim() === ":focus-visible",
+    (r) => r.arquivo === "app/estilos/base.css" && r.seletor.trim() === ":focus-visible",
   );
   assert.ok(focoGlobal, "regra global :focus-visible não encontrada");
   const outlineGlobal = resolverValor(
@@ -436,7 +477,7 @@ test("foco visível preserva as sombras próprias de cartões e botões", () => 
 });
 
 test("nenhuma regra remove outline sem indicador substituto de foco", () => {
-  const todasRegras = ARQUIVOS_CSS.flatMap((arquivo) =>
+  const todasRegras = [...ARQUIVOS_CSS, ...ARQUIVOS_CSS_COMPONENTES].flatMap((arquivo) =>
     extrairRegras(lerCss(arquivo)).map((regra) => ({ arquivo, ...regra })),
   );
 
@@ -480,7 +521,7 @@ test("nenhuma regra remove outline sem indicador substituto de foco", () => {
 });
 
 test("campos de formulário usam bordas com contraste mínimo de 3:1", () => {
-  const variaveis = extrairVariaveisRoot(lerCss("app/globals.css"));
+  const variaveis = extrairVariaveisRoot(lerCss("app/estilos/base.css"));
   const todasRegras = ARQUIVOS_CSS.flatMap((arquivo) =>
     extrairRegras(lerCss(arquivo)).map((regra) => ({ arquivo, ...regra })),
   );

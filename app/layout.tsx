@@ -1,11 +1,6 @@
 import type { Metadata } from "next";
 import EstruturaPortal from "./componentes/EstruturaPortal";
-import "./globals.css";
-import "./eventos.css";
-import "./painel-eventos.css";
-import "./interclasses.css";
-// mantém o estilo dos serviços junto da identidade visual do portal
-import "./servicos.css";
+import "./estilos/base.css";
 import { obterModulos } from "./servicos/banco";
 import { modulosPadrao } from "./servicos/tipos";
 import { obterAmbiente } from "../worker/ambiente";

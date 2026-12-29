@@ -1,4 +1,4 @@
-/* sistema público de eventos, interclasses, reuniões e representantes */
+/* estilos públicos de eventos internos, reuniões, atas, interclasses e representantes */
 
 .pagina-eventos {
   min-height: 420px;
@@ -22,8 +22,8 @@
   background: linear-gradient(145deg, var(--azul), var(--azul-escuro));
   border-bottom: 4px solid var(--azul-claro);
   transition:
-    transform 160ms ease,
-    box-shadow 160ms ease;
+  transform 160ms ease,
+  box-shadow 160ms ease;
 }
 
 .atalhos-eventos a:hover,
@@ -34,8 +34,8 @@
 
 .atalhos-eventos a:focus-visible {
   box-shadow:
-    0 0 0 2px var(--foco-halo),
-    0 10px 24px rgba(21, 65, 86, 0.18);
+  0 0 0 2px var(--foco-halo),
+  0 10px 24px rgba(21, 65, 86, 0.18);
 }
 
 .atalhos-eventos strong {
@@ -48,62 +48,10 @@
   line-height: 1.45;
 }
 
-.estado-consulta {
-  min-height: 135px;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  padding: 28px;
-  color: #5d6d74;
-  background: #f4f7f8;
-  border: 1px solid #dce5e8;
-  text-align: center;
-}
-
-.estado-consulta strong {
-  color: #334a54;
-  font-size: 1.0625rem;
-}
-
-.estado-consulta p {
-  margin: 8px 0 0;
-  line-height: 1.55;
-}
-
-.estado-carregando > span {
-  width: 28px;
-  height: 28px;
-  border: 3px solid #cbdce3;
-  border-top-color: var(--azul);
-  border-radius: 50%;
-  animation: girar-estado 800ms linear infinite;
-}
-
 @keyframes girar-estado {
   to {
     transform: rotate(360deg);
   }
-}
-
-.estado-erro {
-  color: #784747;
-  background: #fff6f5;
-  border-color: #e7c9c5;
-}
-
-.estado-erro button {
-  margin-top: 16px;
-  padding: 9px 15px;
-  border: 1px solid #9a4c45;
-  color: #7e352f;
-  background: #ffffff;
-  cursor: pointer;
-  font-weight: 700;
-}
-
-.estado-ano-novo .botao-secundario {
-  margin-top: 16px;
 }
 
 .listas-central-eventos {
@@ -158,9 +106,9 @@
   border: 1px solid #dce4e7;
   box-shadow: 0 4px 13px rgba(31, 64, 78, 0.07);
   transition:
-    transform 160ms ease,
-    box-shadow 160ms ease,
-    border-color 160ms ease;
+  transform 160ms ease,
+  box-shadow 160ms ease,
+  border-color 160ms ease;
 }
 
 .cartao-resumo-central:hover,
@@ -178,8 +126,8 @@
 .cartao-evento-publico:focus-visible,
 .cartao-reuniao:focus-visible {
   box-shadow:
-    0 0 0 2px var(--foco-halo),
-    0 9px 22px rgba(31, 64, 78, 0.13);
+  0 0 0 2px var(--foco-halo),
+  0 9px 22px rgba(31, 64, 78, 0.13);
 }
 
 .cartao-resumo-central {
@@ -329,8 +277,7 @@
 }
 
 .filtros-eventos input,
-.filtros-eventos select,
-.chave-mobile select {
+.filtros-eventos select {
   width: 100%;
   min-height: 42px;
   padding: 9px 10px;
@@ -342,8 +289,7 @@
 }
 
 .filtros-eventos input:focus,
-.filtros-eventos select:focus,
-.chave-mobile select:focus {
+.filtros-eventos select:focus {
   border-color: var(--azul);
   box-shadow: 0 0 0 2px rgba(0, 114, 187, 0.13);
 }
@@ -643,7 +589,6 @@
 }
 
 .bloco-conteudo-evento h2,
-.cabecalho-chave h2,
 .cabecalho-conteudo-guia h2 {
   margin: 0 0 15px;
   color: #304952;
@@ -843,76 +788,10 @@
   line-height: 1.55;
 }
 
-.cabecalho-chave {
-  display: flex;
-  align-items: flex-end;
-  justify-content: space-between;
-  gap: 20px;
-  margin-bottom: 18px;
-}
-
-.cabecalho-chave h2 {
-  margin-bottom: 6px;
-}
-
-.cabecalho-chave p,
 .cabecalho-conteudo-guia p {
   margin: 0;
   color: #65767d;
   line-height: 1.5;
-}
-
-.controles-rolagem-chave {
-  flex: 0 0 auto;
-  display: flex;
-  gap: 7px;
-}
-
-.controles-rolagem-chave button {
-  width: 42px;
-  height: 42px;
-  border: 1px solid var(--azul);
-  color: var(--azul);
-  background: #ffffff;
-  cursor: pointer;
-  font-size: 1.5625rem;
-}
-
-.chave-desktop {
-  display: flex;
-  align-items: stretch;
-  gap: 24px;
-  padding: 20px;
-  overflow-x: auto;
-  overscroll-behavior-inline: contain;
-  scroll-snap-type: x proximity;
-  scrollbar-color: var(--azul) #dce6ea;
-  background: #eef3f5;
-  border: 1px solid #d7e1e5;
-}
-
-.coluna-fase {
-  min-width: 295px;
-  display: flex;
-  flex-direction: column;
-  scroll-snap-align: start;
-}
-
-.coluna-fase > h3 {
-  margin: 0 0 15px;
-  padding-bottom: 10px;
-  color: #304952;
-  border-bottom: 3px solid var(--azul-claro);
-  font-size: 1rem;
-  text-align: center;
-}
-
-.coluna-fase > div {
-  flex: 1;
-  display: flex;
-  flex-direction: column;
-  justify-content: space-around;
-  gap: 18px;
 }
 
 .partida-chave {
@@ -932,20 +811,8 @@ a.partida-chave:focus-visible {
 
 a.partida-chave:focus-visible {
   box-shadow:
-    0 0 0 2px var(--foco-halo),
-    0 6px 15px rgba(30, 62, 77, 0.14);
-}
-
-.cabecalho-partida-chave {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding: 8px 10px;
-  color: var(--texto-suave);
-  background: #f5f7f8;
-  font-size: 0.5625rem;
-  text-transform: uppercase;
+  0 0 0 2px var(--foco-halo),
+  0 6px 15px rgba(30, 62, 77, 0.14);
 }
 
 .equipe-chave {
@@ -974,51 +841,6 @@ a.partida-chave:focus-visible {
   padding-left: 8px;
   border-left: 4px solid var(--verde);
   font-weight: 700;
-}
-
-.data-chave,
-.avanco-chave {
-  margin: 0;
-  padding: 8px 10px;
-  color: #62747b;
-  background: #f8fafb;
-  border-top: 1px solid #e0e7e9;
-  font-size: 0.625rem;
-  line-height: 1.45;
-}
-
-.avanco-chave strong {
-  color: #17683e;
-}
-
-.fase-sem-jogos {
-  padding: 18px;
-  color: #66777e;
-  background: #ffffff;
-  text-align: center;
-}
-
-.chave-mobile {
-  display: none;
-}
-
-.descricao-chave {
-  margin-top: 20px;
-  padding: 18px 21px;
-  color: #5c6e75;
-  background: #f5f8f9;
-  border-left: 4px solid var(--azul-claro);
-}
-
-.descricao-chave h3 {
-  margin: 0 0 10px;
-  color: #354d57;
-}
-
-.descricao-chave p,
-.descricao-chave ul {
-  margin: 0;
-  line-height: 1.55;
 }
 
 .lista-partidas-publicas {
@@ -1079,13 +901,6 @@ a.partida-chave:focus-visible {
   font-size: 1.1875rem;
 }
 
-.tabela-responsiva {
-  max-width: 100%;
-  overflow-x: auto;
-  border: 1px solid #d6e1e5;
-  -webkit-overflow-scrolling: touch;
-}
-
 .tabela-eventos {
   width: 100%;
   min-width: 760px;
@@ -1117,7 +932,6 @@ a.partida-chave:focus-visible {
   white-space: nowrap;
 }
 
-/* foco claro nos botões de ordenação sobre o cabeçalho escuro */
 .tabela-eventos thead :focus-visible {
   outline: 3px solid var(--foco-halo);
   outline-offset: 2px;
@@ -1280,7 +1094,6 @@ a.partida-chave:focus-visible {
   font-size: 0.75rem;
 }
 
-/* destaca os nomes que abrem os dados do mandato */
 .nome-representante-acao {
   border: 0;
   background: transparent;
@@ -1292,31 +1105,38 @@ a.partida-chave:focus-visible {
   cursor: pointer;
   overflow-wrap: anywhere;
 }
+
 .nome-representante-acao:hover {
   text-decoration: underline;
 }
+
 .nome-representante-acao span {
   color: var(--azul);
 }
+
 .detalhe-representante-publico {
   padding-top: 1rem;
   margin-top: 0.75rem;
   border-top: 1px solid #dce5eb;
 }
+
 .detalhe-representante-publico > a {
   margin-top: 0.85rem;
 }
+
 .dados-mandato {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(min(100%, 10rem), 1fr));
   gap: 0.75rem 1rem;
   margin: 0;
 }
+
 .dados-mandato dt {
   font-size: 0.75rem;
   font-weight: 700;
   color: #506975;
 }
+
 .dados-mandato dd {
   margin: 0.2rem 0 0;
   overflow-wrap: anywhere;
@@ -1383,43 +1203,6 @@ a.partida-chave:focus-visible {
   font-weight: 700;
 }
 
-.paginacao-eventos {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  gap: 15px;
-  margin-top: 28px;
-}
-
-.paginacao-eventos button {
-  padding: 9px 13px;
-  border: 1px solid var(--azul);
-  color: var(--azul);
-  background: #ffffff;
-  cursor: pointer;
-}
-
-.paginacao-eventos button:disabled {
-  opacity: 0.45;
-  cursor: not-allowed;
-}
-
-.ponte-calendario {
-  min-height: 330px;
-}
-
-.ponte-calendario h2 {
-  color: #304952;
-  font-size: 1.75rem;
-  font-weight: 500;
-}
-
-.ponte-calendario p {
-  margin-bottom: 25px;
-  color: #63747b;
-  font-size: 0.9375rem;
-}
-
 .alto-contraste .atalhos-eventos a,
 .alto-contraste .tabela-eventos thead th,
 .alto-contraste .placar-partida > div b {
@@ -1479,8 +1262,7 @@ a.partida-chave:focus-visible {
   .cabecalho-lista-eventos,
   .arquivo-eventos,
   .arquivo-colecao,
-  .secao-tabela-representantes,
-  .cabecalho-chave {
+  .secao-tabela-representantes {
     align-items: flex-start;
     flex-direction: column;
   }
@@ -1506,36 +1288,6 @@ a.partida-chave:focus-visible {
   .guias-evento {
     margin-inline: -16px;
     padding-inline: 16px;
-  }
-
-  .chave-desktop,
-  .controles-rolagem-chave {
-    display: none;
-  }
-
-  .chave-mobile {
-    display: block;
-    padding: 17px;
-    background: #eef3f5;
-    border: 1px solid #d7e1e5;
-  }
-
-  .chave-mobile > label {
-    display: block;
-    margin-bottom: 7px;
-    color: #435861;
-    font-size: 0.6875rem;
-    font-weight: 700;
-    text-transform: uppercase;
-  }
-
-  .chave-mobile .coluna-fase {
-    min-width: 0;
-    margin-top: 22px;
-  }
-
-  .chave-mobile .partida-chave {
-    margin-bottom: 15px;
   }
 
   .placar-partida > div {
@@ -1602,21 +1354,9 @@ a.partida-chave:focus-visible {
     min-height: 47px;
     font-size: 1.3125rem;
   }
-
-  .paginacao-eventos {
-    flex-direction: column;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
-  html {
-    scroll-behavior: auto;
-  }
-
-  .estado-carregando > span {
-    animation: none;
-  }
-
   .atalhos-eventos a,
   .cartao-resumo-central,
   .cartao-evento-publico,
@@ -1625,12 +1365,10 @@ a.partida-chave:focus-visible {
   }
 }
 
-/* permite encolher itens de grade e flex nas páginas de eventos */
 .listas-central-eventos > *,
 .secao-central-eventos,
 .grade-resumos-central > *,
 .grade-eventos-publicos > *,
-.grade-reunioes-publicas > *,
 .cartao-evento-publico,
 .conteudo-cartao-evento,
 .cartao-resumo-central,
@@ -1649,7 +1387,6 @@ a.partida-chave:focus-visible {
   min-width: 0;
 }
 
-/* mantém o cartão-botão da partida dentro da largura no celular */
 .ic-lista-jogo {
   min-width: 0;
   max-width: 100%;
@@ -1658,3 +1395,4 @@ a.partida-chave:focus-visible {
 main .ic-lista-jogo :is(h3, p) {
   overflow-wrap: anywhere;
 }
+

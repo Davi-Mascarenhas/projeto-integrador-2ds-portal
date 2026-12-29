@@ -1,3 +1,4 @@
+import "../eventos.css";
 import type { Metadata } from "next";
 import { PaginaRepresentantes } from "../componentes/RepresentantesPublicos";
 

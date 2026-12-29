@@ -136,7 +136,7 @@ test("servidor local do Vite permite só pastas do projeto e recusa arquivos sen
 
   const nodeModulesReal = realpathSync(path.join(raiz, "node_modules"));
   for (const permitido of [
-    path.join(raiz, "app/globals.css"),
+    path.join(raiz, "app/estilos/base.css"),
     path.join(raiz, "public/brasao-cep-v1.png"),
     path.join(raiz, "db/schema.ts"),
     path.join(raiz, "worker/index.ts"),
