@@ -420,11 +420,8 @@ export default function PainelAdministrativo({ usuario }: { usuario: UsuarioPain
                     </button>
                   )}
                   <button className="botao-primario" type="button" onClick={registro.novoRegistro}>
-                    {tipo === "movimentos"
-                      ? "+ Nova movimentação"
-                      : tipo === "chapas"
-                        ? "+ Nova chapa"
-                        : `+ Novo ${configuracao.singular}`}
+                    {["movimentos", "chapas", "noticias"].includes(tipo) ? "+ Nova" : "+ Novo"}{" "}
+                    {configuracao.singular}
                   </button>
                 </div>
               )}

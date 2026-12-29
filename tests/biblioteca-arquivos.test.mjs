@@ -1032,15 +1032,16 @@ test("a conferência de um arquivo de 10 MB é rápida mesmo com conteúdo repet
     ["marcas.jpg", encher(Buffer.from([255, 216, 255]), Buffer.from([224, 0, 2, 255]))],
   ];
   for (const [nome, bytes] of casos) {
-    // a melhor de três medições não depende do que mais o computador está fazendo
+    // o tempo de processador não conta a espera quando o computador está ocupado
     const tempos = [1, 2, 3].map(() => {
-      const inicio = performance.now();
+      const inicio = process.cpuUsage();
       try {
         tipoArquivoValido(nome, "", bytes);
       } catch (erro) {
         assert.match(erro.message, /incompleto|conteúdo/, nome);
       }
-      return performance.now() - inicio;
+      const { user, system } = process.cpuUsage(inicio);
+      return (user + system) / 1000;
     });
     assert.ok(Math.min(...tempos) < 200, `${nome}: ${Math.min(...tempos).toFixed(0)} ms`);
   }

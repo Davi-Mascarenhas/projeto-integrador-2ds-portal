@@ -734,6 +734,13 @@
   background: #f2f7f9;
 }
 
+/* a faixa com rolagem corta o contorno de fora */
+.guias-evento a:focus-visible {
+  outline: 3px solid var(--foco);
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 5px var(--foco-halo);
+}
+
 .guias-evento a[aria-current="page"] {
   color: var(--azul-escuro);
   border-bottom-color: var(--azul);

@@ -28,7 +28,7 @@ const registro = (page, titulo) =>
 // preenche uma notícia nova sem enviar
 async function escreverNoticia(page, titulo) {
   await abrirSecao(page, "Notícias");
-  await page.getByRole("button", { name: "+ Novo notícia" }).click();
+  await page.getByRole("button", { name: "+ Nova notícia" }).click();
   await page.getByRole("textbox", { name: "Título", exact: true }).fill(titulo);
   await page.getByLabel("Data de publicação").fill(`${ano}-02-03`);
   await page.getByLabel("Categoria").fill("Teste");
@@ -75,6 +75,84 @@ test.describe("sessão encerrada", () => {
 
 test.describe("conta geral", () => {
   test.use(comoGeral);
+
+  for (const { secao, rota, criar, campo, novo } of [
+    {
+      secao: "Reuniões, atas e presenças",
+      rota: "/api/reunioes",
+      criar: criarReuniao,
+      campo: "Título",
+      novo: "+ Nova reunião",
+    },
+    {
+      secao: "Interclasses e campeonatos",
+      rota: "/api/interclasses",
+      criar: criarCampeonato,
+      campo: "Nome do campeonato",
+      novo: "+ Novo campeonato",
+    },
+  ])
+    test(`${secao}: a resposta atrasada não troca o que foi aberto por último`, async ({ page, api }) => {
+      const [antes, depois] = [unico("Aberto antes"), unico("Aberto depois")];
+      const { id } = await criar(api, antes);
+      await criar(api, depois);
+      const abrirRegistro = async (titulo) => {
+        const item = registro(page, titulo);
+        const chave = item.getByRole("button", { name: "Chave e jogos" });
+        await ((await chave.count()) ? chave : item.getByRole("button", { name: "Editar" })).click();
+      };
+      const texto = page.getByRole("textbox", { name: campo }).first();
+      const primeira = page.getByRole("button", { name: /^1 ?Campeonato$/ });
+      // segura a primeira consulta até a segunda tela estar em uso
+      const atrasar = async () => {
+        let soltar;
+        const espera = new Promise((resolver) => (soltar = resolver));
+        await page.route(`**${rota}/${id}?todos=1`, async (pedido) => {
+          await espera;
+          await pedido.continue();
+        });
+        return async () => {
+          const chegou = page.waitForResponse(`**${rota}/${id}?todos=1`);
+          soltar();
+          await (await chegou).finished();
+          // dá tempo para a tela tratar a resposta
+          await page.evaluate(() => new Promise((resolver) => setTimeout(resolver, 300)));
+          await page.unroute(`**${rota}/${id}?todos=1`);
+        };
+      };
+      await abrir(page, "/painel");
+      await abrirSecao(page, secao);
+
+      let liberar = await atrasar();
+      await abrirRegistro(antes);
+      await abrirRegistro(depois);
+      if (rota === "/api/interclasses") await primeira.click();
+      await expect(texto).toHaveValue(depois);
+      await texto.fill(`${depois} mudado`);
+      await liberar();
+      await expect(texto).toHaveValue(`${depois} mudado`);
+
+      // um cadastro novo também vale como a última abertura
+      await page.getByRole("button", { name: /^(Fechar|Cancelar)$/ }).first().click();
+      await confirmar(page, "Alterações não salvas", "Descartar e continuar");
+      liberar = await atrasar();
+      await abrirRegistro(antes);
+      await page.getByRole("button", { name: novo }).click();
+      await texto.fill("Cadastro novo");
+      await liberar();
+      await expect(texto).toHaveValue("Cadastro novo");
+
+      // depois de fechar, a resposta atrasada não reabre o formulário
+      await page.getByRole("button", { name: /^(Fechar|Cancelar)$/ }).first().click();
+      await confirmar(page, "Alterações não salvas", "Descartar e continuar");
+      liberar = await atrasar();
+      await abrirRegistro(antes);
+      await page.getByRole("button", { name: novo }).click();
+      await page.getByRole("button", { name: /^(Fechar|Cancelar)$/ }).first().click();
+      await liberar();
+      await expect(registro(page, antes)).toBeVisible();
+      await expect(texto).toBeHidden();
+    });
 
   test("o erro ao salvar recebe o foco e mantém o texto digitado", async ({ page }) => {
     const titulo = unico("Notícia com falha");
@@ -226,7 +304,7 @@ test.describe("conta geral", () => {
     await page.getByRole("button", { name: "Cancelar", exact: true }).click();
     await confirmar(page, "Descartar alterações?", "Descartar alterações");
     await expect(campo).toHaveCount(0);
-    await expect(page.getByRole("button", { name: "+ Novo notícia" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "+ Nova notícia" })).toBeVisible();
   });
 
   test("a correção do placar pede o motivo, avisa sobre a final e chega ao público", async ({

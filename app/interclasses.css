@@ -851,6 +851,13 @@ button.ic-equipe {
   box-shadow: 0 0 0 2px var(--foco-halo);
 }
 
+/* as faixas de fases e de zoom cortam o contorno de fora */
+.ic-atalhos-fases button:focus-visible,
+.ic-zoom button:focus-visible {
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 5px var(--foco-halo);
+}
+
 .ic-chave button.ic-posicao-selecionada:focus-visible {
   box-shadow:
   inset 0 0 0 2px var(--azul),

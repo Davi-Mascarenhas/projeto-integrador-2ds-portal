@@ -30,6 +30,18 @@ test("o ano escolhido mostra só as notícias daquele ano", async ({ page, api }
   await expect(cartao(atual)).toBeVisible();
 });
 
+test("documento sem o campo de data não quebra a página e aparece em todos os anos", async ({ page, api }) => {
+  const titulo = unico("Documento sem data");
+  await api("POST", "/api/conteudo", {
+    tipo: "documentos",
+    publicado: true,
+    dados: { titulo, categoria: "Atas", tipo: "PDF", texto: "Texto", link: "https://example.org/ata" },
+  });
+  await abrir(page, "/documentos");
+  await escolherAno(page, "todos");
+  await expect(page.getByRole("main").getByText(titulo)).toBeVisible();
+});
+
 test("ver mais notícias leva o foco à primeira notícia nova", async ({ page, api }) => {
   // um ano só deste teste mantém a quantidade conhecida
   const antigo = 1950;

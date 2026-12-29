@@ -32,6 +32,7 @@ import {
   MensagensPainel,
   confirmarSaida,
   useAvisoMudancas,
+  useUltimaAbertura,
   type AoMudarEstadoSujo,
 } from "./painel-eventos-comum";
 
@@ -79,6 +80,7 @@ export default function PainelInterclasses({
   });
   const mudou = alterouCadastro || turmaPendente;
   useAvisoMudancas(mudou, aoMudarEstadoSujo);
+  const iniciarAbertura = useUltimaAbertura();
   const lista = useListaInterclasses();
   const { carregando, carregar } = lista;
   const { documento, atualizacao, fecharConteudo, ...conteudo } = useConteudoInterclasse({
@@ -144,6 +146,7 @@ export default function PainelInterclasses({
 
   async function novo() {
     if (!(await confirmarSaida(mudou))) return;
+    iniciarAbertura();
     setAtualizandoJogos(false);
     setFormulario({ ...formularioVazio, ano: anoDoPortal() });
     setIdEditando(null);
@@ -160,10 +163,12 @@ export default function PainelInterclasses({
 
   async function editar(item: Campeonato, etapaInicial = 0, atualizarJogos = false) {
     if (!(await confirmarSaida(mudou))) return;
+    const continuaAberta = iniciarAbertura();
     lista.setCarregando(true);
     setErro("");
     try {
       const completo = await carregarDetalhes(item.id);
+      if (!continuaAberta()) return;
       const { id: _id, campeaoNome: _campeao, atualizadoEm: _atualizado, ...dados } = completo.item;
       void _id;
       void _campeao;
@@ -192,7 +197,7 @@ export default function PainelInterclasses({
       setMudou(false);
       window.scrollTo({ top: 0, behavior: "smooth" });
     } catch (falha) {
-      setErro(textoDoErro(falha, "Não foi possível abrir o campeonato."));
+      if (continuaAberta()) setErro(textoDoErro(falha, "Não foi possível abrir o campeonato."));
     } finally {
       lista.setCarregando(false);
     }
@@ -215,6 +220,7 @@ export default function PainelInterclasses({
 
   async function fechar() {
     if (salvando || !(await confirmarSaida(mudou))) return;
+    iniciarAbertura();
     voltarVisaoGeral();
   }
 

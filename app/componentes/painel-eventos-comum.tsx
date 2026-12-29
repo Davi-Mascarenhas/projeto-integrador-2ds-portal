@@ -2,7 +2,7 @@
 
 import { confirmarNoPainel } from "./confirmacao-painel";
 
-import { useEffect } from "react";
+import { useEffect, useRef } from "react";
 import { enviando } from "../lib/envios";
 import type { ListaPaginada, Paginacao } from "../eventos/tipos";
 import { lerLista, numero, registro } from "../lib/formatos-api";
@@ -196,6 +196,15 @@ export function useAvisoMudancas(mudou: boolean, aoMudarEstadoSujo?: AoMudarEsta
     window.addEventListener("beforeunload", avisar);
     return () => window.removeEventListener("beforeunload", avisar);
   }, [aoMudarEstadoSujo, mudou]);
+}
+
+// a resposta atrasada de uma abertura não pode trocar o que foi aberto depois dela
+export function useUltimaAbertura() {
+  const ultima = useRef(0);
+  return () => {
+    const numero = (ultima.current += 1);
+    return () => numero === ultima.current;
+  };
 }
 
 export async function confirmarSaida(mudou: boolean) {

@@ -22,6 +22,7 @@ import {
   houveConflito,
   textoNoFormulario,
   useAvisoMudancas,
+  useUltimaAbertura,
   type AoMudarEstadoSujo,
   type Identificador,
   type RegistroAberto,
@@ -63,6 +64,7 @@ export default function PainelReunioes({
   const [mudou, setMudou] = useState(false);
 
   useAvisoMudancas(mudou, aoMudarEstadoSujo);
+  const iniciarAbertura = useUltimaAbertura();
   const lista = useListaReunioes();
   const { carregando, carregar } = lista;
   // cada aba grava o seu complemento na reunião aberta
@@ -89,6 +91,7 @@ export default function PainelReunioes({
 
   async function novo() {
     if (!(await confirmarSaida(mudou))) return;
+    iniciarAbertura();
     setFormulario({ ...formularioVazio, areaResponsavel: areaRestrita(cargo) || "geral" });
     setIdEditando(null);
     anexos.setDocumentosNovos([]);
@@ -110,6 +113,7 @@ export default function PainelReunioes({
   }
 
   async function abrir(item: Reuniao, abaInicial: AbaReuniao) {
+    const continuaAberta = iniciarAbertura();
     lista.setCarregando(true);
     setErro("");
     try {
@@ -117,6 +121,7 @@ export default function PainelReunioes({
         `/api/reunioes/${encodeURIComponent(String(item.id))}?todos=1`,
         { ler: lerDetalheReuniao },
       );
+      if (!continuaAberta()) return false;
       const {
         id: _id,
         documentos: _documentos,
@@ -146,7 +151,7 @@ export default function PainelReunioes({
       window.scrollTo({ top: 0, behavior: "smooth" });
       return true;
     } catch (falha) {
-      setErro(textoDoErro(falha, "Não foi possível abrir a reunião."));
+      if (continuaAberta()) setErro(textoDoErro(falha, "Não foi possível abrir a reunião."));
     } finally {
       lista.setCarregando(false);
     }
@@ -154,6 +159,7 @@ export default function PainelReunioes({
 
   async function fechar() {
     if (!(await confirmarSaida(mudou))) return;
+    iniciarAbertura();
     setErro("");
     setConflito(false);
     setFormulario(null);

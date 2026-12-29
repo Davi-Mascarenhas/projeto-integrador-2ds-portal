@@ -135,7 +135,7 @@ test.describe("formulários do painel", () => {
     test.setTimeout(120_000);
     await abrir(page, "/painel");
     for (const [secao, botao] of [
-      ["Notícias", "+ Novo notícia"],
+      ["Notícias", "+ Nova notícia"],
       ["Projetos", "+ Novo projeto"],
       ["Equipe", "+ Novo integrante"],
       ["Transparência", "+ Nova movimentação"],

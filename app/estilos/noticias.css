@@ -266,6 +266,17 @@
   z-index: 1;
 }
 
+/* a caixa da foto corta o contorno de fora */
+.imagem-noticia > a:focus-visible::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  outline: 3px solid var(--foco);
+  outline-offset: -3px;
+  box-shadow: inset 0 0 0 5px var(--foco-halo);
+}
+
 .imagem-noticia-com-foto::before,
 .imagem-noticia-com-foto::after {
   display: none;

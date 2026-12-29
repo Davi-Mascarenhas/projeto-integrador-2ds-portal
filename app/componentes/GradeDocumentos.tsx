@@ -13,7 +13,7 @@ export default function GradeDocumentos({ iniciais }: { iniciais: DocumentoGecep
   const { dados, carregando, erro, recarregar } = useConteudoPublico("documentos", iniciais);
   const [ano, setAno] = useState(() => String(anoDoPortal()));
   const filtrados = dados.filter(
-    (documento) => documento.documentoOficial || pertenceAoAno(documento.dataDocumento, ano),
+    (documento) => documento.documentoOficial || pertenceAoAno(documento.dataDocumento || "", ano),
   );
 
   // os outros anos chegam depois da abertura da página
@@ -34,7 +34,7 @@ export default function GradeDocumentos({ iniciais }: { iniciais: DocumentoGecep
       <SeletorAno
         id="ano-documentos"
         ano={ano}
-        datas={dados.map((documento) => documento.dataDocumento)}
+        datas={dados.map((documento) => documento.dataDocumento || "")}
         alterar={setAno}
       />
       {dados.some((documento) => documento.documentoOficial) && (
