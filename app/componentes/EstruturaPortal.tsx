@@ -2,7 +2,7 @@
 
 import ImagemPortal from "./ImagemPortal";
 import Link from "next/link";
-import { FormEvent, ReactNode, useEffect, useRef, useState } from "react";
+import { FormEvent, ReactNode, useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { usePathname, useRouter } from "next/navigation";
 // recebe do servidor quais páginas podem aparecer na navegação
 import type { ModulosPortal } from "../servicos/tipos";
@@ -71,6 +71,43 @@ const itensMenu: ItemMenu[] = [
   },
 ];
 
+// chave usada no navegador para guardar o tamanho maior do texto
+const chaveTextoMaior = "gecep_texto_maior";
+let textoMaiorMemoria = false;
+const ouvintesTextoMaior = new Set<() => void>();
+
+function lerTextoMaior() {
+  try {
+    return window.localStorage.getItem(chaveTextoMaior) === "1";
+  } catch {
+    return textoMaiorMemoria;
+  }
+}
+
+function inscreverTextoMaior(ouvinte: () => void) {
+  ouvintesTextoMaior.add(ouvinte);
+  const aoMudar = (evento: StorageEvent) => {
+    if (evento.key === chaveTextoMaior || evento.key === null) ouvinte();
+  };
+  window.addEventListener("storage", aoMudar);
+  return () => {
+    ouvintesTextoMaior.delete(ouvinte);
+    window.removeEventListener("storage", aoMudar);
+  };
+}
+
+function alterarTextoMaior(ativo: boolean) {
+  textoMaiorMemoria = ativo;
+  document.documentElement.classList.toggle("texto-maior", ativo);
+  try {
+    if (ativo) window.localStorage.setItem(chaveTextoMaior, "1");
+    else window.localStorage.removeItem(chaveTextoMaior);
+  } catch {
+    // se o armazenamento estiver bloqueado, funciona só nesta sessão da página
+  }
+  for (const ouvinte of ouvintesTextoMaior) ouvinte();
+}
+
 // cria o identificador de um submenu
 function idDoSubmenu(nome: string) {
   // limpa acentos e caracteres especiais
@@ -126,8 +163,14 @@ export default function EstruturaPortal({
   const [menuAberto, setMenuAberto] = useState(false);
   // controla o submenu aberto
   const [submenuAberto, setSubmenuAberto] = useState<string | null>(null);
-  // controla o tamanho do texto
-  const [textoMaior, setTextoMaior] = useState(false);
+  // controla o tamanho do texto sem divergir do html vindo do servidor nem oscilar a classe inicial
+  const textoMaior = useSyncExternalStore(inscreverTextoMaior, lerTextoMaior, () => false);
+  useEffect(() => {
+    const ativo = lerTextoMaior();
+    if (document.documentElement.classList.contains("texto-maior") !== ativo) {
+      document.documentElement.classList.toggle("texto-maior", ativo);
+    }
+  }, [textoMaior]);
   // guarda o texto da busca
   const [busca, setBusca] = useState("");
   // permite devolver o foco ao botão ao fechar o menu móvel com escape
@@ -168,9 +211,14 @@ export default function EstruturaPortal({
 
   // envia a busca para a página de notícias
   function enviarBusca(evento: FormEvent<HTMLFormElement>) {
+    if (evento.defaultPrevented) return;
     evento.preventDefault();
     const texto = busca.trim();
-    navegador.push(texto ? `/noticias?busca=${encodeURIComponent(texto)}` : "/noticias");
+    if (caminhoAtual === "/noticias") {
+      window.dispatchEvent(new CustomEvent("gecep-busca-noticias", { detail: { busca: texto } }));
+    } else {
+      navegador.push(texto ? `/noticias?busca=${encodeURIComponent(texto)}` : "/noticias");
+    }
     fecharMenu();
   }
 
@@ -202,7 +250,7 @@ export default function EstruturaPortal({
         <div className="atalhos-acessibilidade" role="region" aria-label="Opções de acessibilidade">
           <button
             type="button"
-            onClick={() => setTextoMaior(true)}
+            onClick={() => alterarTextoMaior(true)}
             aria-pressed={textoMaior}
             title="Aumentar o texto"
           >
@@ -211,7 +259,7 @@ export default function EstruturaPortal({
           </button>
           <button
             type="button"
-            onClick={() => setTextoMaior(false)}
+            onClick={() => alterarTextoMaior(false)}
             aria-pressed={!textoMaior}
             title="Diminuir o texto para o tamanho normal"
           >
@@ -269,17 +317,17 @@ export default function EstruturaPortal({
             />
           </Link>
 
-          {/* busca do portal */}
+          {/* busca nas notícias */}
           <form className="caixa-busca" role="search" onSubmit={enviarBusca}>
             <label className="somente-leitor" htmlFor="busca-site">
-              Buscar no portal
+              Buscar nas notícias
             </label>
             <input
               id="busca-site"
               type="search"
               value={busca}
               onChange={(evento) => setBusca(evento.target.value)}
-              placeholder="Do que você precisa hoje?"
+              placeholder="Buscar nas notícias"
             />
             <button type="submit" aria-label="Buscar">
               ⌕

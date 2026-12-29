@@ -10,7 +10,12 @@ import { anoDoRegistro, tiposComAno } from "./ciclos";
 import { gestaoAgendada, tiposDaGestao } from "./gestao-anual";
 import { ErroJsonInvalido } from "../lib/corpo-json";
 import { contemTexto } from "../lib/busca";
-import { escolherDestaques, noticiasPorPagina, type PaginaNoticias } from "./noticias-publicas";
+import {
+  escolherDestaques,
+  maxPaginasNoticias,
+  noticiasPorPagina,
+  type PaginaNoticias,
+} from "./noticias-publicas";
 import { ordenarConteudosMaisRecentes } from "./ordenacao";
 import { destinoDaCentralRemovida } from "./paginas";
 import { anoDoPortal, pertenceAoAno, situacaoDoAno } from "./periodos";
@@ -309,11 +314,13 @@ export async function listarNoticiasPublicas({
   busca,
   ano,
   apos = "",
+  limite = noticiasPorPagina,
 }: {
   pagina: number;
   busca: string;
   ano: string;
   apos?: string;
+  limite?: number;
 }): Promise<PaginaNoticias> {
   await garantirBanco();
   const filtros = ["tipo = 'noticias' AND publicado = 1"];
@@ -335,6 +342,8 @@ export async function listarNoticiasPublicas({
   const where = filtros.join(" AND ");
   const [, data, id] = apos.match(/^(.{1,40})_(\d{1,15})$/) ?? [];
   if (apos && !id) throw new ErroJsonInvalido("Informe uma página válida.");
+  const maximo = maxPaginasNoticias * noticiasPorPagina;
+  const quantidade = Math.max(1, Math.min(maximo, Math.floor(limite) || noticiasPorPagina));
   const d1 = getD1();
   // uma linha a mais mostra se ainda existe outra página
   const [lista, contagem] = await d1.batch<LinhaConteudo & { posicao: string; total: number }>([
@@ -342,12 +351,12 @@ export async function listarNoticiasPublicas({
       .prepare(
         `SELECT *, ${dataDaOrdem} AS posicao FROM conteudos
         WHERE ${where}${id ? ` AND (${dataDaOrdem}, id) < (?, ?)` : ""}
-        ORDER BY posicao DESC, id DESC LIMIT ${noticiasPorPagina + 1} OFFSET ?`,
+        ORDER BY posicao DESC, id DESC LIMIT ${quantidade + 1} OFFSET ?`,
       )
       .bind(...valores, ...(id ? [data, Number(id), 0] : [(pagina - 1) * noticiasPorPagina])),
     d1.prepare(`SELECT COUNT(*) AS total FROM conteudos WHERE ${where}`).bind(...valores),
   ]);
-  const linhas = lista.results.slice(0, noticiasPorPagina);
+  const linhas = lista.results.slice(0, quantidade);
   const ultima = linhas.at(-1);
   return {
     itens: prepararCartoes(
@@ -365,12 +374,18 @@ export async function listarNoticiasPublicas({
 }
 
 // abre pelas mais recentes e deixa as outras para o botão de ver mais
-export function lerNoticiasIniciais(busca = "", ano = String(anoDoPortal())) {
+export function lerNoticiasIniciais(busca = "", ano = String(anoDoPortal()), paginas = 1) {
+  const abertas = Math.max(1, Math.min(maxPaginasNoticias, Math.floor(paginas) || 1));
   return lerSemInterromper(async () => {
     const [pagina, anos] = await Promise.all([
-      listarNoticiasPublicas({ pagina: 1, busca, ano }),
+      listarNoticiasPublicas({
+        pagina: 1,
+        busca,
+        ano,
+        limite: abertas * noticiasPorPagina,
+      }),
       anosComRegistros("noticias"),
     ]);
-    return { ...pagina, anos };
+    return { ...pagina, pagina: abertas, anos };
   });
 }

@@ -73,13 +73,21 @@ export async function POST(request: Request) {
     return voltarAoLogin("configuracao");
   }
 
-  // volta para o formulário mantendo o destino e o navegador
+  // volta para o formulário mantendo o destino, o navegador e o login em cookie curto
   function voltarAoLogin(erro: string) {
     const destino = new URL("/login", request.url);
     destino.searchParams.set("erro", erro);
     if (formulario.get("geral") === "1") destino.searchParams.set("geral", "1");
     destino.searchParams.set("returnTo", retorno);
     const resposta = NextResponse.redirect(destino, 303);
+    const seguro = new URL(request.url).protocol === "https:";
+    resposta.cookies.set("gecep_login_tentativa", loginValido(login) ? encodeURIComponent(login) : "", {
+      httpOnly: true,
+      sameSite: "lax",
+      secure: seguro,
+      path: "/login",
+      maxAge: loginValido(login) ? 60 : 0,
+    });
     if (erro === "aguarde") resposta.headers.set("retry-after", "60");
     if (tentativa.limite.bloqueado && erro !== "configuracao")
       resposta.headers.set("retry-after", String(tentativa.limite.tentarEm));

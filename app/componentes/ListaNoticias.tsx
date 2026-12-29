@@ -13,13 +13,20 @@ export default function ListaNoticias({
   iniciais,
   buscaInicial = "",
   anoEscolhido,
+  paginasIniciais = 1,
 }: {
   iniciais: PaginaNoticias | null;
   buscaInicial?: string;
   anoEscolhido?: string;
+  paginasIniciais?: number;
 }) {
   // começa com a busca que veio do cabeçalho
-  const consulta = useNoticiasPublicas(iniciais, buscaInicial, anoInicial(anoEscolhido));
+  const consulta = useNoticiasPublicas(
+    iniciais,
+    buscaInicial,
+    anoInicial(anoEscolhido),
+    paginasIniciais,
+  );
   const { ano, busca, noticias, completa, carregando, falha, novas } = consulta;
   const grade = useRef<HTMLDivElement>(null);
   const botaoMais = useRef<HTMLButtonElement>(null);

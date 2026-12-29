@@ -12,7 +12,7 @@ test("o ano escolhido mostra só as notícias daquele ano", async ({ page, api }
   await criarNoticia(api, antiga, { data: `${ano - 1}-12-31` });
 
   await abrir(page, "/noticias");
-  const procurar = page.getByRole("searchbox", { name: "Buscar nas notícias" });
+  const procurar = page.getByRole("main").getByRole("searchbox", { name: "Buscar nas notícias" });
   const cartao = (titulo) => page.getByRole("main").getByRole("heading", { name: titulo });
   await procurar.fill(atual);
   await expect(cartao(atual)).toBeVisible();
@@ -42,6 +42,87 @@ test("ver mais notícias leva o foco à primeira notícia nova", async ({ page, 
   await page.getByRole("button", { name: "Ver mais notícias" }).click();
   await expect(titulos).toHaveCount(13);
   await expect(titulos.nth(12).getByRole("link")).toBeFocused();
+});
+
+test("a busca do cabeçalho já em Notícias atualiza campo, lista e contagem", async ({ page, api }) => {
+  const primeira = unico("Busca topo primeira");
+  const segunda = unico("Busca topo segunda");
+  await criarNoticia(api, primeira, { data: `${ano}-02-01` });
+  await criarNoticia(api, segunda, { data: `${ano}-02-02` });
+
+  await abrir(page, "/noticias");
+  const topo = page.getByRole("banner").getByRole("searchbox", { name: "Buscar nas notícias" });
+  const pagina = page.getByRole("main").getByRole("searchbox", { name: "Buscar nas notícias" });
+  const cartao = (titulo) => page.getByRole("main").getByRole("heading", { name: titulo });
+
+  await topo.fill(primeira);
+  await topo.press("Enter");
+  await expect(pagina).toHaveValue(primeira);
+  await expect.poll(() => new URL(page.url()).searchParams.get("busca")).toBe(primeira);
+  await expect(cartao(primeira)).toBeVisible();
+  await expect(cartao(segunda)).toHaveCount(0);
+  await expect(page.getByText(`1 resultado(s) para “${primeira}”`)).toBeVisible();
+
+  // digitar na página não cria uma entrada no histórico por letra
+  const entradasAntes = await page.evaluate(() => window.history.length);
+  await pagina.fill("");
+  await pagina.pressSequentially(segunda);
+  await expect(cartao(segunda)).toBeVisible();
+  expect(await page.evaluate(() => window.history.length)).toBe(entradasAntes);
+
+  // repetir o mesmo termo no topo volta a sincronizar campo, lista e contagem
+  await topo.press("Enter");
+  await expect(pagina).toHaveValue(primeira);
+  await expect(cartao(primeira)).toBeVisible();
+  await expect(cartao(segunda)).toHaveCount(0);
+
+  // enviar o campo vazio no topo limpa o filtro e a URL
+  await topo.fill("");
+  await topo.press("Enter");
+  await expect(pagina).toHaveValue("");
+  await expect(page).toHaveURL(/\/noticias$/);
+  await expect(cartao(primeira)).toBeVisible();
+  await expect(cartao(segunda)).toBeVisible();
+
+  // clicar em uma notícia antes do fim da pausa ainda grava a busca para o botão Voltar
+  await pagina.fill(primeira);
+  await cartao(primeira).getByRole("link").click();
+  await expect(page).toHaveURL(/\/noticias\/\d+$/);
+  await page.goBack();
+  await expect.poll(() => new URL(page.url()).searchParams.get("busca")).toBe(primeira);
+  await expect(pagina).toHaveValue(primeira);
+});
+
+test("ano, busca e notícias abertas ficam no endereço e são restaurados ao voltar", async ({
+  page,
+  api,
+}) => {
+  const antigo = 1951;
+  for (let indice = 0; indice < 14; indice += 1)
+    await criarNoticia(api, unico("Acervo histórico"), { data: `${antigo}-04-${10 + indice}` });
+
+  await abrir(page, "/noticias");
+  await escolherAno(page, String(antigo));
+  await expect(page).toHaveURL(new RegExp(`ano=${antigo}`));
+  const titulos = page.getByRole("main").getByRole("heading", { level: 2, name: /Acervo histórico/ });
+  await expect(titulos).toHaveCount(12);
+
+  await page.goBack();
+  await expect(page).toHaveURL(/\/noticias$/);
+  await expect(titulos).toHaveCount(0);
+  await page.goForward();
+  await expect(page).toHaveURL(new RegExp(`ano=${antigo}`));
+  await expect(titulos).toHaveCount(12);
+
+  await page.getByRole("button", { name: "Ver mais notícias" }).click();
+  await expect(titulos).toHaveCount(14);
+  await expect(page).toHaveURL(new RegExp(`ano=${antigo}&pagina=2`));
+
+  await titulos.nth(13).getByRole("link").click();
+  await expect(page).toHaveURL(/\/noticias\/\d+$/);
+  await page.goBack();
+  await expect(page).toHaveURL(new RegExp(`ano=${antigo}&pagina=2`));
+  await expect(titulos).toHaveCount(14);
 });
 
 test.describe("no painel", () => {

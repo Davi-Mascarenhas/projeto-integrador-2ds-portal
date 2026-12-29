@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import CabecalhoPagina from "../componentes/CabecalhoPagina";
 import ListaNoticias from "../componentes/ListaNoticias";
 import { lerNoticiasIniciais } from "../conteudo/consulta-publica";
+import { paginasNoticiasValidas, primeiroParametro } from "../conteudo/noticias-publicas";
 import { anoInicial } from "../conteudo/periodos";
 
 // define os dados da página de notícias
@@ -17,11 +18,18 @@ export const dynamic = "force-dynamic";
 export default async function PaginaNoticias({
   searchParams,
 }: {
-  searchParams: Promise<{ busca?: string; ano?: string }>;
+  searchParams: Promise<{
+    busca?: string | string[];
+    ano?: string | string[];
+    pagina?: string | string[];
+  }>;
 }) {
-  // recebe o texto de busca e o ano enviados pela url
+  // recebe o texto de busca, o ano e as páginas abertas do endereço
   const parametros = await searchParams;
-  const iniciais = await lerNoticiasIniciais(parametros.busca, anoInicial(parametros.ano));
+  const busca = primeiroParametro(parametros.busca);
+  const ano = anoInicial(primeiroParametro(parametros.ano));
+  const paginas = paginasNoticiasValidas(parametros.pagina);
+  const iniciais = await lerNoticiasIniciais(busca, ano, paginas);
 
   return (
     <main id="conteudo">
@@ -33,9 +41,11 @@ export default async function PaginaNoticias({
       {/* lista filtrada de notícias */}
       <section className="limite pagina-conteudo">
         <ListaNoticias
+          key={`${busca}\0${ano}\0${paginas}`}
           iniciais={iniciais}
-          buscaInicial={parametros.busca}
-          anoEscolhido={parametros.ano}
+          buscaInicial={busca}
+          anoEscolhido={ano}
+          paginasIniciais={paginas}
         />
       </section>
     </main>

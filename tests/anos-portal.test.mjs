@@ -812,8 +812,10 @@ test("o ano escolhido no endereço das notícias continua abrindo", async (t) =>
         assert.ok(!/(Notícia|Rascunho) de /.test(await html(`/noticias?ano=${ano}`)), ano);
       // um ano inválido abre o atual
       const atual = new RegExp(`Ano: <strong>${anoDoPortal()}<`);
-      for (const ano of ["", "abc", "99999", "2026&ano=2027"])
+      for (const ano of ["", "abc", "99999"])
         assert.ok(atual.test(await html(`/noticias?ano=${ano}`)), ano);
+      // ano repetido abre com o primeiro valor informado
+      assert.match(await html("/noticias?ano=2026&ano=2027"), /Ano: <strong>2026</);
     });
 });
 

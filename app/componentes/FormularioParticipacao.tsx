@@ -1,10 +1,12 @@
 "use client";
 
 import { FormEvent, useEffect, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 import { useLimiteNavegador } from "../lib/useLimiteNavegador";
 import type { EstadoLimite } from "../lib/limites-tipos";
 import AvisoLimite from "./AvisoLimite";
 import AvisoErro, { useErro } from "./AvisoErro";
+import { identificadorLocal } from "./identificador-local";
 import { ErroRequisicao, requisitar, textoDoErro } from "../lib/requisicao";
 
 // guarda os tipos de contato disponíveis
@@ -16,8 +18,31 @@ const tiposContato = [
   { valor: "outro", nome: "Outro" },
 ] as const;
 
+// campos de texto observados para o aviso de saída, sem guardar nada no navegador
+const camposTextoParticipacao = ["nome", "turma", "titulo", "mensagem", "contato"] as const;
+
+function formularioTemTexto(formulario: HTMLFormElement | null, semIdentidade = false) {
+  if (!formulario) return false;
+  const campos = semIdentidade ? (["titulo", "mensagem"] as const) : camposTextoParticipacao;
+  for (const nome of campos) {
+    const campo = formulario.elements.namedItem(nome);
+    if (
+      (campo instanceof HTMLInputElement || campo instanceof HTMLTextAreaElement) &&
+      campo.value.trim().length > 0
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // mostra o formulário de participação
 export default function FormularioParticipacao() {
+  const navegador = useRouter();
+  const navegadorRef = useRef(navegador);
+  useEffect(() => {
+    navegadorRef.current = navegador;
+  }, [navegador]);
   // guarda o protocolo recebido
   const [protocolo, setProtocolo] = useState("");
   // guarda a mensagem de erro
@@ -31,7 +56,14 @@ export default function FormularioParticipacao() {
   // guarda a escolha de anonimato e a confirmação antes de ativá-la
   const [anonimo, setAnonimo] = useState(false);
   const [confirmandoAnonimato, setConfirmandoAnonimato] = useState(false);
+  // liga a proteção de saída apenas enquanto houver texto digitado
+  const [temTexto, setTemTexto] = useState(false);
+  const [confirmandoSaida, setConfirmandoSaida] = useState(false);
+  const formularioRef = useRef<HTMLFormElement>(null);
   const dialogo = useRef<HTMLDialogElement>(null);
+  const dialogoSaida = useRef<HTMLDialogElement>(null);
+  const origemSaida = useRef<HTMLElement | null>(null);
+  const resolverSaidaRef = useRef<((sair: boolean) => void) | null>(null);
   const confirmacao = useRef<HTMLParagraphElement>(null);
   // leva o foco para a confirmação com protocolo assim que o envio conclui
   useEffect(() => {
@@ -53,6 +85,168 @@ export default function FormularioParticipacao() {
     if (confirmandoAnonimato) dialogo.current?.showModal();
     else dialogo.current?.close();
   }, [confirmandoAnonimato]);
+
+  // controla o aviso de saída ao tentar deixar o formulário com texto digitado
+  useEffect(() => {
+    if (confirmandoSaida) dialogoSaida.current?.showModal();
+    else dialogoSaida.current?.close();
+  }, [confirmandoSaida]);
+
+  function pedirConfirmacaoSaida(origem: HTMLElement | null) {
+    origemSaida.current = origem;
+    setConfirmandoSaida(true);
+    return new Promise<boolean>((resolver) => {
+      resolverSaidaRef.current?.(false);
+      resolverSaidaRef.current = resolver;
+    });
+  }
+
+  function responderSaida(confirmado: boolean) {
+    const resolver = resolverSaidaRef.current;
+    resolverSaidaRef.current = null;
+    setConfirmandoSaida(false);
+    const origem = origemSaida.current;
+    origemSaida.current = null;
+    if (!confirmado && origem?.isConnected) origem.focus();
+    resolver?.(confirmado);
+  }
+
+  // protege saída, recarga, links internos, busca do topo e voltar só enquanto houver texto
+  useEffect(() => {
+    if (!temTexto) return;
+    const endereco = window.location.href;
+    const marca = identificadorLocal();
+    let saindo = false;
+    let removendo = false;
+    const estadoGuardado = { ...(window.history.state || {}), protecaoParticipacaoGecep: marca };
+    try {
+      window.history.pushState(estadoGuardado, "", endereco);
+    } catch {
+      // sem suporte à marca no histórico, links, busca do topo e beforeunload continuam ativos
+    }
+
+    // retira a marca do histórico sem disparar navegação nem deixar passo sobrando
+    function removerProtecao(continuar?: () => void) {
+      if (removendo) {
+        continuar?.();
+        return;
+      }
+      removendo = true;
+      saindo = true;
+      window.removeEventListener("beforeunload", aoSairDaPagina);
+      window.removeEventListener("submit", protegerBuscaTopo, true);
+      document.removeEventListener("click", protegerLink, true);
+      window.removeEventListener("popstate", protegerVolta, true);
+      if (
+        window.history.state?.protecaoParticipacaoGecep === marca &&
+        window.location.href === endereco
+      ) {
+        window.addEventListener(
+          "popstate",
+          (evento) => {
+            evento.stopImmediatePropagation();
+            continuar?.();
+          },
+          { capture: true, once: true },
+        );
+        window.history.back();
+      } else {
+        continuar?.();
+      }
+    }
+
+    function aoSairDaPagina(evento: BeforeUnloadEvent) {
+      if (saindo) return;
+      evento.preventDefault();
+      evento.returnValue = "";
+    }
+
+    async function protegerLink(evento: MouseEvent) {
+      if (
+        saindo ||
+        evento.defaultPrevented ||
+        evento.button !== 0 ||
+        evento.metaKey ||
+        evento.ctrlKey ||
+        evento.shiftKey ||
+        evento.altKey
+      ) {
+        return;
+      }
+      const alvo = evento.target instanceof Element ? evento.target.closest("a[href]") : null;
+      if (!(alvo instanceof HTMLAnchorElement)) return;
+      if ((alvo.target && alvo.target !== "_self") || alvo.hasAttribute("download")) return;
+      let destino: URL;
+      try {
+        destino = new URL(alvo.href, window.location.href);
+      } catch {
+        return;
+      }
+      // links para fora seguem o aviso do navegador; âncoras da mesma página não perdem o texto
+      if (destino.origin !== window.location.origin) return;
+      if (
+        destino.pathname === window.location.pathname &&
+        destino.search === window.location.search
+      ) {
+        return;
+      }
+      evento.preventDefault();
+      evento.stopImmediatePropagation();
+      if (!(await pedirConfirmacaoSaida(alvo))) return;
+      removerProtecao(() =>
+        navegadorRef.current.push(`${destino.pathname}${destino.search}${destino.hash}`),
+      );
+    }
+
+    async function protegerBuscaTopo(evento: SubmitEvent) {
+      const formulario = evento.target;
+      if (saindo || !(formulario instanceof HTMLFormElement) || !formulario.matches("form.caixa-busca"))
+        return;
+      evento.preventDefault();
+      evento.stopImmediatePropagation();
+      const campo = formulario.querySelector<HTMLInputElement>("#busca-site");
+      const termo = (campo?.value ?? "").trim();
+      const destino = termo ? `/noticias?busca=${encodeURIComponent(termo)}` : "/noticias";
+      const origem = document.activeElement instanceof HTMLElement ? document.activeElement : campo;
+      if (!(await pedirConfirmacaoSaida(origem))) return;
+      removerProtecao(() => navegadorRef.current.push(destino));
+    }
+
+    async function protegerVolta(evento: PopStateEvent) {
+      if (saindo) return;
+      evento.stopImmediatePropagation();
+      try {
+        window.history.pushState(estadoGuardado, "", endereco);
+      } catch {
+        // segue com o aviso mesmo se o navegador limitar a gravação no histórico
+      }
+      const origem = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+      if (!(await pedirConfirmacaoSaida(origem))) return;
+      saindo = true;
+      window.removeEventListener("beforeunload", aoSairDaPagina);
+      window.removeEventListener("submit", protegerBuscaTopo, true);
+      document.removeEventListener("click", protegerLink, true);
+      window.removeEventListener("popstate", protegerVolta, true);
+      window.history.go(removendo ? -1 : -2);
+    }
+
+    window.addEventListener("beforeunload", aoSairDaPagina);
+    window.addEventListener("submit", protegerBuscaTopo, true);
+    document.addEventListener("click", protegerLink, true);
+    window.addEventListener("popstate", protegerVolta, true);
+    return () => {
+      window.removeEventListener("beforeunload", aoSairDaPagina);
+      window.removeEventListener("submit", protegerBuscaTopo, true);
+      document.removeEventListener("click", protegerLink, true);
+      window.removeEventListener("popstate", protegerVolta, true);
+      if (resolverSaidaRef.current) {
+        const resolver = resolverSaidaRef.current;
+        resolverSaidaRef.current = null;
+        resolver(false);
+      }
+      if (!saindo) removerProtecao();
+    };
+  }, [temTexto]);
 
   // envia a mensagem para o banco do portal
   async function enviar(evento: FormEvent<HTMLFormElement>) {
@@ -92,6 +286,7 @@ export default function FormularioParticipacao() {
       setTipoContato("");
       setContato("");
       setAnonimo(false);
+      setTemTexto(false);
     } catch (falha) {
       const recebido = falha instanceof ErroRequisicao ? falha : null;
       const novoLimite = (recebido?.dados as { limite?: EstadoLimite } | null)?.limite;
@@ -108,7 +303,14 @@ export default function FormularioParticipacao() {
   }
 
   return (
-    <form className="formulario-participacao" onSubmit={enviar}>
+    <form
+      ref={formularioRef}
+      className="formulario-participacao"
+      onSubmit={enviar}
+      onInput={() => {
+        setTemTexto(formularioTemTexto(formularioRef.current, anonimo));
+      }}
+    >
       {/* mostra o limite de envios sem apagar o texto que já foi escrito */}
       <AvisoLimite limite={limite} liberarEm={liberarEm} />
       {erroConsulta && (
@@ -199,6 +401,10 @@ export default function FormularioParticipacao() {
             onChange={(evento) => {
               setTipoContato(evento.target.value);
               setContato("");
+              // limpa o campo de contato antes de recalcular se ainda resta texto digitado
+              const campoContato = formularioRef.current?.elements.namedItem("contato");
+              if (campoContato instanceof HTMLInputElement) campoContato.value = "";
+              setTemTexto(formularioTemTexto(formularioRef.current, anonimo));
             }}
           >
             <option value="">Não informar</option>
@@ -215,7 +421,11 @@ export default function FormularioParticipacao() {
             type={tipoContato === "email" ? "email" : "text"}
             name="contato"
             value={contato}
-            onChange={(evento) => setContato(formatarContato(evento.target.value, tipoContato))}
+            onChange={(evento) => {
+              const valor = formatarContato(evento.target.value, tipoContato);
+              setContato(valor);
+              setTemTexto(valor.trim().length > 0 || formularioTemTexto(formularioRef.current, anonimo));
+            }}
             placeholder={placeholderContato(tipoContato)}
             inputMode={
               tipoContato === "whatsapp" || tipoContato === "telefone"
@@ -245,7 +455,10 @@ export default function FormularioParticipacao() {
           checked={anonimo}
           onChange={(evento) => {
             if (evento.target.checked) setConfirmandoAnonimato(true);
-            else setAnonimo(false);
+            else {
+              setAnonimo(false);
+              setTemTexto(formularioTemTexto(formularioRef.current, false));
+            }
           }}
           aria-describedby={anonimo ? "aviso-identidade-preservada" : undefined}
         />
@@ -290,9 +503,36 @@ export default function FormularioParticipacao() {
             onClick={() => {
               setAnonimo(true);
               setConfirmandoAnonimato(false);
+              setTemTexto(formularioTemTexto(formularioRef.current, true));
             }}
           >
             Sim, preservar minha identidade
+          </button>
+        </div>
+      </dialog>
+      {/* pede confirmação antes de sair com texto não enviado */}
+      <dialog
+        ref={dialogoSaida}
+        className="dialogo-anonimato"
+        aria-labelledby="titulo-saida-formulario"
+        aria-describedby="descricao-saida-formulario"
+        onCancel={(evento) => {
+          evento.preventDefault();
+          responderSaida(false);
+        }}
+      >
+        <span className="rotulo-secao">MENSAGEM NÃO ENVIADA</span>
+        <h2 id="titulo-saida-formulario">Sair sem enviar a participação?</h2>
+        <p id="descricao-saida-formulario">
+          Você digitou texto neste formulário e ele ainda não foi enviado. Se sair agora, o conteúdo
+          será perdido.
+        </p>
+        <div className="acoes-dialogo-anonimato">
+          <button type="button" className="botao-secundario" onClick={() => responderSaida(false)}>
+            Continuar no formulário
+          </button>
+          <button type="button" className="botao-primario" onClick={() => responderSaida(true)}>
+            Sair sem enviar
           </button>
         </div>
       </dialog>

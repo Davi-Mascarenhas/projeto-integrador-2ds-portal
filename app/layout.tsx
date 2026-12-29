@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { headers } from "next/headers";
 import EstruturaPortal from "./componentes/EstruturaPortal";
 import "./estilos/base.css";
 import { obterModulos } from "./servicos/banco";
@@ -56,17 +57,35 @@ async function lerModulos() {
   }
 }
 
+// aplica o tamanho maior antes da primeira pintura sem depender de hidratação
+const scriptTextoMaior =
+  'try{if(localStorage.getItem("gecep_texto_maior")==="1")document.documentElement.classList.add("texto-maior")}catch{}';
+
+// reaproveita o código nonce já gerado pelo servidor para a política de segurança
+async function lerNonce() {
+  try {
+    const politica = (await headers()).get("content-security-policy") ?? "";
+    return politica.match(/'nonce-([^']+)'/)?.[1];
+  } catch {
+    return undefined;
+  }
+}
+
 // monta a estrutura usada em todas as páginas
 export default async function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
+  const [modulos, nonce] = await Promise.all([lerModulos(), lerNonce()]);
   return (
-    <html lang="pt-BR">
+    <html lang="pt-BR" suppressHydrationWarning>
+      <head>
+        <script nonce={nonce} dangerouslySetInnerHTML={{ __html: scriptTextoMaior }} />
+      </head>
       <body>
         {/* envolve a página com o cabeçalho e o rodapé */}
-        <EstruturaPortal modulosIniciais={await lerModulos()}>{children}</EstruturaPortal>
+        <EstruturaPortal modulosIniciais={modulos}>{children}</EstruturaPortal>
       </body>
     </html>
   );

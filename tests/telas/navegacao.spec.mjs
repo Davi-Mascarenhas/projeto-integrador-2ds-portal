@@ -60,14 +60,78 @@ test.describe("no celular", () => {
   });
 });
 
-test("o texto maior aumenta a página em 12,5% e volta ao normal", async ({ page }) => {
+test("o texto maior aumenta a página em 12,5%, continua ligado sem oscilar e volta ao normal", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    window.__fonteAntesHidratacao = null;
+    window.__textoMaiorVisto = false;
+    window.__textoMaiorOscilou = false;
+    const registrar = () => {
+      const raiz = document.documentElement;
+      if (!raiz) return;
+      const ativo = raiz.classList.contains("texto-maior");
+      if (ativo) window.__textoMaiorVisto = true;
+      else if (window.__textoMaiorVisto) window.__textoMaiorOscilou = true;
+    };
+    const observador = new MutationObserver(registrar);
+    observador.observe(document, {
+      childList: true,
+      subtree: true,
+      attributes: true,
+      attributeFilter: ["class"],
+    });
+    document.addEventListener("DOMContentLoaded", () => {
+      registrar();
+      window.__fonteAntesHidratacao = getComputedStyle(document.documentElement).fontSize;
+    });
+  });
   await abrir(page, "/");
   const tamanho = () => page.evaluate(() => getComputedStyle(document.documentElement).fontSize);
   expect(await tamanho()).toBe("16px");
   await page.getByRole("button", { name: "Aumentar o texto" }).click();
   expect(await tamanho()).toBe("18px");
+
+  // recarrega e confirma que a classe já chega ligada e nunca sai durante a abertura
+  await page.reload();
+  await expect(page.getByRole("button", { name: "Aumentar o texto" })).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  expect(await page.evaluate(() => window.__fonteAntesHidratacao)).toBe("18px");
+  expect(await tamanho()).toBe("18px");
+  expect(await page.evaluate(() => ({
+    visto: window.__textoMaiorVisto,
+    oscilou: window.__textoMaiorOscilou,
+  }))).toEqual({ visto: true, oscilou: false });
+
   await page.getByRole("button", { name: "Diminuir o texto para o tamanho normal" }).click();
   expect(await tamanho()).toBe("16px");
+  await page.reload();
+  expect(await tamanho()).toBe("16px");
+});
+
+test("o erro de login mantém o login digitado e Acesso geral sem expor o login na URL nem a senha", async ({
+  page,
+}) => {
+  await abrir(page, "/login");
+  const cartao = page.getByRole("main");
+  const campoLogin = cartao.getByLabel("Login");
+  const campoSenha = cartao.getByLabel("Senha de acesso");
+  const acessoGeral = cartao.getByRole("checkbox", { name: "Acesso geral" });
+  await expect(campoLogin).toBeEnabled();
+  await campoLogin.fill("usuarioteste");
+  await campoSenha.fill("SenhaErradaTela99!");
+  await acessoGeral.check();
+  await cartao.getByRole("button", { name: "Entrar" }).click();
+
+  await expect(page).toHaveURL(/\/login\?erro=1/);
+  expect(page.url()).not.toContain("usuarioteste");
+  expect(page.url()).not.toContain("SenhaErradaTela99");
+  await expect(campoLogin).toHaveValue("usuarioteste");
+  await expect(campoSenha).toHaveValue("");
+  await expect(acessoGeral).toBeChecked();
+  await expect(cartao.locator(".erro-login")).toBeFocused();
 });
 
 for (const [rota, secoes, botao, nome] of [

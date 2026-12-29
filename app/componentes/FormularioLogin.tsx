@@ -11,12 +11,15 @@ export default function FormularioLogin({
   retorno,
   erro,
   geralInicial = false,
+  loginInicial = "",
 }: {
   retorno: string;
   erro?: string;
   geralInicial?: boolean;
+  loginInicial?: string;
 }) {
   const { limite, liberarEm, carregando, erroConsulta, atualizar } = useLimiteNavegador("login");
+  const [login, setLogin] = useState(loginInicial);
   const [geral, setGeral] = useState(geralInicial);
   const [enviando, setEnviando] = useState(false);
   const erroId = useId();
@@ -82,6 +85,8 @@ export default function FormularioLogin({
           <input
             type="text"
             name="login"
+            value={login}
+            onChange={(evento) => setLogin(evento.target.value)}
             autoComplete="username"
             autoCapitalize="none"
             spellCheck={false}

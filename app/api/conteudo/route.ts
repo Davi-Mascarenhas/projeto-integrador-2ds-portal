@@ -20,6 +20,7 @@ import { ErroJsonInvalido, lerObjetoJson } from "../../lib/corpo-json";
 // valida os botões e protege os documentos que têm uma versão central
 import { paginasPublicadas, caminhoInterno } from "../../conteudo/paginas";
 
+import { noticiasPorPagina, paginasNoticiasValidas } from "../../conteudo/noticias-publicas";
 import { consultarNoticiasPainel, prepararNoticia } from "../../conteudo/noticias-gestao";
 import { validarArquivosDoCargo } from "../../arquivos/acesso";
 import { areaRestrita, recursoConteudo } from "../../lib/cargos";
@@ -119,11 +120,13 @@ export async function GET(request: Request) {
     // o arquivo de notícias recebe só os cartões de uma página
     if (tipo === "noticias" && url.searchParams.has("pagina")) {
       const pagina = Math.floor(Number(url.searchParams.get("pagina"))) || 1;
+      const paginasAbertas = paginasNoticiasValidas(url.searchParams.get("paginas"));
       const resultado = await listarNoticiasPublicas({
         pagina: Math.max(1, Math.min(100000, pagina)),
         busca: url.searchParams.get("busca") || "",
         ano: anoPedido || "todos",
         apos: url.searchParams.get("apos") || "",
+        limite: paginasAbertas * noticiasPorPagina,
       });
       if (url.searchParams.get("anos") === "1") resultado.anos = await anosComRegistros("noticias");
       return Response.json(resultado, { headers: { "cache-control": "no-store" } });

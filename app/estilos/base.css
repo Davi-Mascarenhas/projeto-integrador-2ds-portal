@@ -2314,6 +2314,11 @@ html:has(#topo.texto-maior) {
   --fator-texto: 1.125;
 }
 
+html.texto-maior {
+  font-size: 112.5%;
+  --fator-texto: 1.125;
+}
+
 .alto-contraste {
   filter: contrast(1.35);
 }
