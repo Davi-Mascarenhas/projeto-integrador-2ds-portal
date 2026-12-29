@@ -4,7 +4,7 @@ import { confirmarNoPainel } from "./confirmacao-painel";
 
 import { useEffect } from "react";
 import { enviando } from "../lib/envios";
-import { requisitar } from "../lib/requisicao";
+import { ErroRequisicao, requisitar, textoDoErro } from "../lib/requisicao";
 import AvisoErro, { AvisoLista } from "./AvisoErro";
 
 export type Identificador = number | string;
@@ -32,6 +32,37 @@ export function corpoJson(valor: unknown): RequestInit {
     body: JSON.stringify(valor),
   };
 }
+
+// o registro como estava ao abrir a edição
+export type RegistroAberto = { versao: number; salvo: Record<string, unknown> };
+
+// informa ao servidor o que a tela mostrava nos campos enviados
+export function edicaoAberta({ versao, salvo }: RegistroAberto, dados: object) {
+  const campos = Object.keys(dados).filter((campo) => Object.hasOwn(salvo, campo));
+  return {
+    versao,
+    original: Object.fromEntries(campos.map((campo) => [campo, salvo[campo]])),
+  };
+}
+
+export function houveConflito(falha: unknown) {
+  if (!(falha instanceof ErroRequisicao) || falha.status !== 409) return false;
+  const dados = falha.dados as { detalhes?: { conflito?: boolean } } | null;
+  return dados?.detalhes?.conflito === true;
+}
+
+// lembra que o formulário recusado não foi perdido
+export const textoNoFormulario = (falha: unknown, padrao: string) =>
+  textoDoErro(falha, padrao) +
+  (houveConflito(falha) ? " O que você digitou continua na tela." : "");
+
+export const confirmarVersaoAtual = () =>
+  confirmarNoPainel(
+    "Carregar a versão atual?",
+    "O que você digitou nesta tela será trocado pelo que está salvo no portal. Copie antes o que quiser guardar.",
+    "Carregar versão atual",
+    "Continuar editando",
+  );
 
 function extrairLista<T>(resultado: unknown, chaves: string[]): T[] {
   if (Array.isArray(resultado)) return resultado as T[];
@@ -229,16 +260,23 @@ export function MensagensPainel({
   erroLista,
   tentarNovamente,
   carregando,
+  carregarAtual,
 }: {
   erro?: string;
   sucesso?: string;
   erroLista?: string;
   tentarNovamente?: () => void;
   carregando?: boolean;
+  carregarAtual?: () => void;
 }) {
   return (
     <div className="pev-mensagens" aria-live="polite">
       <AvisoErro texto={erro} classe="pev-aviso pev-aviso--erro" />
+      {erro && carregarAtual && (
+        <button type="button" className="pev-botao" onClick={carregarAtual} disabled={carregando}>
+          Carregar versão atual
+        </button>
+      )}
       {tentarNovamente && (
         <AvisoLista texto={erroLista} tentarNovamente={tentarNovamente} ocupado={carregando} />
       )}

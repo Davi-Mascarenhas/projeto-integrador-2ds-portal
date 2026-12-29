@@ -48,7 +48,7 @@ export function garantirBanco() {
 }
 
 // informe aqui o arquivo de cada nova migração
-export const ultimaMigracao: string = "0025_consulta_anos_anteriores.sql";
+export const ultimaMigracao: string = "0026_versao_dos_registros.sql";
 // mude o final quando só a carga inicial precisar rodar de novo
 const versaoPreparada = `portal-${ultimaMigracao.slice(0, 4)}-v1`;
 
@@ -294,12 +294,13 @@ async function prepararEstrutura(d1: BancoD1) {
   );
 
   // consulta as colunas de uma vez para economizar chamadas ao banco
-  const [colunasEventos, colunasReunioes, colunasCampeonato, colunasTurmas] =
+  const [colunasEventos, colunasReunioes, colunasCampeonato, colunasTurmas, colunasPartidas] =
     await d1.batch<{ name: string }>([
       d1.prepare("PRAGMA table_info(eventos_internos)"),
       d1.prepare("PRAGMA table_info(reunioes)"),
       d1.prepare("PRAGMA table_info(campeonatos)"),
       d1.prepare("PRAGMA table_info(turmas_atividades)"),
+      d1.prepare("PRAGMA table_info(partidas)"),
     ]);
 
   // separa as publicações de cada diretoria sem alterar os registros antigos
@@ -317,6 +318,20 @@ async function prepararEstrutura(d1: BancoD1) {
       } catch (erro) {
         if (!(erro instanceof Error) || !/duplicate column name/i.test(erro.message)) throw erro;
       }
+    }
+  }
+
+  // numera as gravações para uma edição antiga não apagar outra
+  for (const [tabela, colunas] of [
+    ["eventos_internos", colunasEventos],
+    ["partidas", colunasPartidas],
+    ["reunioes", colunasReunioes],
+  ] as const) {
+    if (colunas.results.some((coluna) => coluna.name === "versao")) continue;
+    try {
+      await d1.prepare(`ALTER TABLE ${tabela} ADD COLUMN versao INTEGER NOT NULL DEFAULT 1`).run();
+    } catch (erro) {
+      if (!(erro instanceof Error) || !/duplicate column name/i.test(erro.message)) throw erro;
     }
   }
 

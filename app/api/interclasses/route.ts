@@ -31,12 +31,23 @@ import {
 } from "../../eventos/banco";
 import { booleano, dadosDoCorpo, ErroEventos, objetoRecebido } from "../../eventos/validacao";
 import {
+  edicaoDoCorpo,
   prepararEscrita,
   prepararLeitura,
   responderErroEventos,
   sincronizarArquivosDoEvento,
   sincronizarVisibilidadeArquivo,
 } from "../eventos/apoio";
+
+// a tela pergunta antes de repetir o pedido, menos quando outra edição chegou primeiro
+function pedirConfirmacao(erro: unknown) {
+  const conflito = (dados: unknown) => Boolean((dados as { conflito?: boolean })?.conflito);
+  if (!(erro instanceof ErroEventos) || erro.status !== 409 || conflito(erro.detalhes)) throw erro;
+  return Response.json(
+    { erro: erro.message, exigeConfirmacao: true, impacto: erro.detalhes },
+    { status: 409 },
+  );
+}
 
 export async function GET(request: Request) {
   try {
@@ -118,6 +129,7 @@ export async function PUT(request: Request) {
               corpo.dados,
               booleano(corpo.confirmarImpacto, false),
               String(corpo.motivo ?? ""),
+              edicaoDoCorpo(corpo),
             ),
           );
         }
@@ -127,22 +139,25 @@ export async function PUT(request: Request) {
             corpo.dados,
             booleano(corpo.confirmarImpacto, false),
             String(corpo.motivo ?? ""),
+            edicaoDoCorpo(corpo),
           ),
         );
       } catch (erro) {
-        if (erro instanceof ErroEventos && erro.status === 409) {
-          return Response.json(
-            { erro: erro.message, exigeConfirmacao: true, impacto: erro.detalhes },
-            { status: 409 },
-          );
-        }
-        throw erro;
+        return pedirConfirmacao(erro);
       }
     }
     if (corpo.acao === "definir_campeao") {
-      return Response.json({
-        item: await definirCampeaoCampeonato(corpo.id, corpo.participanteId),
-      });
+      try {
+        return Response.json({
+          item: await definirCampeaoCampeonato(
+            corpo.id,
+            corpo.participanteId,
+            booleano(corpo.confirmarDiferente, false),
+          ),
+        });
+      } catch (erro) {
+        return pedirConfirmacao(erro);
+      }
     }
     const entidade = String(corpo.entidade ?? "");
     if (entidade === "participantes") {
@@ -162,16 +177,11 @@ export async function PUT(request: Request) {
             dados,
             booleano(corpo.confirmarImpacto ?? dados.confirmarImpacto, false),
             String(corpo.motivo ?? dados.motivo ?? ""),
+            edicaoDoCorpo(corpo),
           ),
         });
       } catch (erro) {
-        if (erro instanceof ErroEventos && erro.status === 409) {
-          return Response.json(
-            { erro: erro.message, exigeConfirmacao: true, impacto: erro.detalhes },
-            { status: 409 },
-          );
-        }
-        throw erro;
+        return pedirConfirmacao(erro);
       }
     }
     if (entidade === "documentos") {

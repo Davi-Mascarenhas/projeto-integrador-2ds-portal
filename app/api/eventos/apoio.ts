@@ -2,13 +2,18 @@ import { validarArquivosDoCargo } from "../../arquivos/acesso";
 import { ErroJsonInvalido } from "../../lib/corpo-json";
 import { getD1 } from "../../../db";
 import { areaRestrita, type RecursoPainel } from "../../lib/cargos";
-import { definirAreaRegistro } from "../../lib/areas-registros";
+import { escolherArea } from "../../lib/areas-registros";
 import { obterUsuarioPainel } from "../../lib/sessao";
 import { garantirBanco } from "../../../db/inicializar";
 import { possuiReferenciaPublica } from "../../arquivos/publicacao";
 import { obterAmbiente } from "../../../worker/ambiente";
 import { exigirAdministradorApi, origemValida } from "../../lib/autorizacao";
-import { ErroEventos, objetoRecebido, validarDocumento } from "../../eventos/validacao";
+import {
+  dadosDoCorpo,
+  ErroEventos,
+  objetoRecebido,
+  validarDocumento,
+} from "../../eventos/validacao";
 import { resolverRegistro } from "../../eventos/banco";
 import { interpretarComando, type ComandoEscrita } from "./comando";
 
@@ -69,7 +74,8 @@ export async function prepararEscrita(
       )
         return { bloqueio: respostaOutraArea(), comando };
     } else comando = { ...comando, corpo };
-    await validarArquivosDoCargo(corpo, usuario);
+    // os valores de quando a tela abriu servem só para comparar e não são gravados
+    await validarArquivosDoCargo({ ...corpo, original: undefined }, usuario);
     return { bloqueio: null, comando };
   } catch (erro) {
     const falha = erro instanceof ErroJsonInvalido ? new ErroEventos(erro.message, 403) : erro;
@@ -85,6 +91,11 @@ async function lerObjeto(request: Request) {
     if (erro instanceof ErroEventos) throw erro;
     throw new ErroEventos("Envie um corpo JSON válido.");
   }
+}
+
+// informa a versão e os valores que a tela mostrava ao abrir o formulário
+export function edicaoDoCorpo(corpo: Record<string, unknown>) {
+  return { versao: corpo.versao, original: corpo.original };
 }
 
 // evita repetir a forma pública dos erros e nunca devolve stack, sql ou segredos
@@ -233,26 +244,20 @@ async function registroDaArea(recurso: "eventos" | "reunioes", id: number | null
       .first(),
   );
 }
+const avisoOutraArea = "Registro de outra área ou não encontrado.";
 function respostaOutraArea() {
-  return Response.json({ erro: "Registro de outra área ou não encontrado." }, { status: 403 });
+  return Response.json({ erro: avisoOutraArea }, { status: 403 });
 }
-// atribui a área ao salvar sem confiar no cargo informado pelo formulário
-export async function guardarArea(
-  request: Request,
-  recurso: "eventos" | "reunioes",
-  registro: { id: unknown; areaResponsavel?: string },
-  corpo: Record<string, unknown>,
-) {
+// escolhe a área ao salvar sem confiar no cargo informado pelo formulário
+export async function areaDoPedido(corpo: Record<string, unknown>) {
   const usuario = await obterUsuarioPainel();
   if (!usuario) throw new ErroEventos("Sessão encerrada.", 401);
-  const dados =
-    corpo.dados && typeof corpo.dados === "object"
-      ? (corpo.dados as Record<string, unknown>)
-      : corpo;
-  registro.areaResponsavel = await definirAreaRegistro(
-    recurso,
-    registro.id,
-    dados.areaResponsavel,
-    usuario,
-  );
+  const { areaResponsavel } = dadosDoCorpo(corpo);
+  const restrita = areaRestrita(usuario.cargo);
+  return (anterior?: string) => {
+    // o registro pode ter ido para outra área depois da conferência do acesso
+    if (restrita && anterior !== undefined && anterior !== restrita)
+      throw new ErroEventos(avisoOutraArea, 403);
+    return escolherArea(usuario, areaResponsavel, anterior);
+  };
 }

@@ -276,7 +276,11 @@ test("as atas preservam os membros da equipe e salvam seus anexos sem publica√ß√
     await chamar(`/api/conteudo?id=${diretorDois.id}`, { method: "DELETE", esperado: 409 });
     await chamar("/api/reunioes", {
       method: "PUT",
-      corpo: { id: criada.id, dados: { resumo: "Somente o resumo foi revisado" } },
+      corpo: {
+        id: criada.id,
+        versao: criada.versao,
+        dados: { resumo: "Somente o resumo foi revisado" },
+      },
     });
     const historica = (await (await chamar(`/api/reunioes/${criada.id}?todos=1`)).json()).item;
     assert.deepEqual(
@@ -313,7 +317,7 @@ test("as atas preservam os membros da equipe e salvam seus anexos sem publica√ß√
     await chamar("/api/reunioes", {
       method: "PUT",
       esperado: 400,
-      corpo: { id: rascunho.id, dados: { publicado: true } },
+      corpo: { id: rascunho.id, versao: rascunho.versao, dados: { publicado: true } },
     });
     assert.equal(
       sqlite.prepare("SELECT publicado FROM reunioes WHERE id = ?").get(rascunho.id).publicado,

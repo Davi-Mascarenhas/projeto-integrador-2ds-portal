@@ -117,6 +117,7 @@ export type EventoInternoPublico = {
 };
 
 export type EventoInternoAdministrativo = EventoInternoPublico & {
+  versao: number;
   areaResponsavel: string;
   observacoesInternas: string;
   jaPublicado?: boolean;
@@ -183,6 +184,7 @@ export type PartidaPublica = {
 };
 
 export type PartidaAdministrativa = PartidaPublica & {
+  versao: number;
   observacoesInternas: string;
   jaPublicado?: boolean;
   publicado: boolean;
@@ -371,6 +373,7 @@ export type ReuniaoPublica = {
 };
 
 export type ReuniaoAdministrativa = ReuniaoPublica & {
+  versao: number;
   areaResponsavel: string;
   pautaInterna: string;
   observacoesInternas: string;

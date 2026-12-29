@@ -14,7 +14,8 @@ import {
 } from "../../eventos/banco";
 import { dadosDoCorpo, ErroEventos } from "../../eventos/validacao";
 import {
-  guardarArea,
+  areaDoPedido,
+  edicaoDoCorpo,
   prepararEscrita,
   prepararLeitura,
   responderErroEventos,
@@ -54,8 +55,7 @@ export async function POST(request: Request) {
       await sincronizarVisibilidadeArquivo(item);
       return Response.json({ item }, { status: 201 });
     }
-    const item = await criarEvento(dadosDoCorpo(corpo));
-    await guardarArea(request, "eventos", item, corpo);
+    const item = await criarEvento(dadosDoCorpo(corpo), await areaDoPedido(corpo));
     await sincronizarArquivosDoEvento(item);
     return Response.json({ item }, { status: 201 });
   } catch (erro) {
@@ -80,8 +80,12 @@ export async function PUT(request: Request) {
       throw new ErroEventos("Eventos internos não podem ser duplicados.");
     }
     const anterior = await obterEvento(registroId ?? 0, true);
-    const item = await atualizarEvento(registroId, dadosDoCorpo(corpo));
-    await guardarArea(request, "eventos", item, corpo);
+    const item = await atualizarEvento(
+      registroId,
+      dadosDoCorpo(corpo),
+      edicaoDoCorpo(corpo),
+      await areaDoPedido(corpo),
+    );
     await sincronizarArquivosDoEvento(anterior, item);
     return Response.json({ item });
   } catch (erro) {

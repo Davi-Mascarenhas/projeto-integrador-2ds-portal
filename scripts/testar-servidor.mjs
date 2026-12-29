@@ -1310,6 +1310,31 @@ async function testarSistemaEventos(cookie) {
   }
 }
 
+// como na tela, a edição leva a versão atual do registro
+async function comVersaoAtual(cookie, caminho, body) {
+  const recurso = caminho.match(/^\/api\/(eventos|reunioes|interclasses)$/)?.[1];
+  if (!recurso || !body || Object.hasOwn(body, "versao")) return body;
+  const interclasse = recurso === "interclasses";
+  const jogo =
+    ["registrar_resultado", "atualizar_jogo"].includes(body.acao) || body.entidade === "partidas";
+  if (interclasse ? !jogo : body.acao || body.entidade) return body;
+  const ler = async (final) =>
+    (await fetch(`${endereco}${caminho}${final}todos=1`, { headers: { cookie } })).json();
+  let registro;
+  if (interclasse) {
+    // o pedido traz o número do jogo e nem sempre o do campeonato
+    const { itens } = await ler("?limite=100&");
+    for (const { id } of itens)
+      registro ??= (await ler(`/${id}?`)).partidas.find(
+        (item) => item.id === Number(body.partidaId ?? body.id),
+      );
+  } else {
+    const { item } = await ler(`/${body.id}?`);
+    registro = item?.item ?? item;
+  }
+  return registro ? { ...body, versao: registro.versao } : body;
+}
+
 // envia uma requisição autenticada e inclui o erro da api na falha do teste
 async function requisicaoDominio(cookie, caminho, method = "GET", body, statusEsperado = 200) {
   if (
@@ -1319,6 +1344,7 @@ async function requisicaoDominio(cookie, caminho, method = "GET", body, statusEs
     statusEsperado === 200
   )
     body = { senha: senhaTeste };
+  if (method === "PUT") body = await comVersaoAtual(cookie, caminho, body);
   const resposta = await fetch(`${endereco}${caminho}`, {
     method,
     headers: {

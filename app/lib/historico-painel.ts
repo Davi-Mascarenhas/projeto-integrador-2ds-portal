@@ -116,6 +116,7 @@ export async function prepararHistoricoAcao(request: Request): Promise<ContextoA
       destaque: dados.destaque,
       ativo: dados.ativo,
       status: corpo.status,
+      confirmarDiferente: corpo.confirmarDiferente === true,
       visivel: corpo.visivel,
     },
   };
@@ -200,7 +201,9 @@ function resumirAcao(contexto: ContextoAcao, nome: string, registro: Objeto) {
     gerar_chave: "Chave do campeonato gerada",
     registrar_resultado: "Resultado de partida registrado",
     atualizar_jogo: "Jogo do campeonato atualizado",
-    definir_campeao: "Campeão do campeonato definido",
+    definir_campeao: dados.confirmarDiferente
+      ? "Campeão diferente do vencedor da final definido"
+      : "Campeão do campeonato definido",
     gerar_presencas: "Lista de presença gerada para a reunião",
     publicacao_presencas: "Visibilidade da lista de presença atualizada",
     status_presencas: "Situações de presença atualizadas em lote",

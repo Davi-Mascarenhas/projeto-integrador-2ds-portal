@@ -1,5 +1,5 @@
 // usa a mesma escrita de turma nas buscas do site
-import { normalizarTurma } from "./normalizacao";
+import { normalizarTextoBusca, normalizarTurma } from "./normalizacao";
 import { normalizarBusca, type JogoPublico } from "./modelo-publico";
 
 // lista os esportes que podem ser escolhidos no painel
@@ -263,3 +263,48 @@ export function posicionarChave<T extends JogoPosicionado>(
     altura: Math.max(alturaJogo, ...Array.from(posicoes.values(), (ponto) => ponto.y + alturaJogo)),
   };
 }
+
+// motivos que dão a vitória mesmo a quem fez menos
+const decisoes =
+  /\b(desclassific\w+|eliminad\w+|eliminac\w+|desistenc\w+|desisti\w+|abandon\w+|irregular\w*|punic\w+|punid\w+|regulamento|recurso|agregado|ida e volta)\b/;
+// citar quem decidiu só vale com o motivo escrito depois
+const decisaoCitada =
+  /\bdecis(ao|oes) (d[aeo]s? )?(organiza\w+|comiss\w+|arbitr\w+|direcao|diretoria|gremio|gecep)\b( organiza\w+)?/;
+// motivos que decidem sem precisar de um jogo
+const criterios =
+  /\b(sorteio|sortead\w+|melhor campanha|confronto direto|saldo de (gols?|pontos?|sets?)|indice tecnico)\b/;
+const desempates =
+  /\b(desempat\w+|penalt\w+|penais|penalidades?|prorrogac\w+|tempo extra|(sets?|pontos?|gol) (extras?|de ouro)|tie ?break|morte subita)\b/;
+const negacoes = /\b(sem|nem|nenhuma?|nao (houve|teve|foi|por))( (a|o|as|os|por|nenhuma?))? \w+/g;
+const modalidadesPorTempo = /atletismo|corrida|natacao|revezamento/;
+const jogosDeTabuleiro = /xadrez|tabuleiro|gamao|domino|^ludo|(^|de)damas?/;
+
+// procura o motivo escrito sem depender de acento, maiúscula ou texto em volta
+export function tipoDaVitoria(forma: string) {
+  const texto = forma
+    .normalize("NFD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ")
+    .trim();
+  if (/^(bye|((avanco|avancou|vitoria|classificad[ao]) )?(por |pela )?folga)$/.test(texto))
+    return "folga";
+  const motivo = texto.replace(negacoes, " ");
+  const wo = /\b(w ?o|walk ?over)\b/;
+  if (/^(vitoria |venceu )?(por )?(w ?o|walk ?over)\b/.test(texto)) return "wo";
+  const citada = motivo.match(decisaoCitada);
+  const explicada = citada && motivo.slice(citada.index! + citada[0].length).trim();
+  if (decisoes.test(motivo) || explicada) return "decisao";
+  if (wo.test(motivo)) return "wo";
+  if (criterios.test(motivo)) return "criterio";
+  if (desempates.test(motivo)) return "desempate";
+  return citada ? "incompleta" : "placar";
+}
+
+// no atletismo o menor número pode vencer
+export const maiorPlacarVence = (modalidade: string) =>
+  !modalidadesPorTempo.test(normalizarTextoBusca(modalidade));
+
+// nas provas e nos jogos de tabuleiro pode não haver placar para informar
+export const placarObrigatorio = (modalidade: string) =>
+  maiorPlacarVence(modalidade) && !jogosDeTabuleiro.test(normalizarTextoBusca(modalidade));

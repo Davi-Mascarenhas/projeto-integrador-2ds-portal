@@ -13,7 +13,7 @@ import { getD1 } from "../../db";
 import { lerMembrosGecep, prepararMembrosGecep } from "./membros-gecep";
 import { combinarHorario, normalizarTextoBusca, normalizarTurma } from "./normalizacao";
 import { planejarChaveMataMata, quantidadeParesProximos, validarLigacaoPartida } from "./chave";
-import { anoEscolarTurma } from "./interclasse-utilitarios";
+import { anoEscolarTurma, placarObrigatorio, tipoDaVitoria } from "./interclasse-utilitarios";
 import type {
   AtualizacaoCampeonato,
   AtualizacaoCampeonatoAdministrativa,
@@ -49,6 +49,7 @@ import type {
 import {
   ErroEventos,
   booleano,
+  conferirResultado,
   idPositivo,
   limiteValido,
   objetoRecebido,
@@ -93,6 +94,161 @@ function visibilidadeAoSalvar(
 
 const dataDoArquivo = `arquivado_em = CASE WHEN ? THEN COALESCE(arquivado_em, CURRENT_TIMESTAMP)
   WHEN ? THEN NULL WHEN ja_publicado = 1 THEN COALESCE(arquivado_em, CURRENT_TIMESTAMP) ELSE arquivado_em END`;
+
+// ---------------------------------------------------------------------------
+// edições simultâneas
+
+export type Edicao = { versao?: unknown; original?: unknown };
+
+// uma versão diferente deixa a coluna nula e o banco desfaz o lote inteiro
+const versaoConferida = "versao = CASE WHEN versao = ? THEN versao + 1 END";
+
+const versaoMudou = (erro: unknown) =>
+  erro instanceof Error &&
+  /NOT NULL constraint failed: (partidas|eventos_internos|reunioes)\.versao\b/i.test(erro.message);
+
+const conflitoDeVersao = (
+  mensagem = "Este registro foi alterado em outra aba ou por outra pessoa. Nada foi salvo.",
+) => new ErroEventos(mensagem, 409, { conflito: true });
+
+// lê tudo de novo quando outra gravação termina no meio desta
+async function comVersaoAtual<T>(salvar: (inicio: Estados) => Promise<T>): Promise<T> {
+  const inicio: Estados = new Map();
+  for (let tentativa = 1; tentativa <= 4; tentativa += 1) {
+    try {
+      return await salvar(inicio);
+    } catch (erro) {
+      if (!versaoMudou(erro)) throw erro;
+    }
+  }
+  throw conflitoDeVersao();
+}
+
+// guarda o que estava arquivado quando o pedido começou
+type Estados = Map<string, unknown>;
+
+const campeonatoAberto = "(c.ativo = 1 AND c.arquivado_em IS NULL)";
+const consultasDoEstado = {
+  campeonato: `SELECT ${campeonatoAberto} AS estado FROM campeonatos c WHERE c.id = ?`,
+  // junta as fases e os jogos em uso para notar quando algum entra ou sai
+  chave: `SELECT ${campeonatoAberto} || ':' || COALESCE((SELECT group_concat(f.id) FROM fases_campeonato f
+      WHERE f.campeonato_id = c.id AND f.ativo = 1), '') || ':' || COALESCE((SELECT group_concat(p.id)
+      FROM partidas p WHERE p.campeonato_id = c.id AND p.ativo = 1), '') AS estado
+    FROM campeonatos c WHERE c.id = ?`,
+  fase: `SELECT f.ativo || ${campeonatoAberto} AS estado FROM fases_campeonato f
+    INNER JOIN campeonatos c ON c.id = f.campeonato_id WHERE f.id = ?`,
+  jogo: `SELECT p.ativo || f.ativo || ${campeonatoAberto} AS estado FROM partidas p
+    INNER JOIN fases_campeonato f ON f.id = p.fase_id
+    INNER JOIN campeonatos c ON c.id = p.campeonato_id WHERE p.id = ?`,
+  evento:
+    "SELECT (ativo = 1 AND arquivado_em IS NULL) AS estado FROM eventos_internos WHERE id = ?",
+  reuniao: "SELECT (ativo = 1 AND arquivado_em IS NULL) AS estado FROM reunioes WHERE id = ?",
+};
+
+// devolve o comando que desfaz o lote se o registro sumir ou for arquivado antes dele
+async function fixarEstado(alvo: keyof typeof consultasDoEstado, id: number, inicio: Estados) {
+  const d1 = getD1();
+  const consulta = consultasDoEstado[alvo];
+  const linha = await d1.prepare(consulta).bind(id).first<Linha>();
+  const estado = linha?.estado ?? null;
+  const chave = `${alvo}-${id}`;
+  if (!inicio.has(chave)) inicio.set(chave, estado);
+  else if (estado !== null && estado !== inicio.get(chave))
+    throw conflitoDeVersao(
+      alvo === "chave"
+        ? "Outra pessoa mudou esta chave durante o envio: algo foi arquivado, reaberto ou criado. Nada foi salvo."
+        : "Este registro foi arquivado ou reaberto por outra pessoa durante o envio. Nada foi salvo.",
+    );
+  // a versão nula não é aceita, então a linha só tenta entrar para interromper o lote
+  return d1
+    .prepare(
+      `INSERT INTO partidas (campeonato_id, fase_id, versao)
+    SELECT 0, 0, NULL WHERE (${consulta}) IS NOT ?`,
+    )
+    .bind(id, estado);
+}
+
+// confere também a fase e o jogo seguinte escolhidos
+async function fixarDestinos(dados: ReturnType<typeof validarPartida>, inicio: Estados) {
+  const fase = await fixarEstado("fase", dados.faseId, inicio);
+  return dados.proximaPartidaId
+    ? [fase, await fixarEstado("jogo", dados.proximaPartidaId, inicio)]
+    : [fase];
+}
+
+const camposDoResultado = ["situacao", "placarA", "placarB", "vencedorId", "formaVitoria"];
+// o avanço de turma e a publicação da chave mudam estes campos sozinhos
+const camposAutomaticos = ["participanteAId", "participanteBId", "publicado"];
+const camposDeControle = new Set([
+  "id",
+  "versao",
+  "jaPublicado",
+  "arquivadoEm",
+  "criadoEm",
+  "atualizadoEm",
+  "horario",
+  "quantidadeParticipantes",
+  "campeonatoId",
+  "campeonatoSlug",
+  "campeonatoNome",
+  "faseNome",
+  "participanteANome",
+  "participanteBNome",
+  "vencedorNome",
+]);
+
+// deixa nulos, números e listas no formato usado pelos formulários
+function comparavel(valor: unknown): string {
+  if (Array.isArray(valor)) return JSON.stringify(valor.map(comparavel));
+  if (valor && typeof valor === "object") {
+    const item = valor as Record<string, unknown>;
+    return item.membroId === undefined
+      ? string(item.arquivoUrl || item.linkExterno || item.url)
+      : [item.membroId, item.cargoChave, item.vaga].map(string).join("|");
+  }
+  return string(valor).trim();
+}
+
+// recusa uma edição antiga só quando ela disputa os mesmos dados
+function conferirEdicao(
+  existente: PartidaAdministrativa | EventoInternoAdministrativo | ReuniaoAdministrativa,
+  recebido: Record<string, unknown>,
+  edicao?: Edicao,
+) {
+  if (!edicao) return recebido;
+  if (edicao.versao === undefined || edicao.versao === null)
+    throw conflitoDeVersao(
+      "Esta página foi aberta antes de uma atualização do portal. Copie o que digitou, recarregue a página e tente de novo.",
+    );
+  if (Number(edicao.versao) === existente.versao) return recebido;
+  if (!edicao.original || typeof edicao.original !== "object") throw conflitoDeVersao();
+  const atual = existente as unknown as Record<string, unknown>;
+  const original = edicao.original as Record<string, unknown>;
+  const mudou = (campo: string) => comparavel(atual[campo]) !== comparavel(original[campo]);
+  const editou = (campo: string) =>
+    Object.hasOwn(recebido, campo) && comparavel(recebido[campo]) !== comparavel(original[campo]);
+  const partida = Object.hasOwn(atual, "participanteAId");
+  const aceito = { ...recebido };
+  for (const campo of Object.keys(recebido)) {
+    if (
+      !Object.hasOwn(atual, campo) ||
+      (camposDeControle.has(campo) && !(partida && campo === "horario")) ||
+      !mudou(campo) ||
+      comparavel(atual[campo]) === comparavel(recebido[campo])
+    )
+      continue;
+    if (!partida || !camposAutomaticos.includes(campo) || editou(campo)) throw conflitoDeVersao();
+    delete aceito[campo];
+  }
+  // um resultado digitado para outro confronto não vale para as turmas atuais
+  if (
+    partida &&
+    (mudou("participanteAId") || mudou("participanteBId")) &&
+    camposDoResultado.some(editou)
+  )
+    throw conflitoDeVersao();
+  return aceito;
+}
 
 // ---------------------------------------------------------------------------
 // eventos internos
@@ -169,14 +325,18 @@ export async function obterEvento(identificador: string | number, todos = false)
   return formatarEvento(linha, documentos, todos);
 }
 
-export async function criarEvento(valor: unknown) {
+// a rota decide a área pelo cargo de quem salva
+type EscolherArea = (anterior?: string) => string;
+const manterArea: EscolherArea = (anterior = "geral") => anterior;
+
+export async function criarEvento(valor: unknown, escolherArea = manterArea) {
   const dados = validarEventoInterno(valor);
   if (!dados.slug) throw new ErroEventos("Não foi possível criar o endereço do evento.");
   const d1 = getD1();
   try {
     const [insercao] = await d1.batch([
-      d1.prepare(`${sqlInserirEvento} RETURNING id`).bind(...valoresEvento(dados)),
-      ...comandosLinksEvento(dados.slug, dados.documentos, dados.imagens, dados.publicado),
+      d1.prepare(`${sqlInserirEvento} RETURNING id`).bind(...valoresEvento(dados), escolherArea()),
+      ...comandosLinksEvento("slug", dados.slug, dados),
     ]);
     return obterEvento(Number(insercao.results[0].id), true);
   } catch (erro) {
@@ -184,23 +344,44 @@ export async function criarEvento(valor: unknown) {
   }
 }
 
-export async function atualizarEvento(idRecebido: unknown, valor: unknown) {
+export const atualizarEvento = (
+  idRecebido: unknown,
+  valor: unknown,
+  edicao?: Edicao,
+  escolherArea = manterArea,
+) => comVersaoAtual((inicio) => salvarEvento(idRecebido, valor, edicao, escolherArea, inicio));
+
+async function salvarEvento(
+  idRecebido: unknown,
+  valor: unknown,
+  edicao: Edicao | undefined,
+  escolherArea: EscolherArea,
+  inicio: Estados,
+) {
   const id = idPositivo(idRecebido, "evento");
+  const conferencia = await fixarEstado("evento", id, inicio);
   const existente = (await obterEvento(id, true)) as EventoInternoAdministrativo;
-  const recebido = valor as Record<string, unknown>;
+  const area = escolherArea(existente.areaResponsavel);
+  const recebido = conferirEdicao(existente, valor as Record<string, unknown>, edicao);
   const estado = visibilidadeAoSalvar(existente, recebido);
   const dados = validarEventoInterno({ ...existente, ...recebido, ...estado }, existente.slug);
   try {
     const d1 = getD1();
     const comandos: D1PreparedStatement[] = [
+      conferencia,
       d1
         .prepare(`${sqlAtualizarEvento}, ${dataDoArquivo} WHERE id = ?`)
-        .bind(...valoresEvento(dados), binario(estado.arquivar), binario(dados.publicado), id),
+        .bind(
+          ...valoresEvento(dados),
+          area,
+          existente.versao,
+          binario(estado.arquivar),
+          binario(dados.publicado),
+          id,
+        ),
     ];
     if (Object.hasOwn(recebido, "documentos") || Object.hasOwn(recebido, "imagens")) {
-      comandos.push(
-        ...comandosLinksEvento(dados.slug, dados.documentos, dados.imagens, dados.publicado),
-      );
+      comandos.push(...comandosLinksEvento("id", id, dados));
     } else if (!existente.publicado && dados.publicado) {
       comandos.push(
         d1
@@ -215,7 +396,8 @@ export async function atualizarEvento(idRecebido: unknown, valor: unknown) {
   } catch (erro) {
     converterErroUnico(erro, "Já existe um evento com esse endereço.");
   }
-  return obterEvento(id, true);
+  // informa a versão desta gravação mesmo que outra já tenha chegado depois
+  return { ...(await obterEvento(id, true)), versao: existente.versao + 1 };
 }
 
 export async function arquivarEvento(idRecebido: unknown) {
@@ -224,7 +406,7 @@ export async function arquivarEvento(idRecebido: unknown) {
   // retira o evento e seus anexos do acesso público sem apagar o histórico
   await getD1()
     .prepare(
-      `UPDATE eventos_internos SET publicado = 0, ativo = 0,
+      `UPDATE eventos_internos SET publicado = 0, ativo = 0, versao = versao + 1,
     arquivado_em = CURRENT_TIMESTAMP, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?`,
     )
     .bind(id)
@@ -255,7 +437,16 @@ export async function criarDocumentoEvento(eventoIdRecebido: unknown, valor: unk
     .bind(eventoId, ...valoresDocumento(dados))
     .first<Linha>();
   if (!linha) throw new ErroEventos("Não foi possível criar o documento.", 500);
+  await avancarVersaoDoEvento(eventoId);
   return formatarDocumento(linha, true);
+}
+
+// os anexos fazem parte do formulário do evento
+async function avancarVersaoDoEvento(eventoId: number) {
+  await getD1()
+    .prepare("UPDATE eventos_internos SET versao = versao + 1 WHERE id = ?")
+    .bind(eventoId)
+    .run();
 }
 
 export async function atualizarDocumentoEvento(idRecebido: unknown, valor: unknown) {
@@ -270,6 +461,7 @@ export async function atualizarDocumentoEvento(idRecebido: unknown, valor: unkno
     .prepare(`${sqlAtualizarDocumento("documentos_eventos")} WHERE id = ?`)
     .bind(...valoresDocumento(dados), id)
     .run();
+  await avancarVersaoDoEvento(numero(existente.evento_id));
   const linha = await getD1()
     .prepare("SELECT * FROM documentos_eventos WHERE id = ?")
     .bind(id)
@@ -279,13 +471,14 @@ export async function atualizarDocumentoEvento(idRecebido: unknown, valor: unkno
 
 export async function arquivarDocumentoEvento(idRecebido: unknown) {
   const id = idPositivo(idRecebido, "documento");
-  await exigirExistente("documentos_eventos", id, "Documento não encontrado.");
-  await getD1()
+  const linha = await getD1()
     .prepare(
-      "UPDATE documentos_eventos SET ativo = 0, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?",
+      "UPDATE documentos_eventos SET ativo = 0, atualizado_em = CURRENT_TIMESTAMP WHERE id = ? RETURNING evento_id",
     )
     .bind(id)
-    .run();
+    .first<Linha>();
+  if (!linha) throw new ErroEventos("Documento não encontrado.", 404);
+  await avancarVersaoDoEvento(numero(linha.evento_id));
   return { arquivado: true, id };
 }
 
@@ -317,11 +510,11 @@ export async function obterDocumentoParaSincronizacao(
 }
 
 // conserva os anexos que continuam no evento e arquiva só os que saíram
+// na criação o número do evento só existe depois do início do lote
 function comandosLinksEvento(
-  slug: string,
-  documentos: string[],
-  imagens: string[],
-  publicado: boolean,
+  coluna: "id" | "slug",
+  valor: number | string,
+  { documentos, imagens, publicado }: ReturnType<typeof validarEventoInterno>,
 ) {
   const d1 = getD1();
   const comandos: D1PreparedStatement[] = [];
@@ -338,7 +531,7 @@ function comandosLinksEvento(
     const origem = `WITH lista AS (
       SELECT json_extract(value, '$.url') AS url, json_extract(value, '$.titulo') AS titulo, CAST(key AS INTEGER) AS ordem
       FROM json_each(?)
-    ), evento AS (SELECT id FROM eventos_internos WHERE slug = ?)`;
+    ), evento AS (SELECT id FROM eventos_internos WHERE ${coluna} = ?)`;
     const endereco = "COALESCE(NULLIF(d.arquivo_url, ''), d.link_externo)";
     const ordemNaLista = `(SELECT lista.ordem FROM lista WHERE lista.url = ${endereco})`;
     comandos.push(
@@ -347,14 +540,14 @@ function comandosLinksEvento(
           `${origem} DELETE FROM documentos_eventos AS d WHERE evento_id = (SELECT id FROM evento)
         AND tipo = ? AND ativo = 1 AND ja_publicado = 0 AND ${ordemNaLista} IS NULL`,
         )
-        .bind(lista, slug, tipo),
+        .bind(lista, valor, tipo),
       d1
         .prepare(
           `${origem} UPDATE documentos_eventos AS d SET ativo = ${ordemNaLista} IS NOT NULL,
         publicado = ? AND ${ordemNaLista} IS NOT NULL, ordem = COALESCE(${ordemNaLista}, ordem),
         atualizado_em = CURRENT_TIMESTAMP WHERE evento_id = (SELECT id FROM evento) AND tipo = ? AND ativo = 1`,
         )
-        .bind(lista, slug, binario(publicado), tipo),
+        .bind(lista, valor, binario(publicado), tipo),
       d1
         .prepare(
           `${origem} INSERT INTO documentos_eventos (evento_id, tipo, titulo, arquivo_url, ordem, publicado, ativo)
@@ -362,7 +555,7 @@ function comandosLinksEvento(
         WHERE NOT EXISTS (SELECT 1 FROM documentos_eventos d
         WHERE d.evento_id = evento.id AND d.tipo = ? AND d.ativo = 1 AND ${endereco} = lista.url)`,
         )
-        .bind(lista, slug, tipo, binario(publicado), tipo),
+        .bind(lista, valor, tipo, binario(publicado), tipo),
     );
   }
   return comandos;
@@ -717,6 +910,7 @@ function formatarEvento(
   if (!todos) return publico;
   return {
     ...publico,
+    versao: numero(linha.versao),
     areaResponsavel: string(linha.area_responsavel) || "geral",
     observacoesInternas: string(linha.observacoes_internas),
     jaPublicado: bool(linha.ja_publicado) || bool(linha.publicado),
@@ -851,13 +1045,14 @@ const sqlInserirEvento = `INSERT INTO eventos_internos (
   slug, titulo, subtitulo, descricao_curta, descricao, categoria, imagem_capa_url,
   data_inicial, data_final, horario_inicial, horario_final, local, turno, publico_destinado,
   organizacao, programacao, orientacoes, link_externo, observacoes_publicas, observacoes_internas,
-  situacao, publicado, ativo, dia_todo
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  situacao, publicado, ativo, dia_todo, area_responsavel
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 const sqlAtualizarEvento = `UPDATE eventos_internos SET
   slug = ?, titulo = ?, subtitulo = ?, descricao_curta = ?, descricao = ?, categoria = ?, imagem_capa_url = ?,
   data_inicial = ?, data_final = ?, horario_inicial = ?, horario_final = ?, local = ?, turno = ?, publico_destinado = ?,
   organizacao = ?, programacao = ?, orientacoes = ?, link_externo = ?, observacoes_publicas = ?, observacoes_internas = ?,
-  situacao = ?, publicado = ?, ativo = ?, dia_todo = ?, atualizado_em = CURRENT_TIMESTAMP`;
+  situacao = ?, publicado = ?, ativo = ?, dia_todo = ?, area_responsavel = ?,
+  atualizado_em = CURRENT_TIMESTAMP, ${versaoConferida}`;
 
 function valoresEvento(dados: ReturnType<typeof validarEventoInterno>) {
   return [
@@ -1159,9 +1354,10 @@ async function arquivarRegistro(
   tabela: "eventos_internos" | "campeonatos" | "reunioes",
   id: number,
 ) {
+  const versao = tabela === "campeonatos" ? "" : "versao = versao + 1,";
   await getD1()
     .prepare(
-      `UPDATE ${tabela} SET ativo = 0, publicado = 0, arquivado_em = CURRENT_TIMESTAMP, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?`,
+      `UPDATE ${tabela} SET ${versao} ativo = 0, publicado = 0, arquivado_em = CURRENT_TIMESTAMP, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?`,
     )
     .bind(id)
     .run();
@@ -1188,7 +1384,16 @@ export async function excluirRascunhoComplemento(tabela: TabelaComplemento, idRe
             )
             .bind(id),
         ]
-      : [];
+      : tabela === "documentos_eventos"
+        ? [
+            d1
+              .prepare(
+                `UPDATE eventos_internos SET versao = versao + 1
+            WHERE id = (SELECT evento_id FROM documentos_eventos WHERE ${rascunho})`,
+              )
+              .bind(id),
+          ]
+        : [];
   const resultados = await d1.batch([
     ...comandos,
     d1.prepare(`DELETE FROM ${tabela} WHERE ${rascunho} RETURNING id`).bind(id),
@@ -1227,7 +1432,8 @@ async function exigirRascunhoExcluivel(
 }
 
 function converterErroUnico(erro: unknown, mensagem: string): never {
-  if (erro instanceof Error && /unique constraint|constraint failed/i.test(erro.message))
+  if (versaoMudou(erro)) throw erro;
+  if (erro instanceof Error && /unique constraint/i.test(erro.message))
     throw new ErroEventos(mensagem, 409);
   throw erro;
 }
@@ -1467,12 +1673,17 @@ export async function adicionarTurmasCampeonato(idRecebido: unknown, valores: un
 }
 
 // troca as turmas de uma vez e preserva os resultados já registrados
-export async function trocarTurmasChave(
+export const trocarTurmasChave = (id: unknown, origem: unknown, destino: unknown) =>
+  comVersaoAtual((inicio) => salvarTrocaDeTurmas(id, origem, destino, inicio));
+
+async function salvarTrocaDeTurmas(
   idRecebido: unknown,
   origemRecebida: unknown,
   destinoRecebido: unknown,
+  inicio: Estados,
 ) {
   const campeonatoId = idPositivo(idRecebido, "campeonato");
+  const conferencia = await fixarEstado("chave", campeonatoId, inicio);
   const detalhe = await obterCampeonato(campeonatoId, true);
   if (detalhe.item.formato !== "mata_mata")
     throw new ErroEventos("Use o editor de jogos para ajustar uma chave personalizada.");
@@ -1530,7 +1741,16 @@ export async function trocarTurmasChave(
     );
   }
   const d1 = getD1();
-  const comandos: D1PreparedStatement[] = [];
+  const comandos = [conferencia];
+  // o mesmo jogo pode mudar mais de uma vez dentro do lote
+  const versoes = new Map(
+    (detalhe.partidas as PartidaAdministrativa[]).map((jogo) => [jogo.id, jogo.versao]),
+  );
+  const usarVersao = (id: number) => {
+    const versao = versoes.get(id) ?? 0;
+    versoes.set(id, versao + 1);
+    return versao;
+  };
   for (const jogo of new Set([origem.jogo, destino.jogo])) {
     if (!jogo.participanteAId && !jogo.participanteBId)
       throw new ErroEventos(
@@ -1544,7 +1764,7 @@ export async function trocarTurmasChave(
         .prepare(
           `UPDATE partidas SET participante_a_id = ?, participante_a_nome = ?,
       participante_b_id = ?, participante_b_nome = ?, vencedor_id = ?, vencedor_nome = ?,
-      forma_vitoria = ?, situacao = ?, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?`,
+      forma_vitoria = ?, situacao = ?, atualizado_em = CURRENT_TIMESTAMP, ${versaoConferida} WHERE id = ?`,
         )
         .bind(
           jogo.participanteAId,
@@ -1555,17 +1775,24 @@ export async function trocarTurmasChave(
           vencedorNome,
           folga ? "bye" : "",
           folga ? "encerrada" : jogo.data ? "agendada" : "data_a_definir",
+          usarVersao(jogo.id),
           jogo.id,
         ),
     );
-    if (jogo.proximaPartidaId && jogo.proximaPosicao) {
+    if (jogo.proximaPartidaId && jogo.proximaPosicao && versoes.has(jogo.proximaPartidaId)) {
       const coluna = jogo.proximaPosicao === "a" ? "a" : "b";
       comandos.push(
         d1
           .prepare(
-            `UPDATE partidas SET participante_${coluna}_id = ?, participante_${coluna}_nome = ?, atualizado_em = CURRENT_TIMESTAMP WHERE id = ? AND campeonato_id = ?`,
+            `UPDATE partidas SET participante_${coluna}_id = ?, participante_${coluna}_nome = ?, atualizado_em = CURRENT_TIMESTAMP, ${versaoConferida} WHERE id = ? AND campeonato_id = ?`,
           )
-          .bind(vencedorId, vencedorNome, jogo.proximaPartidaId, campeonatoId),
+          .bind(
+            vencedorId,
+            vencedorNome,
+            usarVersao(jogo.proximaPartidaId),
+            jogo.proximaPartidaId,
+            campeonatoId,
+          ),
       );
     }
   }
@@ -1573,8 +1800,12 @@ export async function trocarTurmasChave(
   return obterCampeonato(campeonatoId, true);
 }
 
-export async function atualizarCampeonato(idRecebido: unknown, valor: unknown) {
+export const atualizarCampeonato = (idRecebido: unknown, valor: unknown) =>
+  comVersaoAtual((inicio) => salvarCampeonato(idRecebido, valor, inicio));
+
+async function salvarCampeonato(idRecebido: unknown, valor: unknown, inicio: Estados) {
   const id = idPositivo(idRecebido, "campeonato");
+  const conferencia = await fixarEstado("campeonato", id, inicio);
   const existente = (await obterCampeonato(id, true)).item as CampeonatoAdministrativo;
   const recebido = valor as Record<string, unknown>;
   const estado = visibilidadeAoSalvar(existente, recebido);
@@ -1582,6 +1813,7 @@ export async function atualizarCampeonato(idRecebido: unknown, valor: unknown) {
   try {
     const d1 = getD1();
     const comandos = [
+      conferencia,
       d1
         .prepare(`${sqlAtualizarCampeonato}, ${dataDoArquivo} WHERE id = ?`)
         .bind(...valoresCampeonato(dados), binario(estado.arquivar), binario(dados.publicado), id),
@@ -1596,7 +1828,7 @@ export async function atualizarCampeonato(idRecebido: unknown, valor: unknown) {
           .bind(id),
         d1
           .prepare(
-            "UPDATE partidas SET publicado = 1, atualizado_em = CURRENT_TIMESTAMP WHERE campeonato_id = ? AND ativo = 1",
+            "UPDATE partidas SET publicado = 1, versao = versao + 1, atualizado_em = CURRENT_TIMESTAMP WHERE campeonato_id = ? AND ativo = 1",
           )
           .bind(id),
       );
@@ -1688,7 +1920,7 @@ export async function atualizarParticipanteCampeonato(idRecebido: unknown, valor
         participante_a_nome = CASE WHEN participante_a_id = ? THEN ? ELSE participante_a_nome END,
         participante_b_nome = CASE WHEN participante_b_id = ? THEN ? ELSE participante_b_nome END,
         vencedor_nome = CASE WHEN vencedor_id = ? THEN ? ELSE vencedor_nome END,
-        atualizado_em = CURRENT_TIMESTAMP
+        versao = versao + 1, atualizado_em = CURRENT_TIMESTAMP
         WHERE ativo = 1 AND (participante_a_id = ? OR participante_b_id = ? OR vencedor_id = ?)`,
         )
         .bind(id, nomeAtual, id, nomeAtual, id, nomeAtual, id, id, id),
@@ -1780,7 +2012,7 @@ export async function arquivarFaseCampeonato(idRecebido: unknown) {
       .bind(id),
     getD1()
       .prepare(
-        "UPDATE partidas SET ativo = 0, arquivado_em = CURRENT_TIMESTAMP, atualizado_em = CURRENT_TIMESTAMP WHERE fase_id = ?",
+        "UPDATE partidas SET ativo = 0, versao = versao + 1, arquivado_em = CURRENT_TIMESTAMP, atualizado_em = CURRENT_TIMESTAMP WHERE fase_id = ?",
       )
       .bind(id),
   ]);
@@ -1868,16 +2100,25 @@ export async function obterPartida(
   };
 }
 
-export async function criarPartidaCampeonato(campeonatoIdRecebido: unknown, valor: unknown) {
+export const criarPartidaCampeonato = (campeonatoId: unknown, valor: unknown) =>
+  comVersaoAtual((inicio) => inserirPartida(campeonatoId, valor, inicio));
+
+async function inserirPartida(campeonatoIdRecebido: unknown, valor: unknown, inicio: Estados) {
   const campeonatoId = idPositivo(campeonatoIdRecebido, "campeonato");
   const dados = validarPartida(valor);
+  conferirResultado({ ...dados, modalidade: await modalidadeDoCampeonato(campeonatoId) });
+  const conferencias = await fixarDestinos(dados, inicio);
   await validarReferenciasPartida(campeonatoId, 0, dados);
+  const valores = await valoresPartida(campeonatoId, dados);
   let linha: Linha | null = null;
   try {
-    linha = await getD1()
-      .prepare(`${sqlInserirPartida} RETURNING *`)
-      .bind(campeonatoId, ...(await valoresPartida(campeonatoId, dados)))
-      .first<Linha>();
+    const resultados = await getD1().batch([
+      ...conferencias,
+      getD1()
+        .prepare(`${sqlInserirPartida} RETURNING id`)
+        .bind(campeonatoId, ...valores),
+    ]);
+    linha = (resultados.at(-1)?.results[0] as Linha) ?? null;
   } catch (erro) {
     converterErroUnico(erro, "Já existe uma partida nessa ordem da fase.");
   }
@@ -1885,18 +2126,30 @@ export async function criarPartidaCampeonato(campeonatoIdRecebido: unknown, valo
   return obterPartida(campeonatoId, numero(linha.id), true);
 }
 
-export async function atualizarPartidaCampeonato(
-  idRecebido: unknown,
+export const atualizarPartidaCampeonato = (
+  id: unknown,
   valor: unknown,
   confirmarImpacto = false,
   motivo = "",
+  edicao?: Edicao,
+) => comVersaoAtual((inicio) => salvarPartida(id, valor, confirmarImpacto, motivo, edicao, inicio));
+
+async function salvarPartida(
+  idRecebido: unknown,
+  valor: unknown,
+  confirmarImpacto: boolean,
+  motivo: string,
+  edicao: Edicao | undefined,
+  inicio: Estados,
 ) {
   const id = idPositivo(idRecebido, "partida");
   const d1 = getD1();
+  const doJogo = await fixarEstado("jogo", id, inicio);
   const linha = await d1.prepare("SELECT * FROM partidas WHERE id = ?").bind(id).first<Linha>();
   if (!linha) throw new ErroEventos("Partida não encontrada.", 404);
   const campeonatoId = numero(linha.campeonato_id);
-  const { recebido, dados } = validarAlteracaoPartida(linha, valor);
+  const { recebido, dados } = await validarAlteracaoPartida(linha, valor, edicao);
+  const conferencias = [doJogo, ...(await fixarDestinos(dados, inicio))];
   await validarReferenciasPartida(campeonatoId, id, dados);
   const vinculoMudou =
     dados.proximaPartidaId !== nuloNumero(linha.proxima_partida_id) ||
@@ -1908,6 +2161,7 @@ export async function atualizarPartidaCampeonato(
         dados,
         confirmarImpacto,
         textoFiltro(motivo || string(recebido.motivo), 1000),
+        conferencias,
       )
     ).item;
   }
@@ -1915,17 +2169,19 @@ export async function atualizarPartidaCampeonato(
   if (resultadoMudou) {
     // toda alteração de resultado passa pelo histórico e pela análise de impacto
     return (
-      await registrarResultadoPartida(
+      await salvarResultado(
         id,
         recebido,
         confirmarImpacto,
         motivo || string(recebido.motivo),
+        edicao,
+        inicio,
       )
     ).item;
   }
   const agendaMudou = agendaDivergiu(linha, dados);
   const valores = await valoresPartida(campeonatoId, dados);
-  const comandos: D1PreparedStatement[] = [];
+  const comandos = conferencias;
   if (agendaMudou) {
     comandos.push(
       d1
@@ -1942,7 +2198,9 @@ export async function atualizarPartidaCampeonato(
         ),
     );
   }
-  comandos.push(d1.prepare(`${sqlAtualizarPartida} WHERE id = ?`).bind(...valores, id));
+  comandos.push(
+    d1.prepare(`${sqlAtualizarPartida} WHERE id = ?`).bind(...valores, numero(linha.versao), id),
+  );
   try {
     await d1.batch(comandos);
   } catch (erro) {
@@ -1956,6 +2214,7 @@ async function atualizarVinculoPartidaComResultado(
   dados: ReturnType<typeof validarPartida>,
   confirmarImpacto: boolean,
   motivo: string,
+  conferencias: D1PreparedStatement[],
 ) {
   const d1 = getD1();
   const partidaId = numero(linha.id);
@@ -2050,6 +2309,7 @@ async function atualizarVinculoPartidaComResultado(
   const valores = await valoresPartida(campeonatoId, dados);
   const motivoHistorico = motivo || "Alteração confirmada do vínculo de avanço";
   const comandos: D1PreparedStatement[] = [
+    ...conferencias,
     d1
       .prepare(
         `INSERT INTO historico_resultados_partida
@@ -2063,7 +2323,9 @@ async function atualizarVinculoPartidaComResultado(
         JSON.stringify(impacto.partidasAfetadas),
         motivoHistorico,
       ),
-    d1.prepare(`${sqlAtualizarPartida} WHERE id = ?`).bind(...valores, partidaId),
+    d1
+      .prepare(`${sqlAtualizarPartida} WHERE id = ?`)
+      .bind(...valores, numero(linha.versao), partidaId),
   ];
   const visitados = new Set<number>();
   const reservados = new Set(estados.keys());
@@ -2105,7 +2367,7 @@ async function atualizarVinculoPartidaComResultado(
       vencedor_nome = CASE WHEN ? THEN '' ELSE vencedor_nome END,
       forma_vitoria = CASE WHEN ? THEN '' ELSE forma_vitoria END,
       situacao = CASE WHEN ? THEN CASE WHEN data = '' THEN 'data_a_definir' ELSE 'agendada' END ELSE situacao END,
-      atualizado_em = CURRENT_TIMESTAMP WHERE id = ?`,
+      atualizado_em = CURRENT_TIMESTAMP, ${versaoConferida} WHERE id = ?`,
         )
         .bind(
           estado.participanteAId,
@@ -2118,6 +2380,7 @@ async function atualizarVinculoPartidaComResultado(
           binario(invalidaResultado),
           binario(invalidaResultado),
           binario(invalidaResultado),
+          numero(estado.linha.versao),
           estado.linha.id,
         ),
     );
@@ -2149,7 +2412,7 @@ export async function arquivarPartidaCampeonato(idRecebido: unknown) {
     throw new ErroEventos("Remova primeiro os vínculos de avanço para esta partida.", 409);
   await getD1()
     .prepare(
-      "UPDATE partidas SET ativo = 0, arquivado_em = CURRENT_TIMESTAMP, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?",
+      "UPDATE partidas SET ativo = 0, versao = versao + 1, arquivado_em = CURRENT_TIMESTAMP, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?",
     )
     .bind(id)
     .run();
@@ -2157,8 +2420,12 @@ export async function arquivarPartidaCampeonato(idRecebido: unknown) {
 }
 
 // salva a chave sorteada e mantém a estrutura antiga no histórico
-export async function gerarChaveCampeonato(campeonatoIdRecebido: unknown, confirmar = false) {
+export const gerarChaveCampeonato = (campeonatoId: unknown, confirmar = false) =>
+  comVersaoAtual((inicio) => salvarChave(campeonatoId, confirmar, inicio));
+
+async function salvarChave(campeonatoIdRecebido: unknown, confirmar: boolean, inicio: Estados) {
   const campeonatoId = idPositivo(campeonatoIdRecebido, "campeonato");
+  const conferencia = await fixarEstado("chave", campeonatoId, inicio);
   const campeonato = (await obterCampeonato(campeonatoId, true)).item as CampeonatoAdministrativo;
   if (campeonato.formato !== "mata_mata")
     throw new ErroEventos("A geração automática está disponível para o formato mata-mata.");
@@ -2196,12 +2463,12 @@ export async function gerarChaveCampeonato(campeonatoIdRecebido: unknown, confir
     });
   }
 
-  const comandos: D1PreparedStatement[] = [];
+  const comandos = [conferencia];
   if (numero(existentes?.fases) || numero(existentes?.partidas)) {
     comandos.push(
       d1
         .prepare(
-          "UPDATE partidas SET ativo = 0, arquivado_em = CURRENT_TIMESTAMP, atualizado_em = CURRENT_TIMESTAMP WHERE campeonato_id = ? AND ativo = 1",
+          "UPDATE partidas SET ativo = 0, versao = versao + 1, arquivado_em = CURRENT_TIMESTAMP, atualizado_em = CURRENT_TIMESTAMP WHERE campeonato_id = ? AND ativo = 1",
         )
         .bind(campeonatoId),
       d1
@@ -2272,7 +2539,7 @@ export async function gerarChaveCampeonato(campeonatoIdRecebido: unknown, confir
             `UPDATE partidas SET
         proxima_partida_id = (SELECT p2.id FROM partidas p2 INNER JOIN fases_campeonato f2 ON f2.id = p2.fase_id
           WHERE p2.campeonato_id = ? AND f2.ordem = ? AND p2.ordem = ? AND p2.ativo = 1),
-        proxima_posicao = ?, atualizado_em = CURRENT_TIMESTAMP
+        proxima_posicao = ?, versao = versao + 1, atualizado_em = CURRENT_TIMESTAMP
         WHERE campeonato_id = ? AND fase_id = (
           SELECT id FROM fases_campeonato WHERE campeonato_id = ? AND ordem = ? AND ativo = 1
         ) AND ordem = ? AND ativo = 1`,
@@ -2296,7 +2563,8 @@ export async function gerarChaveCampeonato(campeonatoIdRecebido: unknown, confir
         comandos.push(
           d1
             .prepare(
-              `UPDATE partidas SET ${colunaId} = ?, ${colunaNome} = ?, atualizado_em = CURRENT_TIMESTAMP
+              `UPDATE partidas SET ${colunaId} = ?, ${colunaNome} = ?, versao = versao + 1,
+          atualizado_em = CURRENT_TIMESTAMP
           WHERE campeonato_id = ? AND fase_id = (
             SELECT id FROM fases_campeonato WHERE campeonato_id = ? AND ordem = ? AND ativo = 1
           ) AND ordem = ? AND ativo = 1`,
@@ -2326,19 +2594,34 @@ export async function gerarChaveCampeonato(campeonatoIdRecebido: unknown, confir
 }
 
 // atualiza os dados públicos sem mudar o caminho da chave
-export async function atualizarJogoPublicado(
-  campeonatoIdRecebido: unknown,
-  partidaIdRecebido: unknown,
+export const atualizarJogoPublicado = (
+  campeonatoId: unknown,
+  partidaId: unknown,
   valor: unknown,
   confirmarImpacto = false,
   motivo = "",
+  edicao?: Edicao,
+) =>
+  comVersaoAtual((inicio) =>
+    salvarJogoPublicado(campeonatoId, partidaId, valor, confirmarImpacto, motivo, edicao, inicio),
+  );
+
+async function salvarJogoPublicado(
+  campeonatoIdRecebido: unknown,
+  partidaIdRecebido: unknown,
+  valor: unknown,
+  confirmarImpacto: boolean,
+  motivo: string,
+  edicao: Edicao | undefined,
+  inicio: Estados,
 ) {
   // exige um campeonato publicado e um jogo da mesma edição
   const campeonatoId = idPositivo(campeonatoIdRecebido, "campeonato");
   const partidaId = idPositivo(partidaIdRecebido, "partida");
+  await fixarEstado("jogo", partidaId, inicio);
   const linha = await getD1()
     .prepare(
-      `SELECT p.* FROM partidas p
+      `SELECT p.*, c.modalidade FROM partidas p
     INNER JOIN campeonatos c ON c.id = p.campeonato_id
     WHERE p.id = ? AND c.id = ? AND p.ativo = 1
       AND c.ativo = 1 AND c.arquivado_em IS NULL AND c.publicado = 1`,
@@ -2366,17 +2649,34 @@ export async function atualizarJogoPublicado(
     if (Object.hasOwn(recebido, campo)) dados[campo] = recebido[campo];
   }
 
+  // publicar faz parte desta ação e não conta como uma edição da tela
+  const edicaoAberta = edicao && {
+    ...edicao,
+    original: edicao.original && {
+      ...objetoRecebido(edicao.original),
+      publicado: bool(linha.publicado),
+      placarPublicado: bool(linha.placar_publicado),
+    },
+  };
+
   // só encerra um jogo real quando as duas turmas estão definidas
   if (string(linha.forma_vitoria) !== "bye") {
-    const alteracao = validarAlteracaoPartida(linha, dados).dados;
+    const { dados: alteracao, resultadoMudou } = await validarAlteracaoPartida(
+      linha,
+      dados,
+      edicaoAberta,
+    );
     if (
+      resultadoMudou &&
       ["encerrada", "wo"].includes(alteracao.situacao) &&
       (!alteracao.participanteAId || !alteracao.participanteBId)
     ) {
       throw new ErroEventos("Aguarde a definição das duas turmas antes de encerrar o jogo.");
     }
     if (
+      resultadoMudou &&
       alteracao.situacao === "encerrada" &&
+      placarObrigatorio(string(linha.modalidade)) &&
       (alteracao.placarA === null || alteracao.placarB === null)
     ) {
       throw new ErroEventos("Informe os dois placares ou escolha vitória por W.O.");
@@ -2384,31 +2684,52 @@ export async function atualizarJogoPublicado(
   }
 
   // mantém o histórico e a confirmação das correções
-  return { item: await atualizarPartidaCampeonato(partidaId, dados, confirmarImpacto, motivo) };
+  return {
+    item: await salvarPartida(partidaId, dados, confirmarImpacto, motivo, edicaoAberta, inicio),
+  };
 }
 
-export async function registrarResultadoPartida(
-  partidaIdRecebido: unknown,
+export const registrarResultadoPartida = (
+  id: unknown,
   valor: unknown,
   confirmarImpacto = false,
   motivo = "",
+  edicao?: Edicao,
+) =>
+  comVersaoAtual((inicio) => salvarResultado(id, valor, confirmarImpacto, motivo, edicao, inicio));
+
+async function salvarResultado(
+  partidaIdRecebido: unknown,
+  valor: unknown,
+  confirmarImpacto: boolean,
+  motivo: string,
+  edicao: Edicao | undefined,
+  inicio: Estados,
 ) {
   const partidaId = idPositivo(partidaIdRecebido, "partida");
   const d1 = getD1();
+  const doJogo = await fixarEstado("jogo", partidaId, inicio);
   const linha = await d1
     .prepare("SELECT * FROM partidas WHERE id = ? AND ativo = 1")
     .bind(partidaId)
     .first<Linha>();
   if (!linha) throw new ErroEventos("Partida não encontrada.", 404);
   const campeonatoId = numero(linha.campeonato_id);
-  const { dados } = validarAlteracaoPartida(linha, valor);
+  const { dados } = await validarAlteracaoPartida(linha, valor, edicao);
+  const conferencias = [doJogo, ...(await fixarDestinos(dados, inicio))];
   await validarReferenciasPartida(campeonatoId, partidaId, dados);
   const motivoNormalizado = textoFiltro(motivo, 1000);
   const vinculoMudou =
     dados.proximaPartidaId !== nuloNumero(linha.proxima_partida_id) ||
     dados.proximaPosicao !== string(linha.proxima_posicao);
   if (vinculoMudou && nuloNumero(linha.vencedor_id)) {
-    return atualizarVinculoPartidaComResultado(linha, dados, confirmarImpacto, motivoNormalizado);
+    return atualizarVinculoPartidaComResultado(
+      linha,
+      dados,
+      confirmarImpacto,
+      motivoNormalizado,
+      conferencias,
+    );
   }
   if (resultadoConsolidado(linha) && resultadoDivergiu(linha, dados) && !motivoNormalizado) {
     throw new ErroEventos("Informe o motivo da correção do resultado.");
@@ -2418,7 +2739,9 @@ export async function registrarResultadoPartida(
     proxima_partida_id: dados.proximaPartidaId,
     proxima_posicao: dados.proximaPosicao,
   };
-  const impactos = await coletarImpactosResultado(origemParaAvanco, dados.vencedorId);
+  // o lote usa os mesmos jogos lidos para calcular o impacto
+  const lidas = new Map<number, Linha>();
+  const impactos = await coletarImpactosResultado(origemParaAvanco, dados.vencedorId, lidas);
   const impacto: ImpactoResultado = {
     exigeConfirmacao: impactos.length > 0,
     partidasAfetadas: impactos.map((item) => ({
@@ -2437,6 +2760,7 @@ export async function registrarResultadoPartida(
   const valoresNovos = await valoresPartida(campeonatoId, dados);
   const resultadoNovo = resumoAuditoria(dados, valoresNovos);
   const comandos: D1PreparedStatement[] = [
+    ...conferencias,
     d1
       .prepare(
         `INSERT INTO historico_resultados_partida
@@ -2450,7 +2774,9 @@ export async function registrarResultadoPartida(
         JSON.stringify(impacto.partidasAfetadas),
         motivoNormalizado,
       ),
-    d1.prepare(`${sqlAtualizarPartida} WHERE id = ?`).bind(...valoresNovos, partidaId),
+    d1
+      .prepare(`${sqlAtualizarPartida} WHERE id = ?`)
+      .bind(...valoresNovos, numero(linha.versao), partidaId),
   ];
 
   // encaminha o novo vencedor; correções confirmadas limpam resultados dependentes com histórico próprio
@@ -2463,13 +2789,7 @@ export async function registrarResultadoPartida(
   while (origem.proxima_partida_id && !visitados.has(numero(origem.proxima_partida_id))) {
     const proximaId = numero(origem.proxima_partida_id);
     visitados.add(proximaId);
-    const proxima = await d1
-      .prepare(
-        `SELECT p.*, f.nome AS fase_nome FROM partidas p
-      INNER JOIN fases_campeonato f ON f.id = p.fase_id WHERE p.id = ?`,
-      )
-      .bind(proximaId)
-      .first<Linha>();
+    const proxima = lidas.get(proximaId) ?? (await lerProximaPartida(proximaId));
     if (!proxima || numero(proxima.campeonato_id) !== campeonatoId) break;
     const posicao = string(origem.proxima_posicao);
     const colunaId = posicao === "a" ? "participante_a_id" : "participante_b_id";
@@ -2500,9 +2820,9 @@ export async function registrarResultadoPartida(
           .prepare(
             `UPDATE partidas SET ${colunaId} = ?, ${colunaNome} = ?, placar_a = NULL, placar_b = NULL,
           vencedor_id = NULL, vencedor_nome = '', forma_vitoria = '', situacao = CASE WHEN data = '' THEN 'data_a_definir' ELSE 'agendada' END,
-          atualizado_em = CURRENT_TIMESTAMP WHERE id = ?`,
+          atualizado_em = CURRENT_TIMESTAMP, ${versaoConferida} WHERE id = ?`,
           )
-          .bind(novoVencedorId, novoVencedorNome, proximaId),
+          .bind(novoVencedorId, novoVencedorNome, numero(proxima.versao), proximaId),
       );
       origem = proxima;
       // o resultado posterior foi invalidado; portanto seu antigo vencedor também deixa de avançar
@@ -2513,9 +2833,9 @@ export async function registrarResultadoPartida(
     comandos.push(
       d1
         .prepare(
-          `UPDATE partidas SET ${colunaId} = ?, ${colunaNome} = ?, atualizado_em = CURRENT_TIMESTAMP WHERE id = ?`,
+          `UPDATE partidas SET ${colunaId} = ?, ${colunaNome} = ?, atualizado_em = CURRENT_TIMESTAMP, ${versaoConferida} WHERE id = ?`,
         )
-        .bind(novoVencedorId, novoVencedorNome, proximaId),
+        .bind(novoVencedorId, novoVencedorNome, numero(proxima.versao), proximaId),
     );
     break;
   }
@@ -2538,21 +2858,72 @@ export async function registrarResultadoPartida(
   return { item: await obterPartida(campeonatoId, partidaId, true), impacto };
 }
 
-export async function definirCampeaoCampeonato(
+export const definirCampeaoCampeonato = (
+  campeonatoId: unknown,
+  participanteId: unknown,
+  confirmarDiferente = false,
+) =>
+  comVersaoAtual((inicio) =>
+    salvarCampeao(campeonatoId, participanteId, confirmarDiferente, inicio),
+  );
+
+async function salvarCampeao(
   campeonatoIdRecebido: unknown,
   participanteIdRecebido: unknown,
+  confirmarDiferente: boolean,
+  inicio: Estados,
 ) {
   const campeonatoId = idPositivo(campeonatoIdRecebido, "campeonato");
+  const conferencia = await fixarEstado("chave", campeonatoId, inicio);
   const participanteId = idPositivo(participanteIdRecebido, "campeão");
   const participante = await exigirParticipanteDoCampeonato(campeonatoId, participanteId);
+  const campeao = nomeLinhaParticipante(participante);
+  const final = await lerFinalDoMataMata(campeonatoId);
+  const diferente = final !== null && nuloNumero(final.vencedor_id) !== participanteId;
+  const vencedor = string(final?.vencedor_nome);
+  if (diferente && !confirmarDiferente)
+    throw new ErroEventos(
+      vencedor
+        ? `A final foi vencida por ${vencedor}. Confirme para registrar ${campeao} como campeão mesmo assim.`
+        : `A final ainda não tem vencedor registrado. Confirme para registrar ${campeao} como campeão mesmo assim.`,
+      409,
+    );
+  const resultado = final && JSON.stringify(resumoAuditoriaLinha(final));
   await getD1().batch([
+    conferencia,
+    ...(final
+      ? [
+          // a final não pode mudar entre a conferência e a gravação
+          getD1()
+            .prepare(
+              "UPDATE partidas SET versao = CASE WHEN versao = ? THEN versao END WHERE id = ?",
+            )
+            .bind(numero(final.versao), final.id),
+        ]
+      : []),
+    ...(final && diferente
+      ? [
+          getD1()
+            .prepare(
+              `INSERT INTO historico_resultados_partida
+        (partida_id, resultado_anterior_json, resultado_novo_json, impacto_json, motivo)
+        VALUES (?, ?, ?, '[]', ?)`,
+            )
+            .bind(
+              final.id,
+              resultado,
+              resultado,
+              `Campeão diferente do vencedor da final. Campeão definido: ${campeao}. Vencedor da final: ${vencedor || "não registrado"}.`,
+            ),
+        ]
+      : []),
     getD1()
       .prepare(
         `INSERT INTO campeoes_campeonato (campeonato_id, participante_id, nome)
       VALUES (?, ?, ?) ON CONFLICT(campeonato_id) DO UPDATE SET participante_id = excluded.participante_id,
       nome = excluded.nome, definido_em = CURRENT_TIMESTAMP`,
       )
-      .bind(campeonatoId, participanteId, nomeLinhaParticipante(participante)),
+      .bind(campeonatoId, participanteId, campeao),
     getD1()
       .prepare(
         `UPDATE campeonatos SET situacao = 'encerrado', atualizado_em = CURRENT_TIMESTAMP WHERE id = ?`,
@@ -2560,6 +2931,20 @@ export async function definirCampeaoCampeonato(
       .bind(campeonatoId),
   ]);
   return (await obterCampeonato(campeonatoId, true)).item;
+}
+
+// encontra o jogo que decide o mata-mata, sem confundir com a disputa do terceiro lugar
+async function lerFinalDoMataMata(campeonatoId: number) {
+  return getD1()
+    .prepare(
+      `SELECT p.* FROM partidas p INNER JOIN fases_campeonato f ON f.id = p.fase_id
+    INNER JOIN campeonatos c ON c.id = p.campeonato_id
+    WHERE c.id = ? AND c.formato = 'mata_mata' AND p.ativo = 1 AND f.ativo = 1
+      AND f.tipo <> 'terceiro_lugar' AND p.situacao <> 'cancelada' AND p.proxima_partida_id IS NULL
+    ORDER BY lower(trim(f.nome)) = 'final' DESC, f.ordem DESC, p.ordem, p.id LIMIT 1`,
+    )
+    .bind(campeonatoId)
+    .first<Linha>();
 }
 
 export async function criarDocumentoCampeonato(campeonatoIdRecebido: unknown, valor: unknown) {
@@ -2827,7 +3212,7 @@ export async function obterReuniao(
   };
 }
 
-export async function criarReuniao(valor: unknown) {
+export async function criarReuniao(valor: unknown, escolherArea = manterArea) {
   const dados = validarReuniao(valor);
   const recebido = objetoRecebido(valor);
   const membros = await prepararMembrosGecep(recebido.membrosGecepPresentes, [], dados.publicado);
@@ -2840,7 +3225,7 @@ export async function criarReuniao(valor: unknown) {
     const resultados = await d1.batch([
       d1
         .prepare(`${sqlInserirReuniao} RETURNING *`)
-        .bind(...valoresReuniao(dados), JSON.stringify(membros)),
+        .bind(...valoresReuniao(dados), JSON.stringify(membros), escolherArea()),
       ...documentos.map((documento) =>
         d1
           .prepare(
@@ -2859,10 +3244,25 @@ export async function criarReuniao(valor: unknown) {
   return (await obterReuniao(numero(linha.id), true)).item;
 }
 
-export async function atualizarReuniao(idRecebido: unknown, valor: unknown) {
+export const atualizarReuniao = (
+  idRecebido: unknown,
+  valor: unknown,
+  edicao?: Edicao,
+  escolherArea = manterArea,
+) => comVersaoAtual((inicio) => salvarReuniao(idRecebido, valor, edicao, escolherArea, inicio));
+
+async function salvarReuniao(
+  idRecebido: unknown,
+  valor: unknown,
+  edicao: Edicao | undefined,
+  escolherArea: EscolherArea,
+  inicio: Estados,
+) {
   const id = idPositivo(idRecebido, "reunião");
+  const conferencia = await fixarEstado("reuniao", id, inicio);
   const existente = (await obterReuniao(id, true)).item as ReuniaoAdministrativa;
-  const recebido = valor as Record<string, unknown>;
+  const area = escolherArea(existente.areaResponsavel);
+  const recebido = conferirEdicao(existente, valor as Record<string, unknown>, edicao);
   const estado = visibilidadeAoSalvar(existente, recebido);
   const dados = validarReuniao({ ...existente, ...recebido, ...estado }, existente.slug);
   const membros = await prepararMembrosGecep(
@@ -2874,11 +3274,14 @@ export async function atualizarReuniao(idRecebido: unknown, valor: unknown) {
   try {
     const d1 = getD1();
     await d1.batch([
+      conferencia,
       d1
         .prepare(`${sqlAtualizarReuniao}, ${dataDoArquivo} WHERE id = ?`)
         .bind(
           ...valoresReuniao(dados),
           JSON.stringify(membros),
+          area,
+          existente.versao,
           binario(estado.arquivar),
           binario(dados.publicado),
           id,
@@ -2896,7 +3299,7 @@ export async function atualizarReuniao(idRecebido: unknown, valor: unknown) {
   } catch (erro) {
     converterErroUnico(erro, "Já existe uma reunião com esse endereço.");
   }
-  return (await obterReuniao(id, true)).item;
+  return { ...(await obterReuniao(id, true)).item, versao: existente.versao + 1 };
 }
 
 export async function arquivarReuniao(idRecebido: unknown) {
@@ -3484,6 +3887,7 @@ function formatarPartida(linha: Linha, todos: boolean): PartidaPublica | Partida
   if (!todos) return publico;
   return {
     ...publico,
+    versao: numero(linha.versao),
     observacoesInternas: string(linha.observacoes_internas),
     publicado: bool(linha.publicado),
     ativo: bool(linha.ativo),
@@ -3609,7 +4013,8 @@ const sqlInserirPartida = `INSERT INTO partidas (
 const sqlAtualizarPartida = `UPDATE partidas SET fase_id = ?, rodada = ?, ordem = ?, participante_a_id = ?, participante_b_id = ?,
   participante_a_nome = ?, participante_b_nome = ?, placar_a = ?, placar_b = ?, vencedor_id = ?, vencedor_nome = ?, forma_vitoria = ?,
   data = ?, horario = ?, local = ?, situacao = ?, placar_publicado = ?, resumo = ?, destaques = ?, observacoes_publicas = ?,
-  observacoes_internas = ?, proxima_partida_id = ?, proxima_posicao = ?, publicado = ?, ativo = ?, atualizado_em = CURRENT_TIMESTAMP`;
+  observacoes_internas = ?, proxima_partida_id = ?, proxima_posicao = ?, publicado = ?, ativo = ?, atualizado_em = CURRENT_TIMESTAMP,
+  ${versaoConferida}`;
 
 async function valoresPartida(campeonatoId: number, dados: ReturnType<typeof validarPartida>) {
   const [nomeA, nomeB, nomeVencedor] = await Promise.all([
@@ -3780,7 +4185,21 @@ function nomeLinhaParticipante(linha: Linha) {
   return string(linha.nome_exibicao) || string(linha.nome);
 }
 
-async function coletarImpactosResultado(origemInicial: Linha, novoVencedorInicial: number | null) {
+async function lerProximaPartida(id: number) {
+  return getD1()
+    .prepare(
+      `SELECT p.*, f.nome AS fase_nome FROM partidas p
+      INNER JOIN fases_campeonato f ON f.id = p.fase_id WHERE p.id = ?`,
+    )
+    .bind(id)
+    .first<Linha>();
+}
+
+async function coletarImpactosResultado(
+  origemInicial: Linha,
+  novoVencedorInicial: number | null,
+  lidas: Map<number, Linha>,
+) {
   const impactos: Linha[] = [];
   let origem = origemInicial;
   let novoVencedor = novoVencedorInicial;
@@ -3788,14 +4207,9 @@ async function coletarImpactosResultado(origemInicial: Linha, novoVencedorInicia
   while (origem.proxima_partida_id && !visitados.has(numero(origem.proxima_partida_id))) {
     const id = numero(origem.proxima_partida_id);
     visitados.add(id);
-    const proxima = await getD1()
-      .prepare(
-        `SELECT p.*, f.nome AS fase_nome FROM partidas p
-      INNER JOIN fases_campeonato f ON f.id = p.fase_id WHERE p.id = ?`,
-      )
-      .bind(id)
-      .first<Linha>();
+    const proxima = await lerProximaPartida(id);
     if (!proxima) break;
+    lidas.set(id, proxima);
     const colunaId =
       string(origem.proxima_posicao) === "a" ? "participante_a_id" : "participante_b_id";
     const colunaNome =
@@ -3874,7 +4288,7 @@ async function adicionarLimpezaAvancoPosterior(
       vencedor_nome = CASE WHEN ? THEN '' ELSE vencedor_nome END,
       forma_vitoria = CASE WHEN ? THEN '' ELSE forma_vitoria END,
       situacao = CASE WHEN ? THEN CASE WHEN data = '' THEN 'data_a_definir' ELSE 'agendada' END ELSE situacao END,
-      atualizado_em = CURRENT_TIMESTAMP WHERE id = ?`,
+      atualizado_em = CURRENT_TIMESTAMP, ${versaoConferida} WHERE id = ?`,
         )
         .bind(
           binario(invalidaResultado),
@@ -3883,6 +4297,7 @@ async function adicionarLimpezaAvancoPosterior(
           binario(invalidaResultado),
           binario(invalidaResultado),
           binario(invalidaResultado),
+          numero(proxima.versao),
           proximaId,
         ),
     );
@@ -3926,9 +4341,18 @@ function resultadoConsolidado(linha: Linha) {
   );
 }
 
-function validarAlteracaoPartida(linha: Linha, valor: unknown) {
-  const recebido = objetoRecebido(valor);
-  const mesclado: Record<string, unknown> = { ...formatarPartida(linha, true), ...recebido };
+async function modalidadeDoCampeonato(id: number) {
+  const linha = await getD1()
+    .prepare("SELECT modalidade FROM campeonatos WHERE id = ?")
+    .bind(id)
+    .first<Linha>();
+  return string(linha?.modalidade);
+}
+
+async function validarAlteracaoPartida(linha: Linha, valor: unknown, edicao?: Edicao) {
+  const atual = formatarPartida(linha, true) as PartidaAdministrativa;
+  const recebido = conferirEdicao(atual, objetoRecebido(valor), edicao);
+  const mesclado: Record<string, unknown> = { ...atual, ...recebido };
   const situacaoRecebida =
     typeof recebido.situacao === "string" ? recebido.situacao.trim().toLowerCase() : "";
   if (
@@ -3944,7 +4368,31 @@ function validarAlteracaoPartida(linha: Linha, valor: unknown) {
       mesclado.placarPublicado = false;
     }
   }
-  return { recebido, dados: validarPartida(mesclado) };
+  const dados = validarPartida(mesclado, false);
+  // mudar só o local ou a data não reabre a conferência de um placar antigo
+  const resultadoMudou = resultadoDivergiu(linha, dados);
+  if (resultadoMudou) {
+    conferirResultado({
+      ...dados,
+      modalidade: await modalidadeDoCampeonato(numero(linha.campeonato_id)),
+    });
+    if (dados.situacao === "encerrada" && tipoDaVitoria(dados.formaVitoria) === "folga")
+      await exigirVagaLivre(numero(linha.id), dados.participanteAId ? "b" : "a");
+  }
+  return { recebido, dados, resultadoMudou };
+}
+
+// a folga não pode tirar a vaga de uma turma que ainda vai se classificar
+async function exigirVagaLivre(partidaId: number, posicao: "a" | "b") {
+  const origem = await getD1()
+    .prepare(
+      `SELECT id FROM partidas WHERE proxima_partida_id = ? AND proxima_posicao = ?
+    AND ativo = 1 AND situacao <> 'cancelada'`,
+    )
+    .bind(partidaId, posicao)
+    .first();
+  if (origem)
+    throw new ErroEventos("Aguarde a definição das duas turmas antes de encerrar o jogo.");
 }
 
 function resultadoDivergiu(linha: Linha, dados: ReturnType<typeof validarPartida>) {
@@ -4106,6 +4554,7 @@ function formatarReuniao(linha: Linha, todos: boolean): ReuniaoPublica | Reuniao
   if (!todos) return publico;
   return {
     ...publico,
+    versao: numero(linha.versao),
     areaResponsavel: string(linha.area_responsavel) || "geral",
     pautaInterna: string(linha.pauta_interna),
     observacoesInternas: string(linha.observacoes_internas),
@@ -4218,13 +4667,13 @@ function formatarPresenca(linha: Linha, todos: boolean): PresencaPublica | Prese
 const sqlInserirReuniao = `INSERT INTO reunioes (
   slug, titulo, tipo, data, horario_inicial, horario_final, local, turno, niveis_ensino, descricao_curta, responsaveis,
   pauta, pauta_interna, discussoes, resumo, decisoes, propostas, encaminhamentos, ata, transcricao,
-  observacoes_publicas, observacoes_internas, quantidade_participantes_publicada, situacao, publicado, ativo, membros_gecep_json
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+  observacoes_publicas, observacoes_internas, quantidade_participantes_publicada, situacao, publicado, ativo, membros_gecep_json, area_responsavel
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 const sqlAtualizarReuniao = `UPDATE reunioes SET
   slug = ?, titulo = ?, tipo = ?, data = ?, horario_inicial = ?, horario_final = ?, local = ?, turno = ?, niveis_ensino = ?,
   descricao_curta = ?, responsaveis = ?, pauta = ?, pauta_interna = ?, discussoes = ?, resumo = ?, decisoes = ?, propostas = ?,
   encaminhamentos = ?, ata = ?, transcricao = ?, observacoes_publicas = ?, observacoes_internas = ?,
-  quantidade_participantes_publicada = ?, situacao = ?, publicado = ?, ativo = ?, membros_gecep_json = ?, atualizado_em = CURRENT_TIMESTAMP`;
+  quantidade_participantes_publicada = ?, situacao = ?, publicado = ?, ativo = ?, membros_gecep_json = ?, area_responsavel = ?, atualizado_em = CURRENT_TIMESTAMP, ${versaoConferida}`;
 function valoresReuniao(dados: ReturnType<typeof validarReuniao>) {
   return [
     dados.slug,

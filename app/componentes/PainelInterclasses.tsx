@@ -18,6 +18,7 @@ import {
   separarTurmas,
   normalizarNomeTurma,
   padraoTurmaInterclasse,
+  placarObrigatorio,
 } from "../eventos/interclasse-utilitarios";
 import { FormEvent, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
@@ -27,16 +28,19 @@ import {
   MensagensPainel,
   classeStatus,
   confirmarSaida,
+  confirmarVersaoAtual,
   corpoJson,
   criarSlug,
   dataLegivel,
   enviarArquivoPainel,
+  houveConflito,
   normalizarBusca,
   obterBooleano,
   obterNumero,
   obterTexto,
   requisitarTodasPaginasPainel,
   statusLegivel,
+  textoNoFormulario,
   turnosPainel,
   useAvisoMudancas,
   type AoMudarEstadoSujo,
@@ -63,6 +67,7 @@ type Fase = {
   ativo: boolean;
 };
 type Partida = {
+  versao: number;
   id: Identificador;
   faseId: Identificador;
   rodada: string;
@@ -158,6 +163,7 @@ type FormularioFase = Omit<Fase, "id"> & { id?: Identificador };
 type FormularioPartida = Omit<
   Partida,
   | "id"
+  | "versao"
   | "participanteANome"
   | "participanteBNome"
   | "vencedorNome"
@@ -194,6 +200,28 @@ type ResultadoPartida = {
   observacoesInternas: string;
   motivo: string;
 };
+
+// a tela só troca a forma que ela mesma preencheu
+const formaAutomatica = (forma: string) => ["", "Placar", "Desempate"].includes(forma.trim());
+
+// a segunda turma desfaz a folga
+const formaComTurmas = (forma: string, turmaA: string, turmaB: string) =>
+  forma === "bye" && turmaA && turmaB ? "" : forma;
+
+// compara o resultado da tela com o que já está salvo no jogo
+function mesmoResultado(jogo: Partida, resultado: ResultadoPartida) {
+  return (
+    [
+      "participanteAId",
+      "participanteBId",
+      "placarA",
+      "placarB",
+      "vencedorId",
+      "formaVitoria",
+      "situacao",
+    ] as const
+  ).every((campo) => String(jogo[campo] ?? "") === String(resultado[campo]));
+}
 
 const formularioVazio: FormularioCampeonato = {
   slug: "",
@@ -289,6 +317,7 @@ export default function PainelInterclasses({
   });
   const [fase, setFase] = useState<FormularioFase | null>(null);
   const [partida, setPartida] = useState<FormularioPartida | null>(null);
+  const [conflito, setConflito] = useState(false);
   const [partidaResultado, setPartidaResultado] = useState<Partida | null>(null);
   const [resultado, setResultado] = useState<ResultadoPartida | null>(null);
   const [documento, setDocumento] = useState<DocumentoCampeonato | null>(null);
@@ -1231,6 +1260,11 @@ export default function PainelInterclasses({
     }
     setErro("");
     setSucesso("");
+    preencherResultado(jogo);
+  }
+
+  function preencherResultado(jogo: Partida) {
+    setConflito(false);
     setPartidaResultado(jogo);
     setResultado({
       faseId: String(jogo.faseId),
@@ -1257,6 +1291,32 @@ export default function PainelInterclasses({
       motivo: "",
     });
     setMudou(false);
+  }
+
+  // troca o que foi digitado pelo jogo que está salvo agora
+  async function carregarJogoAtual() {
+    if (!partidaResultado || idEditando === null || !(await confirmarVersaoAtual())) return;
+    setSalvando(true);
+    try {
+      const completo = await carregarDetalhes(idEditando);
+      setDetalhes(completo);
+      const jogo = completo.partidas.find(
+        (item) => String(item.id) === String(partidaResultado.id),
+      );
+      if (jogo) {
+        setErro("");
+        preencherResultado(jogo);
+        return;
+      }
+      setPartidaResultado(null);
+      setResultado(null);
+      setMudou(false);
+      setErro("Este jogo não faz mais parte da chave.");
+    } catch (falha) {
+      setErro(textoDoErro(falha, "Não foi possível carregar o jogo."));
+    } finally {
+      setSalvando(false);
+    }
   }
 
   // evita fechar o jogo enquanto o envio está em andamento
@@ -1295,7 +1355,13 @@ export default function PainelInterclasses({
     const participantesValidos = [resultado.participanteAId, resultado.participanteBId].filter(
       Boolean,
     );
-    if (resultado.vencedorId && !participantesValidos.includes(resultado.vencedorId)) {
+    // um resultado antigo sem mudança não impede a edição dos detalhes
+    const resultadoMudou = !mesmoResultado(partidaResultado, resultado);
+    if (
+      resultadoMudou &&
+      resultado.vencedorId &&
+      !participantesValidos.includes(resultado.vencedorId)
+    ) {
       setErro("O vencedor precisa ser um dos participantes deste jogo.");
       return;
     }
@@ -1307,14 +1373,16 @@ export default function PainelInterclasses({
     const podeTerPlacar =
       resultadoFinal || (atualizandoJogos && resultado.situacao === "em_andamento");
     if (
+      resultadoMudou &&
       resultadoFinal &&
       resultado.situacao !== "wo" &&
+      placarObrigatorio(formulario?.modalidade ?? "") &&
       (resultado.placarA === "" || resultado.placarB === "")
     ) {
       setErro("Informe os dois placares ou escolha vitória por W.O.");
       return;
     }
-    if (resultadoFinal && !resultado.vencedorId) {
+    if (resultadoMudou && resultadoFinal && !resultado.vencedorId) {
       setErro("Escolha o vencedor para concluir a partida.");
       return;
     }
@@ -1327,10 +1395,21 @@ export default function PainelInterclasses({
       setErro("Informe o motivo da correção para preservar o histórico.");
       return;
     }
+    const empate =
+      resultado.situacao === "encerrada" &&
+      resultado.placarA !== "" &&
+      Number(resultado.placarA) === Number(resultado.placarB);
+    // escolher o vencedor de um empate já informa que houve desempate
+    const formaVitoria =
+      resultadoMudou && empate && formaAutomatica(resultado.formaVitoria)
+        ? "Desempate"
+        : resultado.formaVitoria;
+    const edicao = { versao: partidaResultado.versao, original: partidaResultado };
     const nomeJogo = resultado.rodada || partidaResultado.rodada || "Jogo do interclasse";
     const vaiPublicar = resultado.publicado && fasePublica(resultado.faseId);
     if (!confirmarImpacto && vaiPublicar && !(await confirmarPublicacao(nomeJogo))) return;
     setSalvando(true);
+    setConflito(false);
     setErro("");
     try {
       if (!atualizandoJogos && !resultadoFinal && !corrigindo) {
@@ -1340,6 +1419,7 @@ export default function PainelInterclasses({
             entidade: "partidas",
             campeonatoId: idEditando,
             id: partidaResultado.id,
+            ...edicao,
             dados: {
               faseId: resultado.faseId,
               participanteAId: resultado.participanteAId || null,
@@ -1376,6 +1456,7 @@ export default function PainelInterclasses({
             acao: atualizandoJogos ? "atualizar_jogo" : "registrar_resultado",
             id: idEditando,
             partidaId: partidaResultado.id,
+            ...edicao,
             confirmarImpacto,
             motivo: resultado.motivo,
             dados: {
@@ -1386,7 +1467,7 @@ export default function PainelInterclasses({
               placarB: podeTerPlacar && resultado.placarB !== "" ? Number(resultado.placarB) : null,
               vencedorId:
                 resultadoFinal && resultado.vencedorId ? Number(resultado.vencedorId) : null,
-              formaVitoria: resultadoFinal ? resultado.formaVitoria : "",
+              formaVitoria: resultadoFinal ? formaVitoria : "",
             },
           }),
         });
@@ -1403,7 +1484,7 @@ export default function PainelInterclasses({
           mensagem?: string;
         };
         const exige = recebido?.status === 409 || dados.exigeConfirmacao || dados.impacto;
-        if (!exige || confirmarImpacto) throw falha;
+        if (!exige || confirmarImpacto || houveConflito(falha)) throw falha;
         const afetadas = dados.impacto?.partidasAfetadas
           ?.map(
             (item) =>
@@ -1452,7 +1533,8 @@ export default function PainelInterclasses({
           atual ? { ...atual, faseAtual: completo.item.faseAtual } : atual,
         );
     } catch (falha) {
-      setErro(textoDoErro(falha, "Não foi possível registrar o resultado."));
+      setConflito(houveConflito(falha));
+      setErro(textoNoFormulario(falha, "Não foi possível registrar o resultado."));
     } finally {
       setSalvando(false);
     }
@@ -1475,15 +1557,31 @@ export default function PainelInterclasses({
     if (!confirmou) return;
     setSalvando(true);
     setErro("");
-    try {
-      await requisitar("/api/interclasses", {
+    const enviar = (confirmarDiferente: boolean) =>
+      requisitar("/api/interclasses", {
         method: "PUT",
         ...corpoJson({
           acao: "definir_campeao",
           id: idEditando,
           participanteId: Number(campeaoSelecionado),
+          ...(confirmarDiferente ? { confirmarDiferente } : {}),
         }),
       });
+    try {
+      try {
+        await enviar(false);
+      } catch (falha) {
+        if (!(falha instanceof ErroRequisicao) || falha.status !== 409 || houveConflito(falha))
+          throw falha;
+        const seguir = await confirmarNoPainel(
+          "Campeão diferente do vencedor da final",
+          falha.message,
+          "Registrar mesmo assim",
+          "Voltar",
+        );
+        if (!seguir) return;
+        await enviar(true);
+      }
       setSucesso("Campeão registrado e campeonato encerrado.");
       setFormulario((atual) => (atual ? { ...atual, situacao: "encerrado" } : atual));
       await atualizarDetalhes();
@@ -2002,6 +2100,7 @@ export default function PainelInterclasses({
         (atualizandoJogos ? (
           <FormularioResultadoRapido
             jogo={partidaResultado}
+            exigePlacar={placarObrigatorio(formulario?.modalidade ?? "")}
             resultado={resultado}
             setResultado={(valor) => {
               setResultado(valor);
@@ -2011,6 +2110,7 @@ export default function PainelInterclasses({
             fechar={fecharResultado}
             salvando={salvando}
             erro={erro}
+            carregarAtual={conflito ? () => void carregarJogoAtual() : undefined}
           />
         ) : (
           <FormularioResultado
@@ -2027,6 +2127,7 @@ export default function PainelInterclasses({
             fechar={fecharResultado}
             salvando={salvando}
             erro={erro}
+            carregarAtual={conflito ? () => void carregarJogoAtual() : undefined}
           />
         ))}
     </section>
@@ -3520,20 +3621,24 @@ function EtapaPublicacao({
 // edita os dados do jogo sem mostrar os controles da chave
 function FormularioResultadoRapido({
   jogo,
+  exigePlacar,
   resultado,
   setResultado,
   salvar,
   fechar,
   salvando,
   erro,
+  carregarAtual,
 }: {
   jogo: Partida;
+  exigePlacar: boolean;
   resultado: ResultadoPartida;
   setResultado: (valor: ResultadoPartida) => void;
   salvar: (evento: FormEvent<HTMLFormElement>) => void;
   fechar: () => void;
   salvando: boolean;
   erro: string;
+  carregarAtual?: () => void;
 }) {
   const dialogo = useRef<HTMLDialogElement>(null);
   const titulo = useId();
@@ -3551,6 +3656,7 @@ function FormularioResultadoRapido({
   const folga = jogo.formaVitoria === "bye";
   const temAdversarios = Boolean(resultado.participanteAId && resultado.participanteBId);
   const final = resultado.situacao === "encerrada" || resultado.situacao === "wo";
+  const conferir = final && !mesmoResultado(jogo, resultado);
   const corrigindo =
     !folga && (jogo.vencedorId !== null || jogo.placarA !== null || jogo.placarB !== null);
   const nomeA = jogo.participanteANome || "A definir";
@@ -3567,7 +3673,8 @@ function FormularioResultadoRapido({
             ? novo.participanteBId
             : "";
       novo.situacao = "encerrada";
-      novo.formaVitoria = "Placar";
+      if (formaAutomatica(novo.formaVitoria) || resultado.situacao === "wo")
+        novo.formaVitoria = novo.vencedorId ? "Placar" : "Desempate";
     }
     setResultado(novo);
   }
@@ -3599,7 +3706,7 @@ function FormularioResultadoRapido({
             Fechar
           </button>
         </div>
-        <MensagensPainel erro={erro} />
+        <MensagensPainel erro={erro} carregando={salvando} carregarAtual={carregarAtual} />
         {folga && (
           <p className="pev-aviso pev-aviso--atencao">
             Esta turma avança por folga. Você pode atualizar os detalhes; o avanço permanece
@@ -3631,7 +3738,7 @@ function FormularioResultadoRapido({
                     value={resultado.placarA}
                     onChange={(evento) => mudarPlacar("placarA", evento.target.value)}
                     disabled={!temAdversarios || resultado.situacao === "wo"}
-                    required={final && resultado.situacao !== "wo"}
+                    required={conferir && exigePlacar && resultado.situacao !== "wo"}
                     placeholder="—"
                     aria-label={`Placar de ${nomeA}`}
                   />
@@ -3646,7 +3753,7 @@ function FormularioResultadoRapido({
                     value={resultado.placarB}
                     onChange={(evento) => mudarPlacar("placarB", evento.target.value)}
                     disabled={!temAdversarios || resultado.situacao === "wo"}
-                    required={final && resultado.situacao !== "wo"}
+                    required={conferir && exigePlacar && resultado.situacao !== "wo"}
                     placeholder="—"
                     aria-label={`Placar de ${nomeB}`}
                   />
@@ -3691,7 +3798,7 @@ function FormularioResultadoRapido({
                       onChange={(evento) =>
                         setResultado({ ...resultado, vencedorId: evento.target.value })
                       }
-                      required
+                      required={conferir}
                     >
                       <option value="">Escolha o vencedor</option>
                       {resultado.participanteAId && (
@@ -3817,6 +3924,7 @@ function FormularioResultado({
   fechar,
   salvando,
   erro,
+  carregarAtual,
 }: {
   jogo: Partida;
   fases: Fase[];
@@ -3828,6 +3936,7 @@ function FormularioResultado({
   fechar: () => void;
   salvando: boolean;
   erro: string;
+  carregarAtual?: () => void;
 }) {
   const dialogo = useRef<HTMLDialogElement>(null);
   useEffect(() => {
@@ -3875,7 +3984,7 @@ function FormularioResultado({
             Fechar
           </button>
         </div>
-        <MensagensPainel erro={erro} />
+        <MensagensPainel erro={erro} carregando={salvando} carregarAtual={carregarAtual} />
         {corrigindo && (
           <p className="pev-aviso pev-aviso--atencao">
             Qualquer alteração deste jogo será registrada no histórico e exige um motivo. Mudar
@@ -3927,6 +4036,11 @@ function FormularioResultado({
                 setResultado({
                   ...resultado,
                   participanteAId: e.target.value,
+                  formaVitoria: formaComTurmas(
+                    resultado.formaVitoria,
+                    e.target.value,
+                    resultado.participanteBId,
+                  ),
                   vencedorId:
                     resultado.vencedorId &&
                     resultado.vencedorId !== e.target.value &&
@@ -3951,6 +4065,11 @@ function FormularioResultado({
                 setResultado({
                   ...resultado,
                   participanteBId: e.target.value,
+                  formaVitoria: formaComTurmas(
+                    resultado.formaVitoria,
+                    resultado.participanteAId,
+                    e.target.value,
+                  ),
                   vencedorId:
                     resultado.vencedorId &&
                     resultado.vencedorId !== e.target.value &&
@@ -3977,7 +4096,9 @@ function FormularioResultado({
                   situacao: e.target.value,
                   ...(e.target.value === "wo"
                     ? { placarA: "", placarB: "", formaVitoria: "W.O." }
-                    : {}),
+                    : resultado.situacao === "wo"
+                      ? { formaVitoria: "" }
+                      : {}),
                 })
               }
             >
@@ -4259,6 +4380,7 @@ function normalizarPartida(p: Record<string, unknown>): Partida {
   const numeroOuNulo = (chave: string) =>
     p[chave] === null || p[chave] === undefined ? null : Number(p[chave]);
   return {
+    versao: Number(p.versao),
     id: p.id as Identificador,
     faseId: p.faseId as Identificador,
     rodada: obterTexto(p, "rodada"),

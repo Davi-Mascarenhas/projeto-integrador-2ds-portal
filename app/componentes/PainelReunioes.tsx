@@ -29,10 +29,13 @@ import {
   MensagensPainel,
   classeStatus,
   confirmarSaida,
+  confirmarVersaoAtual,
   corpoJson,
   criarSlug,
   dataLegivel,
+  edicaoAberta,
   enviarArquivoPainel,
+  houveConflito,
   niveisPainel,
   normalizarBusca,
   obterBooleano,
@@ -40,10 +43,12 @@ import {
   obterTexto,
   requisitarTodasPaginasPainel,
   statusLegivel,
+  textoNoFormulario,
   turnosPainel,
   useAvisoMudancas,
   type AoMudarEstadoSujo,
   type Identificador,
+  type RegistroAberto,
 } from "./painel-eventos-comum";
 import { useErro } from "./AvisoErro";
 import { requisitar, textoDoErro } from "../lib/requisicao";
@@ -113,7 +118,7 @@ type ItemReuniao = {
   ativo: boolean;
 };
 
-type Reuniao = {
+type Reuniao = RegistroAberto & {
   areaResponsavel: string;
   id: Identificador;
   titulo: string;
@@ -153,7 +158,7 @@ type Reuniao = {
 
 type FormularioReuniao = Omit<
   Reuniao,
-  "id" | "documentos" | "votacoes" | "presencas" | "itens" | "atualizadoEm"
+  "id" | "documentos" | "votacoes" | "presencas" | "itens" | "atualizadoEm" | keyof RegistroAberto
 >;
 type AbaReuniao = "informacoes" | "itens" | "votacoes" | "documentos" | "presencas";
 
@@ -269,6 +274,9 @@ export default function PainelReunioes({
   const [formulario, setFormulario] = useState<FormularioReuniao | null>(null);
   const [idEditando, setIdEditando] = useState<Identificador | null>(null);
   const [detalhes, setDetalhes] = useState<Reuniao | null>(null);
+  // os complementos recarregam os detalhes sem renovar o texto do formulário
+  const [aberto, setAberto] = useState<RegistroAberto | null>(null);
+  const [conflito, setConflito] = useState(false);
   const [aba, setAba] = useState<AbaReuniao>("informacoes");
   const [documento, setDocumento] = useState<DocumentoReuniao | null>(null);
   // guarda os anexos opcionais até salvar as informações da reunião
@@ -393,6 +401,15 @@ export default function PainelReunioes({
 
   async function editar(item: Reuniao, abaInicial: AbaReuniao = "informacoes") {
     if (!(await confirmarSaida(mudou))) return false;
+    return abrir(item, abaInicial);
+  }
+
+  // troca o formulário pelo que está salvo agora
+  async function carregarAtual() {
+    if (detalhes && (await confirmarVersaoAtual())) await abrir(detalhes, aba);
+  }
+
+  async function abrir(item: Reuniao, abaInicial: AbaReuniao) {
     setCarregando(true);
     setErro("");
     try {
@@ -408,6 +425,8 @@ export default function PainelReunioes({
         presencas: _presencas,
         itens: _itens,
         atualizadoEm: _atualizadoEm,
+        versao,
+        salvo,
         ...dados
       } = completo;
       void _id;
@@ -417,6 +436,8 @@ export default function PainelReunioes({
       void _itens;
       void _atualizadoEm;
       setDetalhes(completo);
+      setAberto({ versao, salvo });
+      setConflito(false);
       setDocumentosNovos([]);
       setFormulario(dados);
       setIdEditando(item.id);
@@ -434,6 +455,8 @@ export default function PainelReunioes({
 
   async function fechar() {
     if (!(await confirmarSaida(mudou))) return;
+    setErro("");
+    setConflito(false);
     setFormulario(null);
     setIdEditando(null);
     setDetalhes(null);
@@ -450,6 +473,7 @@ export default function PainelReunioes({
     if (!formulario || salvando) return;
     if (formulario.publicado && !(await confirmarPublicacao(formulario.titulo))) return;
     setSalvando(true);
+    setConflito(false);
     setErro("");
     setSucesso("");
     try {
@@ -464,7 +488,11 @@ export default function PainelReunioes({
       };
       const { item } = await requisitar<{ item: Reuniao }>("/api/reunioes", {
         method: idEditando === null ? "POST" : "PUT",
-        ...corpoJson(idEditando === null ? { dados } : { id: idEditando, dados }),
+        ...corpoJson(
+          idEditando === null
+            ? { dados }
+            : { id: idEditando, dados, ...(aberto && edicaoAberta(aberto, dados)) },
+        ),
         precisa: "item",
       });
       setMudou(false);
@@ -474,6 +502,7 @@ export default function PainelReunioes({
         setDetalhes(null);
         setIdEditando(null);
       } else {
+        setAberto({ versao: item.versao, salvo: dados });
         await recarregarDetalhes();
       }
       if (item.publicado) mostrarResultado(item.titulo);
@@ -483,7 +512,8 @@ export default function PainelReunioes({
         );
       await carregar();
     } catch (falha) {
-      setErro(textoDoErro(falha, "Não foi possível salvar a reunião."));
+      setConflito(houveConflito(falha));
+      setErro(textoNoFormulario(falha, "Não foi possível salvar a reunião."));
     } finally {
       setSalvando(false);
     }
@@ -511,10 +541,11 @@ export default function PainelReunioes({
     setErro("");
     setSucesso("");
     try {
+      const dados = { situacao: "cancelada" };
       if (acao === "cancelar")
         await requisitar("/api/reunioes", {
           method: "PUT",
-          ...corpoJson({ id: item.id, dados: { situacao: "cancelada" } }),
+          ...corpoJson({ id: item.id, dados, ...edicaoAberta(item, dados) }),
         });
       else
         await requisitar(`/api/reunioes?id=${encodeURIComponent(String(item.id))}&acao=${acao}`, {
@@ -531,6 +562,7 @@ export default function PainelReunioes({
       await carregar();
     } catch (falha) {
       setErro(textoDoErro(falha, "Não foi possível concluir a ação."));
+      if (houveConflito(falha)) await carregar();
     } finally {
       setSalvando(false);
     }
@@ -988,6 +1020,7 @@ export default function PainelReunioes({
         erroLista={formulario ? "" : erroLista}
         tentarNovamente={() => void carregar()}
         carregando={carregando}
+        carregarAtual={formulario && conflito ? () => void carregarAtual() : undefined}
       />
       {formulario && idEditando !== null && (
         <ArquivoPublicacao area="reunioes" id={idEditando} cadastro={detalhes} />
@@ -2776,6 +2809,8 @@ function normalizarReuniao(registro: Record<string, unknown>): Reuniao {
     ? registro.niveisEnsino.filter((item): item is string => typeof item === "string")
     : obterTexto(registro, "nivelEnsino").split(",").filter(Boolean);
   return {
+    versao: Number(registro.versao),
+    salvo: registro,
     areaResponsavel: obterTexto(registro, "areaResponsavel") || "geral",
     id: (registro.id as Identificador) ?? crypto.randomUUID(),
     titulo: obterTexto(registro, "titulo"),

@@ -29,24 +29,29 @@ import {
   MensagensPainel,
   classeStatus,
   confirmarSaida,
+  confirmarVersaoAtual,
   corpoJson,
   criarSlug,
   dataLegivel,
+  edicaoAberta,
   enviarArquivoPainel,
+  houveConflito,
   normalizarBusca,
   obterBooleano,
   obterTexto,
   requisitarTodasPaginasPainel,
   statusLegivel,
+  textoNoFormulario,
   turnosPainel,
   useAvisoMudancas,
   type AoMudarEstadoSujo,
   type Identificador,
+  type RegistroAberto,
 } from "./painel-eventos-comum";
 import AvisoErro, { useErro } from "./AvisoErro";
 import { requisitar, textoDoErro } from "../lib/requisicao";
 
-type EventoInterno = {
+type EventoInterno = RegistroAberto & {
   areaResponsavel: string;
   id: Identificador;
   titulo: string;
@@ -79,7 +84,7 @@ type EventoInterno = {
   atualizadoEm?: string;
 };
 
-type FormularioEvento = Omit<EventoInterno, "id" | "atualizadoEm">;
+type FormularioEvento = Omit<EventoInterno, "id" | "atualizadoEm" | keyof RegistroAberto>;
 
 const formularioVazio: FormularioEvento = {
   areaResponsavel: "geral",
@@ -139,6 +144,8 @@ export default function PainelEventosInternos({
   const [itens, setItens] = useState<EventoInterno[]>([]);
   const [formulario, setFormulario] = useState<FormularioEvento | null>(null);
   const [idEditando, setIdEditando] = useState<Identificador | null>(null);
+  const [aberto, setAberto] = useState<RegistroAberto | null>(null);
+  const [conflito, setConflito] = useState(false);
   const [carregando, setCarregando] = useState(true);
   const [salvando, setSalvando] = useState(false);
   const [enviando, setEnviando] = useState("");
@@ -237,19 +244,47 @@ export default function PainelEventosInternos({
 
   async function editar(item: EventoInterno) {
     if (!(await confirmarSaida(mudou))) return;
-    const { id: _id, atualizadoEm: _atualizadoEm, ...dados } = item;
+    abrir(item);
+  }
+
+  function abrir(item: EventoInterno) {
+    const { id: _id, atualizadoEm: _atualizadoEm, versao, salvo, ...dados } = item;
     void _id;
     void _atualizadoEm;
     setFormulario({ ...dados, documentos: [...item.documentos], imagens: [...item.imagens] });
     setIdEditando(item.id);
+    setAberto({ versao, salvo });
+    setConflito(false);
     setMudou(false);
     setErro("");
     setSucesso("");
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
 
+  // troca o formulário ou o atalho pelo que está salvo agora
+  async function carregarAtual() {
+    const id = eventoSituacao?.id ?? idEditando;
+    if (id === null || !(await confirmarVersaoAtual())) return;
+    setSalvando(true);
+    try {
+      const { item } = await requisitar<{ item: Record<string, unknown> }>(
+        `/api/eventos/${encodeURIComponent(String(id))}?todos=1`,
+        { precisa: "item" },
+      );
+      const atual = normalizarEvento(item);
+      if (eventoSituacao) abrirSituacao(atual);
+      else abrir(atual);
+    } catch (falha) {
+      setErro(textoDoErro(falha, "Não foi possível carregar o evento."));
+    } finally {
+      setSalvando(false);
+    }
+  }
+
   async function fechar() {
     if (!(await confirmarSaida(mudou))) return;
+    setErro("");
+    setConflito(false);
     setFormulario(null);
     setIdEditando(null);
     setMudou(false);
@@ -261,6 +296,7 @@ export default function PainelEventosInternos({
     const vaiPublicar = publicarAgora || formulario.publicado;
     if (vaiPublicar && !(await confirmarPublicacao(formulario.titulo))) return;
     setSalvando(true);
+    setConflito(false);
     setErro("");
     setSucesso("");
     try {
@@ -272,7 +308,11 @@ export default function PainelEventosInternos({
       };
       const { item } = await requisitar<{ item: EventoInterno }>("/api/eventos", {
         method: idEditando === null ? "POST" : "PUT",
-        ...corpoJson(idEditando === null ? { dados } : { id: idEditando, dados }),
+        ...corpoJson(
+          idEditando === null
+            ? { dados }
+            : { id: idEditando, dados, ...(aberto && edicaoAberta(aberto, dados)) },
+        ),
         precisa: "item",
       });
       setFormulario(null);
@@ -282,7 +322,8 @@ export default function PainelEventosInternos({
       else setSucesso(item.jaPublicado ? "Evento arquivado." : "Rascunho salvo.");
       await carregar();
     } catch (falha) {
-      setErro(textoDoErro(falha, "Não foi possível salvar o evento."));
+      setConflito(houveConflito(falha));
+      setErro(textoNoFormulario(falha, "Não foi possível salvar o evento."));
     } finally {
       setSalvando(false);
     }
@@ -297,19 +338,22 @@ export default function PainelEventosInternos({
       alteracoes.publicado || (item.publicado && alteracoes.situacao !== undefined);
     if (vaiPublicar && !(await confirmarPublicacao(item.titulo))) return false;
     setSalvando(true);
+    setConflito(false);
     setErro("");
     setSucesso("");
     try {
       await requisitar("/api/eventos", {
         method: "PUT",
-        ...corpoJson({ id: item.id, dados: alteracoes }),
+        ...corpoJson({ id: item.id, dados: alteracoes, ...edicaoAberta(item, alteracoes) }),
       });
       if (vaiPublicar) mostrarResultado(item.titulo);
       else setSucesso(mensagem);
       await carregar();
       return true;
     } catch (falha) {
+      setConflito(houveConflito(falha));
       setErro(textoDoErro(falha, "Não foi possível atualizar o evento."));
+      if (houveConflito(falha)) await carregar();
       return false;
     } finally {
       setSalvando(false);
@@ -362,6 +406,7 @@ export default function PainelEventosInternos({
 
   function abrirSituacao(item: EventoInterno) {
     setErro("");
+    setConflito(false);
     setSituacaoNova(item.situacao);
     setEventoSituacao(item);
   }
@@ -426,7 +471,8 @@ export default function PainelEventosInternos({
         sucesso={sucesso}
         erroLista={formulario ? "" : erroLista}
         tentarNovamente={() => void carregar()}
-        carregando={carregando}
+        carregando={carregando || salvando}
+        carregarAtual={formulario && conflito ? () => void carregarAtual() : undefined}
       />
       {formulario && idEditando !== null && <ArquivoPublicacao area="eventos" id={idEditando} />}
 
@@ -943,6 +989,16 @@ export default function PainelEventosInternos({
               disponíveis em Editar.
             </p>
             <AvisoErro texto={erro} classe="" />
+            {conflito && (
+              <button
+                type="button"
+                className="botao-secundario"
+                disabled={salvando}
+                onClick={() => void carregarAtual()}
+              >
+                Carregar versão atual
+              </button>
+            )}
             <div className="acoes-dialogo-anonimato">
               <button
                 type="button"
@@ -1010,6 +1066,8 @@ function normalizarEvento(registro: Record<string, unknown>): EventoInterno {
     return [];
   };
   return {
+    versao: Number(registro.versao),
+    salvo: registro,
     areaResponsavel: obterTexto(registro, "areaResponsavel") || "geral",
     id: (registro.id as Identificador) ?? crypto.randomUUID(),
     titulo: obterTexto(registro, "titulo", "nome"),

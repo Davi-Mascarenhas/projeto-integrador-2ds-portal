@@ -5,6 +5,10 @@ import "../scripts/registrar-typescript-testes.mjs";
 import test from "node:test";
 // monta caminhos locais
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
+import { entrarNoTeste } from "./apoio/aprovacoes.mjs";
+import { abrirPortalMemoria, migrar } from "./apoio/portal-memoria.mjs";
+import { anoVigente } from "./apoio/relogio.mjs";
 
 const raiz = process.cwd();
 
@@ -810,4 +814,1336 @@ test("protege as APIs administrativas e uploads de rascunho por construção", a
   assert.match(rotaEventos, /sincronizarArquivosDoEvento/);
   assert.match(arquivos, /!\(?await possuiReferenciaPublica\(chave\)/);
   assert.match(arquivos, /private, no-store/);
+});
+
+const json = async (resposta) => (await resposta).json();
+
+// abre um portal com uma chave de mata-mata pronta para receber resultados
+async function comChave(tarefa, { turmas = ["1A", "1B", "1C", "1D"], ...dados } = {}) {
+  const portal = await abrirPortalMemoria();
+  const { chamar, sqlite } = portal;
+  const api = "/api/interclasses";
+  const enviar = (corpo, esperado = 200) => json(chamar(api, { method: "PUT", corpo, esperado }));
+  try {
+    const { item } = await json(
+      chamar(api, {
+        method: "POST",
+        esperado: 201,
+        corpo: {
+          dados: {
+            nome: "Copa de teste",
+            ano: anoVigente(),
+            modalidade: "Futsal",
+            participantes: turmas.map((nome) => ({ nome })),
+            ...dados,
+          },
+        },
+      }),
+    );
+    const abrir = () => json(chamar(`${api}/${item.id}?todos=1`));
+    if (!dados.formato) await enviar({ acao: "gerar_chave", id: item.id });
+    await enviar({ id: item.id, dados: { publicado: true, chavePublicada: true } });
+    const jogos = async () => {
+      const { partidas, fases } = await abrir();
+      const primeira = partidas.filter((jogo) => jogo.faseId === fases[0]?.id);
+      return { semis: primeira, final: partidas.find((jogo) => !jogo.proximaPartidaId) };
+    };
+    const registrar = (jogo, dados, extras = {}, esperado = 200) =>
+      enviar(
+        { acao: "registrar_resultado", id: item.id, partidaId: jogo.id, dados, ...extras },
+        esperado,
+      );
+    const atualizar = (jogo, dados, extras = {}, esperado = 200) =>
+      enviar(
+        { acao: "atualizar_jogo", id: item.id, partidaId: jogo.id, dados, ...extras },
+        esperado,
+      );
+    const editar = (jogo, dados, extras = {}, esperado = 200) =>
+      enviar(
+        { entidade: "partidas", campeonatoId: item.id, id: jogo.id, dados, ...extras },
+        esperado,
+      );
+    // tudo o que uma gravação de resultado pode mudar
+    const retrato = () =>
+      ["partidas", "historico_resultados_partida", "campeonatos", "campeoes_campeonato"].map(
+        (tabela) =>
+          sqlite
+            .prepare(`SELECT * FROM ${tabela}`)
+            .all()
+            .map((linha) => ({ ...linha })),
+      );
+    await tarefa({
+      ...portal,
+      api,
+      id: item.id,
+      abrir,
+      jogos,
+      enviar,
+      registrar,
+      atualizar,
+      editar,
+      retrato,
+    });
+  } finally {
+    await portal.fechar();
+  }
+}
+const vitoria = (jogo, a = 2, b = 1) => ({
+  situacao: "encerrada",
+  placarA: a,
+  placarB: b,
+  vencedorId: a > b ? jogo.participanteAId : jogo.participanteBId,
+  formaVitoria: "Placar",
+});
+
+// executa outra ação no instante entre a leitura e a gravação do próximo lote
+function antesDoLote(d1, tarefa) {
+  const original = d1.batch;
+  d1.batch = async (comandos) => {
+    if (comandos.every(({ sql }) => /^\s*(SELECT|PRAGMA)/i.test(sql))) return original(comandos);
+    d1.batch = original;
+    await tarefa();
+    return original(comandos);
+  };
+}
+
+test("o resultado segue o placar, o desempate, o W.O. ou a folga", async () => {
+  const { conferirResultado } = await importarDominio("validacao");
+  const base = {
+    situacao: "encerrada",
+    formaVitoria: "Placar",
+    participanteAId: 10,
+    participanteBId: 11,
+    vencedorId: 10,
+    placarA: 2,
+    placarB: 1,
+    modalidade: "Futsal",
+  };
+  for (const [nome, dados, vencedorId] of [
+    ["vitória por placar", {}, 10],
+    ["vitória do segundo time", { placarA: 1, placarB: 9, vencedorId: 11 }, 11],
+    ["placar sem a forma escrita", { formaVitoria: "" }, 10],
+    [
+      "empate com pênaltis",
+      { placarA: 2, placarB: 2, vencedorId: 11, formaVitoria: "Pênaltis" },
+      11,
+    ],
+    ["empate com desempate", { placarA: 0, placarB: 0, formaVitoria: "Desempate" }, 10],
+    ["pênaltis somados ao placar", { placarA: 5, placarB: 4, formaVitoria: "Pênaltis" }, 10],
+    ["desclassificação de quem fez mais", { vencedorId: 11, formaVitoria: "Desclassificação" }, 11],
+    ["placar somado de dois jogos", { vencedorId: 11, formaVitoria: "Placar agregado" }, 11],
+    ["W.O. sem placar", { situacao: "wo", formaVitoria: "W.O.", placarA: null, placarB: null }, 10],
+    ["abandono com placar", { situacao: "wo", formaVitoria: "W.O.", vencedorId: 11 }, 11],
+    ["folga", { formaVitoria: "bye", participanteBId: null, placarA: null, placarB: null }, 10],
+    ["menor tempo", { modalidade: "Atletismo", placarA: 14, placarB: 12 }, 10],
+    ["jogo em andamento", { situacao: "em_andamento", vencedorId: null, formaVitoria: "" }, null],
+    [
+      "jogo sem adversário",
+      {
+        situacao: "agendada",
+        vencedorId: null,
+        participanteBId: null,
+        placarA: null,
+        placarB: null,
+      },
+      null,
+    ],
+  ])
+    assert.deepEqual(conferirResultado({ ...base, ...dados }), { vencedorId }, nome);
+
+  for (const [nome, dados, aviso] of [
+    ["9 a 1 com vitória de quem fez 1", { placarA: 9, vencedorId: 11 }, /placar/i],
+    [
+      "placar escrito por extenso",
+      { vencedorId: 11, formaVitoria: "Vitória por placar" },
+      /placar/i,
+    ],
+    ["sem a forma da vitória", { vencedorId: 11, formaVitoria: "" }, /placar/i],
+    ["pênaltis sem empate", { vencedorId: 11, formaVitoria: "Pênaltis" }, /placar/i],
+    ["empate sem desempate", { placarB: 2 }, /empate/i],
+    ["empate sem vencedor", { placarB: 2, vencedorId: null }, /vencedor/i],
+    ["vencedor de fora", { vencedorId: 99 }, /vencedor precisa participar/i],
+    ["uma turma só", { participanteBId: null }, /duas turmas/i],
+    ["W.O. com uma turma só", { situacao: "wo", participanteBId: null }, /duas turmas/i],
+    ["um placar só", { placarB: null }, /dois placares/i],
+    ["sem placar", { placarA: null, placarB: null }, /dois placares/i],
+    [
+      "um placar só na prorrogação",
+      { placarB: null, formaVitoria: "Prorrogação" },
+      /dois placares/i,
+    ],
+    ["folga com duas turmas", { formaVitoria: "bye" }, /folga/i],
+    ["vencedor antes do fim", { situacao: "agendada" }, /encerre/i],
+    ["empate no atletismo", { modalidade: "Atletismo", placarB: 2 }, /empate/i],
+  ])
+    assert.throws(
+      () => conferirResultado({ ...base, ...dados }),
+      (erro) => erro.status === 400 && aviso.test(erro.message),
+      nome,
+    );
+});
+
+test("nenhum caminho grava um resultado impossível nem mexe na chave", () =>
+  comChave(async ({ chamar, api, id, jogos, registrar, atualizar, editar, retrato }) => {
+    const { semis, final } = await jogos();
+    const [jogo] = semis;
+    const perdedor = { ...vitoria(jogo, 9, 1), vencedorId: jogo.participanteBId };
+    const empate = { ...vitoria(jogo, 1, 1), vencedorId: jogo.participanteAId };
+    const antes = retrato();
+    const criar = (dados) =>
+      chamar(api, {
+        method: "POST",
+        esperado: 400,
+        corpo: {
+          entidade: "partidas",
+          campeonatoId: id,
+          dados: {
+            faseId: jogo.faseId,
+            ordem: 90,
+            participanteAId: jogo.participanteAId,
+            participanteBId: jogo.participanteBId,
+            ...dados,
+          },
+        },
+      });
+    for (const dados of [perdedor, empate]) {
+      for (const gravar of [registrar, atualizar, editar]) await gravar(jogo, dados, {}, 400);
+      await criar(dados);
+    }
+    assert.deepEqual(retrato(), antes);
+
+    // a final ainda espera a outra semifinal
+    await registrar(jogo, vitoria(jogo));
+    const classificada = retrato();
+    const [lado, vencedorId] =
+      jogo.proximaPosicao === "a"
+        ? ["placarA", jogo.participanteAId]
+        : ["placarB", jogo.participanteAId];
+    const sozinha = {
+      situacao: "encerrada",
+      placarA: 1,
+      placarB: 1,
+      [lado]: 2,
+      vencedorId,
+      formaVitoria: "Placar",
+    };
+    for (const dados of [
+      sozinha,
+      { situacao: "wo", formaVitoria: "W.O.", vencedorId },
+      { situacao: "encerrada", formaVitoria: "bye", vencedorId },
+    ])
+      for (const gravar of [registrar, atualizar, editar]) await gravar(final, dados, {}, 400);
+    await criar({ ...sozinha, participanteAId: vencedorId, participanteBId: null, vencedorId });
+    assert.deepEqual(retrato(), classificada);
+  }));
+
+test("um placar antigo que hoje seria recusado continua abrindo e aceita outros ajustes", () =>
+  comChave(async ({ sqlite, chamar, api, id, jogos, registrar, atualizar, editar }) => {
+    const [jogo] = (await jogos()).semis;
+    await registrar(jogo, { ...vitoria(jogo, 9, 1), placarPublicado: true });
+    sqlite
+      .prepare(
+        "UPDATE partidas SET vencedor_id = participante_b_id, vencedor_nome = participante_b_nome WHERE id = ?",
+      )
+      .run(jogo.id);
+    sqlite
+      .prepare(`UPDATE partidas SET participante_${jogo.proximaPosicao}_id = ? WHERE id = ?`)
+      .run(jogo.participanteBId, jogo.proximaPartidaId);
+    const salvo = (await jogos()).semis.find((item) => item.id === jogo.id);
+    assert.deepEqual(
+      [salvo.placarA, salvo.placarB, salvo.vencedorId],
+      [9, 1, jogo.participanteBId],
+    );
+    const publico = await json(chamar(`${api}/${id}/jogos/${jogo.id}`));
+    assert.equal(publico.item.placarA, 9);
+    const mesmo = { ...vitoria(jogo, 9, 1), vencedorId: jogo.participanteBId };
+    const extras = { motivo: "Ajuste do local" };
+    for (const [local, gravar] of [
+      ["Quadra A", registrar],
+      ["Quadra B", atualizar],
+      ["Quadra C", editar],
+    ]) {
+      const { item } = await gravar(jogo, { ...mesmo, local }, extras);
+      assert.equal(item.local, local);
+      assert.equal(item.vencedorId, jogo.participanteBId);
+    }
+    // a correção continua pedindo o motivo e passa pela regra
+    await registrar(jogo, { ...mesmo, placarA: 8 }, extras, 400);
+    await registrar(jogo, vitoria(jogo, 9, 1), {}, 400);
+    const corrigido = await registrar(jogo, vitoria(jogo, 9, 1), {
+      motivo: "Vencedor corrigido",
+      confirmarImpacto: true,
+    });
+    assert.equal(corrigido.item.vencedorId, jogo.participanteAId);
+  }));
+
+test("empate, W.O. e folga avançam a turma certa", () =>
+  comChave(
+    async ({ jogos, registrar, atualizar, abrir }) => {
+      const { partidas } = await abrir();
+      const folga = partidas.find((jogo) => jogo.formaVitoria === "bye");
+      const alterada = await atualizar(folga, { resumo: "Avanço por folga", local: "Pátio" });
+      assert.equal(alterada.item.vencedorId, folga.vencedorId);
+      const jogo = partidas.find((item) => item.participanteAId && item.participanteBId);
+      await registrar(jogo, {
+        ...vitoria(jogo, 1, 1),
+        vencedorId: jogo.participanteBId,
+        formaVitoria: "Pênaltis",
+      });
+      const { final } = await jogos();
+      assert.ok(final.participanteAId && final.participanteBId);
+      await registrar(final, {
+        situacao: "wo",
+        formaVitoria: "W.O.",
+        vencedorId: jogo.participanteBId,
+      });
+      assert.equal((await jogos()).final.vencedorNome, jogo.participanteBNome);
+    },
+    { turmas: ["1A", "1B", "1C"] },
+  ));
+
+test("no mata-mata um campeão diferente do vencedor da final pede confirmação", () =>
+  comChave(async ({ sqlite, id, jogos, registrar, enviar, retrato, abrir }) => {
+    const { semis } = await jogos();
+    for (const jogo of semis) await registrar(jogo, vitoria(jogo));
+    const definir = (participanteId, extras = {}, esperado = 200) =>
+      enviar({ acao: "definir_campeao", id, participanteId, ...extras }, esperado);
+    const eliminada = semis[0].participanteBId;
+    let antes = retrato();
+    const semFinal = await definir(semis[0].participanteAId, {}, 409);
+    assert.match(semFinal.erro, /final ainda não tem vencedor/i);
+    assert.deepEqual(retrato(), antes);
+
+    const { final } = await jogos();
+    await registrar(final, vitoria(final));
+    antes = retrato();
+    const aviso = await definir(eliminada, {}, 409);
+    assert.equal(aviso.exigeConfirmacao, true);
+    assert.match(aviso.erro, new RegExp(`final.*${final.participanteANome}`, "i"));
+    assert.deepEqual(retrato(), antes);
+    assert.equal((await abrir()).item.campeao, null);
+
+    const { item } = await definir(eliminada, { confirmarDiferente: true });
+    assert.equal(item.campeao.participanteId, eliminada);
+    assert.equal(item.situacao, "encerrado");
+    const registro = sqlite
+      .prepare("SELECT * FROM historico_resultados_partida ORDER BY id DESC LIMIT 1")
+      .get();
+    assert.equal(registro.partida_id, final.id);
+    assert.match(registro.motivo, /campeão.*diferente/i);
+    assert.match(registro.motivo, new RegExp(semis[0].participanteBNome));
+    const acao = () =>
+      sqlite.prepare("SELECT resumo FROM acoes_painel ORDER BY id DESC LIMIT 1").get().resumo;
+    assert.match(acao(), /diferente do vencedor da final/i);
+
+    // o vencedor da final segue sem nenhuma pergunta
+    const total = retrato()[1].length;
+    await definir(final.participanteAId);
+    assert.equal(retrato()[1].length, total);
+    assert.equal(acao(), "Campeão do campeonato definido");
+  }));
+
+test("em outros formatos o campeão continua sendo escolhido livremente", () =>
+  comChave(
+    async ({ id, abrir, enviar, chamar, api }) => {
+      const { participantes } = await abrir();
+      const { item: fase } = await json(
+        chamar(api, {
+          method: "POST",
+          esperado: 201,
+          corpo: { entidade: "fases", campeonatoId: id, dados: { nome: "Final", ordem: 1 } },
+        }),
+      );
+      await chamar(api, {
+        method: "POST",
+        esperado: 201,
+        corpo: {
+          entidade: "partidas",
+          campeonatoId: id,
+          dados: {
+            faseId: fase.id,
+            ordem: 1,
+            situacao: "encerrada",
+            placarA: 3,
+            placarB: 0,
+            participanteAId: participantes[0].id,
+            participanteBId: participantes[1].id,
+            vencedorId: participantes[0].id,
+          },
+        },
+      });
+      const { item } = await enviar({
+        acao: "definir_campeao",
+        id,
+        participanteId: participantes[1].id,
+      });
+      assert.equal(item.campeao.participanteId, participantes[1].id);
+    },
+    { formato: "personalizada" },
+  ));
+
+test("duas edições do mesmo jogo não apagam uma à outra", () =>
+  comChave(async ({ jogos, registrar, atualizar, editar, retrato }) => {
+    const [jogo] = (await jogos()).semis;
+    const { versao } = jogo;
+    assert.ok(Number.isInteger(versao));
+    const { item } = await atualizar(jogo, vitoria(jogo, 3, 1), { versao, original: jogo });
+    assert.ok(item.versao > versao);
+    const antes = retrato();
+    // a segunda aba ainda guarda os dados de antes do resultado
+    const formulario = { ...jogo, local: "Quadra B" };
+    for (const gravar of [registrar, atualizar, editar])
+      for (const extras of [
+        { versao, original: jogo },
+        { versao },
+        // uma aba antiga não informa a versão
+        { versao: undefined },
+      ]) {
+        const recusa = await gravar(jogo, formulario, { ...extras, motivo: "Local" }, 409);
+        assert.equal(recusa.detalhes.conflito, true);
+        assert.equal(recusa.exigeConfirmacao, undefined);
+      }
+    assert.deepEqual(retrato(), antes);
+    assert.equal((await jogos()).semis.find(({ id }) => id === jogo.id).placarA, 3);
+    // com a versão atual a alteração passa e mantém o placar
+    const depois = await editar(jogo, { local: "Quadra B" }, { versao: item.versao });
+    assert.deepEqual([depois.item.local, depois.item.placarA], ["Quadra B", 3]);
+  }));
+
+test("um resultado salvo durante a gravação de outra edição não se perde", () =>
+  comChave(async ({ d1, jogos, registrar, editar, retrato }) => {
+    const [jogo] = (await jogos()).semis;
+    let antes;
+    antesDoLote(d1, async () => {
+      await registrar(jogo, vitoria(jogo, 4, 2), { versao: jogo.versao });
+      antes = retrato();
+    });
+    await editar(jogo, { local: "Quadra B" }, { versao: jogo.versao }, 409);
+    // nenhuma parte do pedido recusado fica gravada
+    assert.deepEqual(retrato(), antes);
+    const { semis, final } = await jogos();
+    assert.equal(semis.find(({ id }) => id === jogo.id).placarA, 4);
+    assert.ok([final.participanteAId, final.participanteBId].includes(jogo.participanteAId));
+  }));
+
+test("as duas semifinais encerradas juntas preenchem a final sem conflito", () =>
+  comChave(async ({ d1, jogos, registrar }) => {
+    const { semis } = await jogos();
+    antesDoLote(d1, () => registrar(semis[1], vitoria(semis[1]), { versao: semis[1].versao }));
+    await registrar(semis[0], vitoria(semis[0]), { versao: semis[0].versao });
+    const { final } = await jogos();
+    assert.deepEqual(
+      new Set([final.participanteAId, final.participanteBId]),
+      new Set(semis.map((jogo) => jogo.participanteAId)),
+    );
+  }));
+
+test("a final encerrada no meio de uma correção não é apagada sem confirmação", () =>
+  comChave(async ({ d1, jogos, registrar }) => {
+    const { semis } = await jogos();
+    for (const jogo of semis) await registrar(jogo, vitoria(jogo));
+    const { final, semis: atuais } = await jogos();
+    const alvo = atuais.find((jogo) => jogo.id === semis[0].id);
+    antesDoLote(d1, () => registrar(final, vitoria(final, 5, 3)));
+    const correcao = { ...vitoria(alvo, 3, 1) };
+    await registrar(alvo, correcao, { versao: alvo.versao, motivo: "Placar corrigido" });
+    // a mesma turma avança e o resultado da final permanece
+    assert.equal((await jogos()).final.placarA, 5);
+
+    const recente = (await jogos()).semis.find((jogo) => jogo.id === alvo.id);
+    const aviso = await registrar(
+      recente,
+      vitoria(recente, 1, 3),
+      { versao: recente.versao, motivo: "Vencedor corrigido" },
+      409,
+    );
+    assert.equal(aviso.exigeConfirmacao, true);
+    assert.equal((await jogos()).final.placarA, 5);
+  }));
+
+test("o avanço automático só recusa quem mexeu nos mesmos dados", () =>
+  comChave(async ({ jogos, registrar, atualizar, editar }) => {
+    const { semis, final } = await jogos();
+    await registrar(semis[0], vitoria(semis[0]));
+    // o formulário da final foi aberto antes de a turma avançar
+    const aberto = { versao: final.versao, original: final };
+    assert.notEqual((await jogos()).final.versao, final.versao);
+    const rapido = await atualizar(final, { ...final, horario: "10:00" }, aberto);
+    assert.equal(rapido.item.horario, "10:00");
+    const meio = (await jogos()).final;
+    await registrar(semis[1], vitoria(semis[1]));
+    const completo = await editar(
+      meio,
+      { ...meio, resumo: "Final" },
+      { versao: meio.versao, original: meio },
+    );
+    assert.deepEqual(
+      new Set([completo.item.participanteAId, completo.item.participanteBId]),
+      new Set(semis.map((jogo) => jogo.participanteAId)),
+    );
+    // escolher outra turma para a vaga já preenchida é uma disputa pelos mesmos dados
+    await editar(final, { ...final, participanteAId: semis[0].participanteBId }, aberto, 409);
+
+    // um placar digitado para outro confronto não vale para as turmas novas
+    const pronta = (await jogos()).final;
+    await registrar(
+      (await jogos()).semis.find((jogo) => jogo.id === semis[0].id),
+      vitoria(semis[0], 0, 2),
+      { motivo: "Vencedor corrigido", confirmarImpacto: true },
+    );
+    await atualizar(
+      pronta,
+      { ...pronta, situacao: "em_andamento", placarA: 1, placarB: 0 },
+      { versao: pronta.versao, original: pronta },
+      409,
+    );
+  }));
+
+test("toda gravação de jogo, evento e reunião aumenta a versão", async () => {
+  await comChave(async ({ sqlite, chamar, api, id, abrir, jogos, enviar, registrar, editar }) => {
+    const versoes = () =>
+      Object.fromEntries(
+        sqlite
+          .prepare("SELECT id, versao FROM partidas")
+          .all()
+          .map((linha) => [linha.id, linha.versao]),
+      );
+    const mudou = async (tarefa, ids, nome) => {
+      const antes = versoes();
+      await tarefa();
+      const depois = versoes();
+      for (const jogo of ids) assert.ok(depois[jogo] > antes[jogo], nome);
+    };
+    let { semis, final } = await jogos();
+    const todos = [...semis, final].map((jogo) => jogo.id);
+    await mudou(
+      () =>
+        enviar({
+          acao: "trocar_turmas",
+          id,
+          origem: { partidaId: semis[0].id, posicao: "a" },
+          destino: { partidaId: semis[1].id, posicao: "a" },
+        }),
+      todos,
+      "troca de turmas",
+    );
+    await mudou(() => editar(semis[0], { local: "Quadra" }), [semis[0].id], "edição");
+    const { participantes } = await abrir();
+    await mudou(
+      () =>
+        enviar({
+          entidade: "participantes",
+          id: participantes[0].id,
+          dados: { nomeExibicao: "Time" },
+        }),
+      (await jogos()).semis
+        .filter((jogo) =>
+          [jogo.participanteAId, jogo.participanteBId].includes(participantes[0].id),
+        )
+        .map((jogo) => jogo.id),
+      "nome da turma",
+    );
+    ({ semis, final } = await jogos());
+    await mudou(() => registrar(semis[0], vitoria(semis[0])), [semis[0].id, final.id], "avanço");
+    await mudou(
+      () =>
+        registrar(semis[0], vitoria(semis[0], 0, 1), {
+          motivo: "Correção",
+          confirmarImpacto: true,
+        }),
+      [semis[0].id, final.id],
+      "correção",
+    );
+    await enviar({ id, dados: { chavePublicada: false } });
+    await mudou(() => enviar({ id, dados: { chavePublicada: true } }), todos, "publicação");
+    await mudou(() => enviar({ acao: "gerar_chave", id, confirmar: true }), todos, "nova chave");
+    const novos = await jogos();
+    await mudou(
+      () => chamar(`${api}?entidade=partidas&id=${novos.semis[0].id}`, { method: "DELETE" }),
+      [novos.semis[0].id],
+      "arquivo do jogo",
+    );
+    await mudou(
+      () => chamar(`${api}?entidade=fases&id=${novos.semis[0].faseId}`, { method: "DELETE" }),
+      novos.semis.map((jogo) => jogo.id),
+      "arquivo da fase",
+    );
+  });
+});
+
+test("só um motivo reconhecido explica o empate ou a vitória de quem fez menos", async () => {
+  const { conferirResultado } = await importarDominio("validacao");
+  const conferir = (formaVitoria, placarA, placarB) => () =>
+    conferirResultado({
+      situacao: "encerrada",
+      formaVitoria,
+      participanteAId: 10,
+      participanteBId: 11,
+      vencedorId: 11,
+      placarA,
+      placarB,
+      modalidade: "Futsal",
+    });
+  const recusa = (erro) =>
+    erro.status === 400 &&
+    /Decisão da organização: …/.test(erro.message) &&
+    /ênaltis|Desis/.test(erro.message);
+  for (const texto of [
+    "Desclassificação",
+    "2B DESCLASSIFICADA pela arbitragem",
+    "eliminacao por atraso",
+    "Turma eliminada",
+    "Desistência da outra equipe",
+    "abandono de quadra",
+    "Irregularidade na inscrição",
+    "punição",
+    "conforme o Regulamento, art. 4",
+    "Recurso aceito",
+    "Decisão da organização: troca de turno",
+    "decisao da comissão organizadora por falta de luz",
+    "Decisão da diretoria: quadra interditada",
+    "Desclassificação, decisão da organização",
+    "Placar final revisto por desclassificação",
+    "Placar agregado",
+  ]) {
+    conferir(texto, 9, 1)();
+    conferir(texto, 2, 2)();
+  }
+  for (const texto of [
+    "Pênaltis",
+    "3 a 2 nos PENALTIS",
+    "prorrogacao",
+    "Gol na prorrogação",
+    "Desempate",
+    "Sorteio",
+    "set extra",
+    "Ponto  extra",
+    "dois sets extras",
+    "pontos extras",
+    "Melhor campanha",
+    "Saldo de gols no grupo",
+    "SALDO DE PONTOS",
+    "saldo de sets",
+    "Confronto direto",
+    "indice tecnico",
+    "tie-break",
+  ]) {
+    conferir(texto, 2, 2)();
+    assert.throws(conferir(texto, 9, 1), recusa, texto);
+  }
+  for (const texto of [
+    "",
+    "Placar",
+    "Placar final",
+    "Gols",
+    "Mais pontos",
+    "Tempo normal",
+    "Tempo regulamentar",
+    "Resultado do jogo",
+    "Vitória bonita",
+    "No percurso",
+    "Sem prorrogação nem pênaltis",
+    "Não houve desempate",
+    "Não houve nenhuma desclassificação. Vitória por placar",
+    "Sem nenhum recurso",
+    "Nenhuma punição",
+  ]) {
+    assert.throws(conferir(texto, 9, 1), recusa, texto);
+    assert.throws(conferir(texto, 2, 2), recusa, texto);
+  }
+  // citar quem decidiu não basta para explicar o resultado
+  for (const texto of [
+    "Decisão da organização",
+    "decisao da organização: …",
+    "DECISÃO DA COMISSÃO ORGANIZADORA -",
+    "Vitória por decisão da diretoria",
+  ])
+    for (const [a, b] of [
+      [9, 1],
+      [2, 2],
+      [null, null],
+    ])
+      assert.throws(
+        conferir(texto, a, b),
+        (erro) => erro.status === 400 && /motivo depois de/.test(erro.message),
+        texto,
+      );
+  // o placar que já aponta o vencedor aceita qualquer texto
+  conferir("Vitória bonita", 1, 9)();
+});
+
+test("a forma da vitória é salva como foi escrita em todos os caminhos", () =>
+  comChave(async ({ jogos, registrar, atualizar, editar }) => {
+    const [jogo, outro] = (await jogos()).semis;
+    for (const gravar of [registrar, atualizar, editar]) {
+      await gravar(jogo, { ...vitoria(jogo, 2, 2), formaVitoria: "Placar final" }, {}, 400);
+      await gravar(
+        jogo,
+        { ...vitoria(jogo, 9, 1), vencedorId: jogo.participanteBId, formaVitoria: "Placar final" },
+        {},
+        400,
+      );
+    }
+    const texto = "3 a 2 nos PENALTIS, quadra 2";
+    const { item } = await atualizar(jogo, { ...vitoria(jogo, 2, 2), formaVitoria: texto });
+    assert.equal(item.formaVitoria, texto);
+    const motivo = "decisao da organização: turma trocada";
+    const invertido = await registrar(outro, {
+      ...vitoria(outro, 9, 1),
+      vencedorId: outro.participanteBId,
+      formaVitoria: motivo,
+    });
+    assert.equal(invertido.item.formaVitoria, motivo);
+  }));
+
+test("W.O. e folga contraditórios dizem qual opção escolher", () =>
+  comChave(async ({ chamar, api, id, jogos, registrar, atualizar, editar, retrato }) => {
+    const [jogo] = (await jogos()).semis;
+    const vencedorId = jogo.participanteAId;
+    const antes = retrato();
+    for (const [dados, aviso] of [
+      [
+        { situacao: "wo", formaVitoria: "Folga", vencedorId },
+        /situação Vitória por W\.O\..*forma/i,
+      ],
+      [{ situacao: "wo", formaVitoria: "bye", vencedorId }, /situação Vitória por W\.O\..*forma/i],
+      [{ situacao: "encerrada", formaVitoria: "Folga", vencedorId }, /escolha W\.O\./i],
+      [
+        { situacao: "encerrada", placarA: 1, placarB: 0, formaVitoria: "W.O.", vencedorId },
+        /escolha a situação Vitória por W\.O\./i,
+      ],
+      [
+        {
+          situacao: "encerrada",
+          placarA: 1,
+          placarB: 0,
+          formaVitoria: "Vitória por WO",
+          vencedorId,
+        },
+        /escolha a situação Vitória por W\.O\./i,
+      ],
+    ]) {
+      for (const gravar of [registrar, atualizar, editar])
+        assert.match((await gravar(jogo, dados, {}, 400)).erro, aviso);
+      await chamar(api, {
+        method: "POST",
+        esperado: 400,
+        corpo: {
+          entidade: "partidas",
+          campeonatoId: id,
+          dados: {
+            faseId: jogo.faseId,
+            ordem: 90,
+            participanteAId: jogo.participanteAId,
+            participanteBId: jogo.participanteBId,
+            ...dados,
+          },
+        },
+      });
+    }
+    assert.deepEqual(retrato(), antes);
+    // o botão de W.O. da tela limpa o placar e escreve a forma
+    await atualizar(jogo, {
+      situacao: "wo",
+      placarA: null,
+      placarB: null,
+      formaVitoria: "W.O.",
+      vencedorId,
+    });
+  }));
+
+for (const modalidade of [
+  "Atletismo",
+  "Corrida de rua",
+  "Natação",
+  "Revezamento 4x100",
+  "Xadrez",
+  "Damas",
+  "Jogo de damas",
+  "Jogos de tabuleiro",
+])
+  test(`${modalidade} aceita vencedor sem placar`, () =>
+    comChave(
+      async ({ jogos, registrar, atualizar }) => {
+        const [jogo, outro] = (await jogos()).semis;
+        const semPlacar = (alvo) => ({
+          situacao: "encerrada",
+          placarA: null,
+          placarB: null,
+          vencedorId: alvo.participanteBId,
+          formaVitoria: "",
+        });
+        const { item } = await registrar(jogo, semPlacar(jogo));
+        assert.equal(item.vencedorId, jogo.participanteBId);
+        await atualizar(outro, semPlacar(outro));
+      },
+      { modalidade },
+    ));
+
+test("no xadrez o maior placar informado continua vencendo", () =>
+  comChave(
+    async ({ jogos, registrar, atualizar, editar }) => {
+      const [jogo] = (await jogos()).semis;
+      const invertido = { ...vitoria(jogo, 2, 1), vencedorId: jogo.participanteBId };
+      for (const gravar of [registrar, atualizar, editar])
+        assert.match((await gravar(jogo, invertido, {}, 400)).erro, /outra turma/);
+      await registrar(jogo, { ...vitoria(jogo, 2, 1), formaVitoria: "Xeque-mate" });
+    },
+    { modalidade: "Xadrez" },
+  ));
+
+test("a folga fica sem placar e a antiga continua aceitando detalhes", () =>
+  comChave(
+    async ({ sqlite, chamar, api, id, abrir, registrar, atualizar, editar }) => {
+      const ler = async () => (await abrir()).partidas.find((jogo) => jogo.formaVitoria === "bye");
+      const folga = await ler();
+      const turma = folga.participanteAId ?? folga.participanteBId;
+      const comPlacar = {
+        situacao: "encerrada",
+        formaVitoria: "Folga",
+        vencedorId: turma,
+        placarA: 8,
+        placarB: 0,
+      };
+      const motivo = { motivo: "Correção" };
+      for (const gravar of [registrar, editar])
+        assert.match((await gravar(folga, comPlacar, motivo, 400)).erro, /placar em branco/);
+      // a atualização rápida só recebe os detalhes da folga
+      assert.equal((await atualizar(folga, comPlacar)).item.placarA, null);
+      const criar = (dados, esperado) =>
+        json(
+          chamar(api, {
+            method: "POST",
+            esperado,
+            corpo: {
+              entidade: "partidas",
+              campeonatoId: id,
+              dados: { faseId: folga.faseId, ordem: 90, participanteAId: turma, ...dados },
+            },
+          }),
+        );
+      assert.match((await criar(comPlacar, 400)).erro, /placar em branco/);
+      await criar({ ...comPlacar, placarA: null, placarB: null }, 201);
+      // o placar antigo da folga não impede mudar os detalhes
+      sqlite.prepare("UPDATE partidas SET placar_a = 8, placar_b = 0 WHERE id = ?").run(folga.id);
+      const detalhes = { local: "Pátio", data: `${anoVigente()}-06-10`, resumo: "Folga" };
+      for (const gravar of [registrar, atualizar, editar]) {
+        const { item } = await gravar(await ler(), detalhes, motivo);
+        assert.equal(item.local, "Pátio");
+        assert.deepEqual([item.placarA, item.vencedorId], [8, turma]);
+        sqlite.prepare("UPDATE partidas SET local = '' WHERE id = ?").run(folga.id);
+      }
+    },
+    { turmas: ["1A", "1B", "1C"] },
+  ));
+
+test("a criação de partida sem placar só aceita uma decisão fora de quadra", () =>
+  comChave(async ({ chamar, api, id, jogos }) => {
+    const [jogo] = (await jogos()).semis;
+    let ordem = 90;
+    const criar = (formaVitoria, esperado) =>
+      chamar(api, {
+        method: "POST",
+        esperado,
+        corpo: {
+          entidade: "partidas",
+          campeonatoId: id,
+          dados: {
+            faseId: jogo.faseId,
+            ordem: ordem++,
+            situacao: "encerrada",
+            participanteAId: jogo.participanteAId,
+            participanteBId: jogo.participanteBId,
+            vencedorId: jogo.participanteAId,
+            formaVitoria,
+          },
+        },
+      });
+    for (const forma of ["", "Placar", "Pênaltis", "Vitória bonita"]) await criar(forma, 400);
+    for (const forma of ["Desistência", "Sorteio", "Melhor campanha"]) await criar(forma, 201);
+  }));
+
+test("o que é arquivado ou excluído no meio de uma gravação de jogo não muda nada", async () => {
+  for (const alvo of ["campeonato", "fase", "jogo"])
+    for (const caminho of ["registrar", "atualizar", "editar", "resultado completo", "criar"])
+      await comChave(async (portal) => {
+        const { sqlite, d1, chamar, api, id, jogos, retrato } = portal;
+        const { final } = await jogos();
+        const { semis } = await jogos();
+        // a final não alimenta ninguém e pode ser arquivada
+        const jogo = alvo === "jogo" ? final : semis[0];
+        if (alvo === "jogo")
+          for (const semi of semis)
+            sqlite
+              .prepare(
+                "UPDATE partidas SET proxima_partida_id = NULL, proxima_posicao = '' WHERE id = ?",
+              )
+              .run(semi.id);
+        const destino = {
+          campeonato: `${api}?id=${id}`,
+          fase: `${api}?entidade=fases&id=${jogo.faseId}`,
+          jogo: `${api}?entidade=partidas&id=${jogo.id}`,
+        }[alvo];
+        let antes;
+        antesDoLote(d1, async () => {
+          await chamar(destino, { method: "DELETE" });
+          antes = retrato();
+        });
+        const aberto = { versao: jogo.versao, original: jogo };
+        const nome = `${caminho} com ${alvo} arquivado`;
+        let resposta;
+        const resultado = alvo === "jogo" ? { situacao: "em_andamento" } : vitoria(jogo);
+        if (caminho === "registrar")
+          resposta = await portal.registrar(jogo, resultado, aberto, 409);
+        if (caminho === "atualizar")
+          resposta = await portal.atualizar(jogo, { local: "Pátio" }, aberto, 409);
+        if (caminho === "editar")
+          resposta = await portal.editar(jogo, { local: "Pátio" }, aberto, 409);
+        if (caminho === "resultado completo")
+          resposta = await portal.editar(jogo, resultado, aberto, 409);
+        if (caminho === "criar") {
+          if (alvo === "jogo") return;
+          resposta = await json(
+            chamar(api, {
+              method: "POST",
+              esperado: 409,
+              corpo: {
+                entidade: "partidas",
+                campeonatoId: id,
+                dados: { faseId: jogo.faseId, ordem: 90 },
+              },
+            }),
+          );
+        }
+        assert.match(resposta.erro, /arquivado/i, nome);
+        assert.equal(resposta.exigeConfirmacao, undefined, nome);
+        assert.deepEqual(retrato(), antes, nome);
+      });
+});
+
+test("a chave e o campeão não mudam em um campeonato arquivado no meio do pedido", () =>
+  comChave(async ({ d1, sqlite, chamar, api, id, jogos, enviar, abrir, retrato }) => {
+    const { semis } = await jogos();
+    const { participantes } = await abrir();
+    for (const corpo of [
+      {
+        acao: "trocar_turmas",
+        origem: { partidaId: semis[0].id, posicao: "a" },
+        destino: { partidaId: semis[1].id, posicao: "a" },
+      },
+      { acao: "gerar_chave", confirmar: true },
+      { acao: "definir_campeao", participanteId: participantes[0].id, confirmarDiferente: true },
+      { dados: { descricao: "Texto novo", publicado: true } },
+    ]) {
+      let antes;
+      antesDoLote(d1, async () => {
+        await chamar(`${api}?id=${id}`, { method: "DELETE" });
+        antes = retrato();
+      });
+      const recusa = await enviar({ id, ...corpo }, 409);
+      assert.match(recusa.erro, /arquivado/i);
+      assert.deepEqual(retrato(), antes);
+      sqlite.exec("UPDATE campeonatos SET ativo = 1, publicado = 1, arquivado_em = NULL");
+    }
+  }));
+
+for (const alvo of ["fases", "partidas"])
+  test(`o que sai de ${alvo} no meio do pedido não é ignorado pela chave nem pelo campeão`, async () => {
+    for (const acao of ["definir_campeao", "trocar_turmas", "gerar_chave"])
+      await comChave(async ({ d1, sqlite, chamar, api, id, jogos, registrar, enviar, retrato }) => {
+        const { semis, final } = await jogos();
+        const campeao = semis[0].participanteAId;
+        if (acao === "definir_campeao") {
+          for (const jogo of semis) await registrar(jogo, vitoria(jogo));
+          const atual = (await jogos()).final;
+          await registrar(atual, { ...vitoria(atual), vencedorId: campeao });
+        }
+        const corpo = {
+          definir_campeao: { participanteId: campeao },
+          trocar_turmas: {
+            origem: { partidaId: semis[0].id, posicao: "a" },
+            destino: { partidaId: semis[1].id, posicao: "a" },
+          },
+          gerar_chave: { confirmar: true },
+        }[acao];
+        // a final só pode ser arquivada quando nenhum jogo leva até ela
+        if (alvo === "partidas")
+          sqlite.exec("UPDATE partidas SET proxima_partida_id = NULL, proxima_posicao = ''");
+        let antes;
+        antesDoLote(d1, async () => {
+          const alvoId = alvo === "fases" ? final.faseId : final.id;
+          await chamar(`${api}?entidade=${alvo}&id=${alvoId}`, { method: "DELETE" });
+          antes = retrato();
+        });
+        const recusa = await enviar({ id, acao, ...corpo }, 409);
+        assert.match(recusa.erro, /arquivado/i, acao);
+        assert.equal(recusa.detalhes.conflito, true, acao);
+        assert.deepEqual(retrato(), antes, acao);
+      });
+  });
+
+test("um jogo excluído com o rascunho no meio do pedido não deixa histórico", () =>
+  comChave(async ({ d1, sqlite, chamar, api }) => {
+    const { item } = await json(
+      chamar(api, {
+        method: "POST",
+        esperado: 201,
+        corpo: {
+          dados: {
+            nome: "Rascunho",
+            ano: anoVigente(),
+            modalidade: "Futsal",
+            participantes: [{ nome: "1A" }, { nome: "1B" }],
+          },
+        },
+      }),
+    );
+    await chamar(api, { method: "PUT", corpo: { acao: "gerar_chave", id: item.id } });
+    const { partidas } = await json(chamar(`${api}/${item.id}?todos=1`));
+    antesDoLote(d1, () => chamar(`${api}?id=${item.id}&acao=excluir`, { method: "DELETE" }));
+    const total = () =>
+      sqlite.prepare("SELECT COUNT(*) total FROM historico_resultados_partida").get().total;
+    await chamar(api, {
+      method: "PUT",
+      esperado: 404,
+      corpo: { entidade: "partidas", id: partidas[0].id, dados: { local: "Pátio" } },
+    });
+    assert.equal(total(), 0);
+  }));
+
+const registros = [
+  {
+    api: "/api/eventos",
+    tabela: "eventos_internos",
+    novo: { titulo: "Gincana", dataInicial: `${anoVigente()}-05-10` },
+    texto: "descricao",
+  },
+  {
+    api: "/api/reunioes",
+    tabela: "reunioes",
+    novo: { titulo: "Assembleia", tipo: "representantes", data: `${anoVigente()}-05-10` },
+    texto: "ata",
+  },
+];
+for (const { api, tabela, novo, texto } of registros)
+  test(`duas abas editando ${tabela} recebem 200 e 409`, async () => {
+    const { chamar, sqlite, d1, fechar } = await abrirPortalMemoria();
+    try {
+      const { item } = await json(
+        chamar(api, { method: "POST", corpo: { dados: novo }, esperado: 201 }),
+      );
+      const abrir = async () => (await json(chamar(`${api}/${item.id}?todos=1`))).item;
+      const lido = await abrir();
+      const aberto = lido.item ?? lido;
+      const ler = async () => {
+        const atual = await abrir();
+        return atual.item ?? atual;
+      };
+      assert.equal(item.versao, aberto.versao);
+      const salvar = (dados, extras = {}, esperado = 200) =>
+        json(chamar(api, { method: "PUT", corpo: { id: item.id, dados, ...extras }, esperado }));
+      const { versao } = aberto;
+      const { item: salvo } = await salvar(
+        { ...aberto, [texto]: "Primeira aba" },
+        { versao, original: aberto },
+      );
+      assert.ok(salvo.versao > versao);
+      const linha = () => ({ ...sqlite.prepare(`SELECT * FROM ${tabela}`).get() });
+      const antes = linha();
+      for (const extras of [{ versao, original: aberto }, { versao }, { versao: undefined }]) {
+        const recusa = await salvar({ ...aberto, local: "Pátio" }, extras, 409);
+        assert.equal(recusa.detalhes.conflito, true);
+      }
+      assert.deepEqual(linha(), antes);
+
+      // um atalho que muda outro campo não apaga nem recusa à toa
+      const { item: situado } = await salvar(
+        { situacao: "em_andamento" },
+        { versao, original: aberto },
+      );
+      assert.equal(situado[texto], "Primeira aba");
+
+      // a disputa no instante da gravação também é recusada
+      const disputa = await ler();
+      antesDoLote(d1, () => salvar({ [texto]: "Chegou antes" }, { versao: disputa.versao }));
+      const documento = { titulo: "Anexo", url: "https://exemplo.com/anexo.pdf" };
+      const lote =
+        tabela === "reunioes" ? { documentosNovos: [documento] } : { documentos: [documento.url] };
+      await salvar({ [texto]: "Chegou depois", ...lote }, { versao: disputa.versao }, 409);
+      assert.equal((await ler())[texto], "Chegou antes");
+      const anexos = tabela === "reunioes" ? "documentos_reuniao" : "documentos_eventos";
+      assert.equal(sqlite.prepare(`SELECT COUNT(*) total FROM ${anexos}`).get().total, 0);
+
+      // publicar, trocar a área e arquivar também contam
+      let ultima = (await ler()).versao;
+      for (const acao of [
+        () => salvar({ publicado: true }),
+        () => salvar({ areaResponsavel: "cultura" }),
+        () => chamar(`${api}?id=${item.id}&acao=arquivar`, { method: "DELETE" }),
+      ]) {
+        const resposta = await acao();
+        const atual = await ler();
+        assert.ok(atual.versao > ultima);
+        if (resposta.item) assert.equal(resposta.item.versao, atual.versao);
+        ultima = atual.versao;
+      }
+      // o formulário aberto antes do arquivo não coloca o registro de volta no ar
+      await salvar(
+        { ...disputa, publicado: true, arquivado: false },
+        { versao: disputa.versao, original: disputa },
+        409,
+      );
+      assert.equal((await ler()).publicado, false);
+
+      // o site público não mostra a versão
+      await salvar({ publicado: true, ativo: true, arquivado: false });
+      assert.doesNotMatch(await (await chamar(`${api}/${item.id}`)).text(), /"versao"/);
+    } finally {
+      await fechar();
+    }
+  });
+
+for (const { api, tabela, novo } of registros) {
+  const eventos = tabela === "eventos_internos";
+  const anexos = eventos ? "documentos_eventos" : "documentos_reuniao";
+  const anexar = (nome) => {
+    const url = `https://exemplo.com/${nome}.pdf`;
+    return eventos
+      ? { documentos: [url] }
+      : { documentosNovos: [{ titulo: nome, linkExterno: url }] };
+  };
+  // abre o portal com um registro e as ações usadas nas disputas
+  const comRegistro = (tarefa) => async () => {
+    const portal = await abrirPortalMemoria();
+    const { chamar, sqlite, senhaAdmin } = portal;
+    try {
+      const criar = async (dados, extras = {}) =>
+        (
+          await json(
+            chamar(api, {
+              method: "POST",
+              esperado: 201,
+              corpo: { dados: { ...novo, ...dados } },
+              ...extras,
+            }),
+          )
+        ).item;
+      const salvar = (id, dados, extras = {}, esperado = 200, opcoes = {}) =>
+        json(chamar(api, { method: "PUT", corpo: { id, dados, ...extras }, esperado, ...opcoes }));
+      const linhas = (nome) =>
+        sqlite
+          .prepare(`SELECT * FROM ${nome}`)
+          .all()
+          .map((linha) => ({ ...linha }));
+      const entrar = async (cargo) => {
+        const conta = await json(
+          chamar("/api/acessos", {
+            method: "POST",
+            esperado: 201,
+            corpo: {
+              cargo,
+              nome: "Pessoa",
+              login: "restrito",
+              senhaAtual: senhaAdmin,
+              confirmado: true,
+            },
+          }),
+        );
+        return entrarNoTeste(chamar, conta.login, conta.senha);
+      };
+      await tarefa({
+        ...portal,
+        criar,
+        salvar,
+        linhas,
+        entrar,
+        item: await criar(anexar("original")),
+      });
+    } finally {
+      await portal.fechar();
+    }
+  };
+
+  test(
+    `${tabela}: o endereço reaproveitado no meio do pedido não troca os anexos`,
+    comRegistro(async ({ d1, chamar, criar, salvar, linhas, item }) => {
+      let antes;
+      antesDoLote(d1, async () => {
+        await chamar(`${api}?id=${item.id}&acao=excluir`, { method: "DELETE" });
+        const outro = await criar({ slug: item.slug, ...anexar("outro") });
+        assert.equal(outro.slug, item.slug);
+        antes = [linhas(tabela), linhas(anexos)];
+      });
+      await salvar(item.id, { local: "Pátio", ...anexar("pedido") }, { versao: item.versao }, 404);
+      assert.deepEqual([linhas(tabela), linhas(anexos)], antes);
+    }),
+  );
+
+  test(
+    `${tabela}: o arquivo feito no meio do pedido recusa a gravação`,
+    comRegistro(async ({ d1, chamar, salvar, linhas, item }) => {
+      await salvar(item.id, { publicado: true });
+      const versao = linhas(tabela)[0].versao;
+      let antes;
+      antesDoLote(d1, async () => {
+        await chamar(`${api}?id=${item.id}&acao=arquivar`, { method: "DELETE" });
+        antes = [linhas(tabela), linhas(anexos)];
+      });
+      // o atalho da situação não envia o campo do arquivo
+      const recusa = await salvar(
+        item.id,
+        { situacao: "em_andamento" },
+        { versao, original: { situacao: item.situacao } },
+        409,
+      );
+      assert.match(recusa.erro, /arquivado/i);
+      assert.equal(recusa.detalhes.conflito, true);
+      assert.deepEqual([linhas(tabela), linhas(anexos)], antes);
+    }),
+  );
+
+  test(
+    `${tabela}: a área muda junto com o registro e na mesma versão`,
+    comRegistro(async ({ d1, criar, salvar, linhas, item }) => {
+      // a criação já nasce na área escolhida
+      const social = await criar({ titulo: "Da área social", areaResponsavel: "social" });
+      assert.deepEqual([social.areaResponsavel, social.versao], ["social", 1]);
+      const { item: editado } = await salvar(item.id, {
+        local: "Pátio",
+        areaResponsavel: "cultura",
+      });
+      assert.deepEqual([editado.areaResponsavel, editado.versao], ["cultura", item.versao + 1]);
+
+      // duas pessoas escolhem áreas diferentes ao mesmo tempo
+      const aberto = { versao: editado.versao, original: editado };
+      antesDoLote(d1, () => salvar(item.id, { areaResponsavel: "social" }, aberto));
+      const recusa = await salvar(item.id, { areaResponsavel: "esportes" }, aberto, 409);
+      assert.equal(recusa.detalhes.conflito, true);
+      const linha = () => linhas(tabela).find(({ id }) => id === item.id);
+      assert.equal(linha().area_responsavel, "social");
+      // uma gravação recusada não deixa a área mudada
+      const antes = linha();
+      await salvar(item.id, { titulo: "", areaResponsavel: "cultura" }, {}, 400);
+      assert.deepEqual(linha(), antes);
+    }),
+  );
+
+  test(
+    `${tabela}: o cargo restrito só grava na própria área`,
+    comRegistro(async ({ d1, criar, salvar, linhas, entrar }) => {
+      const jar = await entrar("coe-presidente");
+      const proprio = await criar({ titulo: "Eleição", areaResponsavel: "social" }, { jar });
+      const area = proprio.areaResponsavel;
+      assert.notEqual(area, "social");
+      const { item: editado } = await salvar(
+        proprio.id,
+        { local: "Pátio", areaResponsavel: "social" },
+        {},
+        200,
+        { jar },
+      );
+      assert.equal(editado.areaResponsavel, area);
+      // o registro foi para outra área depois da conferência do acesso
+      let antes;
+      antesDoLote(d1, async () => {
+        await salvar(proprio.id, { areaResponsavel: "social" });
+        antes = linhas(tabela);
+      });
+      await salvar(
+        proprio.id,
+        { local: "Quadra" },
+        { versao: editado.versao, original: { local: editado.local } },
+        403,
+        { jar },
+      );
+      assert.deepEqual(linhas(tabela), antes);
+    }),
+  );
+
+  test(
+    `${tabela}: o erro da versão de outra tabela não vira conflito`,
+    comRegistro(async ({ d1, salvar, item }) => {
+      const { batch } = d1;
+      for (const [texto, esperado] of [
+        ["NOT NULL constraint failed: outra.versao", 500],
+        [`D1_ERROR: NOT NULL constraint failed: ${tabela}.versao: SQLITE_CONSTRAINT`, 409],
+      ]) {
+        d1.batch = async (comandos) => {
+          if (comandos.every(({ sql }) => /^\s*SELECT/i.test(sql))) return batch(comandos);
+          throw new Error(texto);
+        };
+        const resposta = await salvar(
+          item.id,
+          { local: "Pátio" },
+          { versao: item.versao },
+          esperado,
+        );
+        assert.equal(Boolean(resposta.detalhes?.conflito), esperado === 409);
+      }
+      d1.batch = batch;
+    }),
+  );
+}
+
+test("a coluna de versão chega aos registros antigos sem perder dados", async () => {
+  const { garantirBanco } = await import(`../db/inicializar.ts?versao=${Math.random()}`);
+  const { ambienteDaRequisicao } = await import("../worker/ambiente.ts");
+  const { lerEstrutura } = await import("../scripts/lib/compatibilidade-migracoes.mjs");
+  const previa = async (sqlite) => {
+    const prepare = (sql, valores = []) => ({
+      bind: (...recebidos) => prepare(sql, recebidos),
+      first: async () => sqlite.prepare(sql).get(...valores) ?? null,
+      all: async () => ({ results: sqlite.prepare(sql).all(...valores) }),
+      run: async () => sqlite.prepare(sql).run(...valores),
+    });
+    const DB = { prepare, batch: async (lista) => Promise.all(lista.map((item) => item.all())) };
+    await ambienteDaRequisicao.run({ DB }, () => garantirBanco());
+  };
+  const tabelas = ["partidas", "eventos_internos", "reunioes"];
+  const estruturas = [];
+  for (const atualizar of [migrar, previa]) {
+    const sqlite = new DatabaseSync(":memory:");
+    try {
+      await migrar(sqlite, "0025");
+      sqlite.exec(`INSERT INTO campeonatos (id, slug, nome, modalidade) VALUES (1, 'copa', 'Copa', 'Futsal');
+        INSERT INTO fases_campeonato (id, campeonato_id, nome) VALUES (1, 1, 'Final');
+        INSERT INTO participantes_campeonato (id, campeonato_id, nome, nome_normalizado) VALUES (1, 1, '1A', '1a'), (2, 1, '1B', '1b');
+        INSERT INTO partidas (id, campeonato_id, fase_id, participante_a_id, participante_b_id, placar_a, placar_b, vencedor_id, situacao)
+          VALUES (1, 1, 1, 1, 2, 9, 1, 2, 'encerrada');
+        INSERT INTO eventos_internos (slug, titulo) VALUES ('gincana', 'Gincana');
+        INSERT INTO reunioes (slug, titulo, tipo) VALUES ('ata', 'Ata', 'representantes');`);
+      const contar = () =>
+        lerEstrutura(sqlite).map(({ nome }) => [
+          nome,
+          sqlite.prepare(`SELECT COUNT(*) total FROM "${nome}"`).get().total,
+        ]);
+      const lista = (nome) =>
+        sqlite
+          .prepare(`SELECT * FROM ${nome}`)
+          .all()
+          .map((linha) => ({ ...linha }));
+      const antes = { total: contar(), linhas: tabelas.map(lista) };
+      await atualizar(sqlite);
+      if (atualizar === migrar) assert.deepEqual(contar(), antes.total);
+      assert.deepEqual(
+        tabelas.map(lista),
+        antes.linhas.map((linhas) => linhas.map((linha) => ({ ...linha, versao: 1 }))),
+      );
+      // uma nova abertura mantém a versão e a mesma contagem
+      sqlite.exec("UPDATE partidas SET versao = 7");
+      const pronto = contar();
+      await atualizar(sqlite);
+      assert.equal(sqlite.prepare("SELECT versao FROM partidas").get().versao, 7);
+      assert.deepEqual(contar(), pronto);
+      estruturas.push(
+        lerEstrutura(sqlite).map((tabela) => ({
+          ...tabela,
+          colunas: tabela.colunas.toSorted((a, b) => a.nome.localeCompare(b.nome)),
+        })),
+      );
+    } finally {
+      sqlite.close();
+    }
+  }
+  assert.deepEqual(estruturas[0], estruturas[1]);
 });

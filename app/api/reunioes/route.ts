@@ -21,8 +21,9 @@ import {
 } from "../../eventos/banco";
 import { dadosDoCorpo, ErroEventos, objetoRecebido } from "../../eventos/validacao";
 import {
+  areaDoPedido,
   conferirArquivosAnexados,
-  guardarArea,
+  edicaoDoCorpo,
   prepararEscrita,
   prepararLeitura,
   responderErroEventos,
@@ -71,8 +72,7 @@ export async function POST(request: Request) {
       );
     const dados = dadosDoCorpo(corpo);
     await conferirArquivosAnexados(dados.documentosNovos);
-    const item = await criarReuniao(dados);
-    await guardarArea(request, "reunioes", item, corpo);
+    const item = await criarReuniao(dados, await areaDoPedido(corpo));
     const detalhe = await obterReuniao(item.id, true);
     await sincronizarArquivosDoEvento({ documentos: detalhe.documentos });
     return Response.json({ item }, { status: 201 });
@@ -114,8 +114,12 @@ export async function PUT(request: Request) {
     const anterior = await obterReuniao(registroId ?? 0, true);
     const dados = dadosDoCorpo(corpo);
     await conferirArquivosAnexados(dados.documentosNovos);
-    const item = await atualizarReuniao(registroId, dados);
-    await guardarArea(request, "reunioes", item, corpo);
+    const item = await atualizarReuniao(
+      registroId,
+      dados,
+      edicaoDoCorpo(corpo),
+      await areaDoPedido(corpo),
+    );
     const atual = await obterReuniao(registroId ?? 0, true);
     await sincronizarArquivosDoEvento(
       { documentos: anterior.documentos },

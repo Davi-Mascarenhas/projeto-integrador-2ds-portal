@@ -29,7 +29,13 @@ import {
   normalizarTurno,
   prefixarSlugNumerico,
 } from "./normalizacao";
-import { normalizarNomeTurma, padraoTurmaInterclasse } from "./interclasse-utilitarios";
+import {
+  maiorPlacarVence,
+  placarObrigatorio,
+  normalizarNomeTurma,
+  padraoTurmaInterclasse,
+  tipoDaVitoria,
+} from "./interclasse-utilitarios";
 
 export class ErroEventos extends Error {
   status: number;
@@ -249,7 +255,87 @@ export function validarFase(valor: unknown) {
   };
 }
 
-export function validarPartida(valor: unknown) {
+type ResultadoRecebido = {
+  situacao: SituacaoPartida;
+  formaVitoria: string;
+  participanteAId: number | null;
+  participanteBId: number | null;
+  vencedorId: number | null;
+  placarA: number | null;
+  placarB: number | null;
+  modalidade?: string;
+};
+
+// aplica a mesma regra de resultado em todos os caminhos que encerram um jogo
+export function conferirResultado(dados: ResultadoRecebido): { vencedorId: number | null } {
+  const { situacao, vencedorId, participanteAId, participanteBId, placarA, placarB } = dados;
+  const encerrada = situacao === "encerrada" || situacao === "wo";
+  if (!encerrada) {
+    if (vencedorId)
+      throw new ErroEventos("Encerre a partida para informar o vencedor, ou deixe-o em branco.");
+    return { vencedorId: null };
+  }
+  if (!vencedorId)
+    throw new ErroEventos(
+      situacao === "wo"
+        ? "Escolha o vencedor da partida por W.O."
+        : "Escolha o vencedor para encerrar a partida.",
+    );
+  if (vencedorId !== participanteAId && vencedorId !== participanteBId)
+    throw new ErroEventos("O vencedor precisa participar da partida.");
+  const tipo = tipoDaVitoria(dados.formaVitoria);
+  const duasTurmas = Boolean(participanteAId && participanteBId);
+  if (situacao === "wo" && tipo === "folga")
+    throw new ErroEventos(
+      "A situação Vitória por W.O. não combina com a forma Folga. Se a outra turma não compareceu, escreva W.O. na forma da vitória. Se o jogo tem uma turma só, escolha a situação Encerrada.",
+    );
+  if (situacao === "encerrada" && tipo === "wo")
+    throw new ErroEventos(
+      "Para registrar o W.O., escolha a situação Vitória por W.O. Se houve jogo, corrija a forma da vitória.",
+    );
+  if (situacao === "encerrada" && tipo === "folga") {
+    if (duasTurmas)
+      throw new ErroEventos(
+        "A folga vale para um jogo com uma turma só. Se a outra turma não compareceu, escolha W.O.",
+      );
+    if (placarA !== null || placarB !== null)
+      throw new ErroEventos("A folga não tem placar. Deixe o placar em branco.");
+    return { vencedorId };
+  }
+  if (!duasTurmas)
+    throw new ErroEventos("Aguarde a definição das duas turmas antes de encerrar o jogo.");
+  if (situacao === "wo") return { vencedorId };
+  const modalidade = dados.modalidade ?? "";
+  const faltaMotivo = "Escreva o motivo depois de “Decisão da organização:”.";
+  if (placarA === null || placarB === null) {
+    // uma decisão ou um sorteio pode encerrar o jogo antes de haver placar
+    const semJogo =
+      placarA === null && placarB === null && (tipo === "decisao" || tipo === "criterio");
+    if (!placarObrigatorio(modalidade) || semJogo) return { vencedorId };
+    if (tipo === "incompleta" && placarA === placarB) throw new ErroEventos(faltaMotivo);
+    throw new ErroEventos("Informe os dois placares ou escolha vitória por W.O.");
+  }
+  const outroCaso = "Para um caso fora da lista, escreva “Decisão da organização: …”.";
+  if (placarA === placarB) {
+    if (tipo === "incompleta") throw new ErroEventos(faltaMotivo);
+    if (tipo === "placar")
+      throw new ErroEventos(
+        `O placar terminou em empate. Escreva na forma da vitória como ele foi decidido, por exemplo Pênaltis, Prorrogação ou Sorteio. ${outroCaso}`,
+      );
+    return { vencedorId };
+  }
+  const maior = placarA > placarB ? participanteAId : participanteBId;
+  if (maiorPlacarVence(modalidade) && vencedorId !== maior && tipo !== "decisao") {
+    if (tipo === "incompleta") throw new ErroEventos(faltaMotivo);
+    throw new ErroEventos(
+      `O placar dá a vitória à outra turma. Corrija o placar ou o vencedor. Se quem fez menos avançou, escreva o motivo na forma da vitória, por exemplo Desclassificação, Desistência ou Regulamento. ${outroCaso}`,
+    );
+  }
+  return { vencedorId };
+}
+
+// o resultado antigo só passa pela regra atual quando for gravado de novo
+export function validarPartida(valor: unknown, conferirVencedor = true) {
   const dados = objetoRecebido(valor);
   const participanteAId = idOpcional(dados.participanteAId, "participante A");
   const participanteBId = idOpcional(dados.participanteBId, "participante B");
@@ -257,7 +343,12 @@ export function validarPartida(valor: unknown) {
     throw new ErroEventos("Uma equipe não pode jogar contra ela mesma.");
   }
   const vencedorId = idOpcional(dados.vencedorId, "vencedor");
-  if (vencedorId && vencedorId !== participanteAId && vencedorId !== participanteBId) {
+  if (
+    conferirVencedor &&
+    vencedorId &&
+    vencedorId !== participanteAId &&
+    vencedorId !== participanteBId
+  ) {
     throw new ErroEventos("O vencedor precisa participar da partida.");
   }
   const situacao = enumValor(
@@ -266,9 +357,9 @@ export function validarPartida(valor: unknown) {
     "situação da partida",
   ) as SituacaoPartida;
   const formaVitoria = texto(dados.formaVitoria, 160);
-  if (situacao === "wo" && !vencedorId)
+  if (conferirVencedor && situacao === "wo" && !vencedorId)
     throw new ErroEventos("Escolha o vencedor da partida por W.O.");
-  if ((situacao === "encerrada" || situacao === "wo") && !vencedorId) {
+  if (conferirVencedor && situacao === "encerrada" && !vencedorId) {
     throw new ErroEventos("Escolha o vencedor para encerrar a partida.");
   }
   const proximaPosicao = texto(dados.proximaPosicao, 1).toLowerCase();

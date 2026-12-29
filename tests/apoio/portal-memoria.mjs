@@ -22,6 +22,7 @@ export async function abrirPortalMemoria({ variaveis = {}, assets = false, entra
   const sqlite = new DatabaseSync(":memory:");
   if (entrar) await migrar(sqlite);
   const preparar = (sql, valores = []) => ({
+    sql,
     bind: (...recebidos) => preparar(sql, recebidos),
     async first(coluna) {
       const linha = sqlite.prepare(sql).get(...valores) ?? null;
@@ -158,10 +159,25 @@ export async function abrirPortalMemoria({ variaveis = {}, assets = false, entra
   const cookies = new Map();
   // a hospedagem só atende por https
   const endereco = `${ambiente.AMBIENTE === "producao" ? "https" : "http"}://localhost`;
+  // como na tela, a edição leva a versão atual quando o teste não informa outra
+  function comVersao(caminho, corpo) {
+    const recurso = caminho.match(/^\/api\/(eventos|reunioes|interclasses)$/)?.[1];
+    if (!recurso || Object.hasOwn(corpo, "versao")) return corpo;
+    const jogo =
+      ["registrar_resultado", "atualizar_jogo"].includes(corpo.acao) ||
+      corpo.entidade === "partidas";
+    if (recurso === "interclasses" ? !jogo : corpo.acao || corpo.entidade) return corpo;
+    const tabela = { eventos: "eventos_internos", reunioes: "reunioes" }[recurso] ?? "partidas";
+    const versao = sqlite
+      .prepare(`SELECT versao FROM ${tabela} WHERE id = ?`)
+      .get(Number(corpo.partidaId ?? corpo.id) || 0)?.versao;
+    return versao ? { ...corpo, versao } : corpo;
+  }
   async function chamar(
     caminho,
     { method = "GET", corpo, formulario, arquivo, jar = cookies, esperado = 200 } = {},
   ) {
+    if (corpo && method === "PUT") corpo = comVersao(caminho, corpo);
     const headers = {
       origin: endereco,
       cookie: [...jar].map(([chave, valor]) => `${chave}=${valor}`).join("; "),

@@ -303,6 +303,7 @@ export const cargasIniciais = sqliteTable("cargas_iniciais", {
 export const eventosInternos = sqliteTable(
   "eventos_internos",
   {
+    versao: integer("versao").notNull().default(1),
     diaTodo: integer("dia_todo", { mode: "boolean" }).notNull().default(false),
     areaResponsavel: text("area_responsavel").notNull().default("geral"),
     id: integer("id").primaryKey({ autoIncrement: true }),
@@ -511,6 +512,7 @@ export const fasesCampeonato = sqliteTable(
 export const partidas = sqliteTable(
   "partidas",
   {
+    versao: integer("versao").notNull().default(1),
     id: integer("id").primaryKey({ autoIncrement: true }),
     campeonatoId: integer("campeonato_id")
       .notNull()
@@ -736,6 +738,7 @@ export const representantes = sqliteTable(
 export const reunioes = sqliteTable(
   "reunioes",
   {
+    versao: integer("versao").notNull().default(1),
     membrosGecepJson: text("membros_gecep_json").notNull().default("[]"),
     areaResponsavel: text("area_responsavel").notNull().default("geral"),
     id: integer("id").primaryKey({ autoIncrement: true }),
