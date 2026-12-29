@@ -100,6 +100,8 @@ Uma rota nova do painel precisa dessa conferência e da conferência de origem n
 
 - O cookie `gecep_sessao` é assinado com `SESSION_SECRET` e vale 8 horas. Ele depende da conta e da entrada registrada: trocar a senha, revogar a conta ou sair encerra a sessão
 - O cookie `gecep_navegador` identifica o navegador para os limites
+- O cookie `gecep_login_tentativa` guarda por 60 segundos o login de uma entrada recusada, para preencher o campo de novo. A senha não é guardada
+- Um cookie novo precisa ser citado em `app/privacidade/page.tsx`
 - As senhas são guardadas com um cálculo próprio para senhas, nunca em texto
 - `ADMIN_LOGIN` e `ADMIN_PASSWORD` criam o primeiro acesso em um banco vazio
 - Em produção, `LIMITE_LOGIN` soma um limite da Cloudflare aos limites guardados no banco

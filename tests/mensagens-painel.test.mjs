@@ -227,6 +227,24 @@ test("a página de privacidade abre pelo rodapé e antes do envio", async () => 
   }
 });
 
+// lista os nomes usados onde o código cria um cookie
+async function cookiesDoCodigo() {
+  const arquivos = [];
+  for (const pasta of ["app", "worker", "db"])
+    for (const nome of await readdir(new URL(`../${pasta}/`, import.meta.url), { recursive: true }))
+      if (/\.tsx?$/.test(nome))
+        arquivos.push(await readFile(new URL(`../${pasta}/${nome}`, import.meta.url), "utf8"));
+  const codigo = arquivos.join("\n");
+  const criacao =
+    /cookies(?:\(\)\))?\s*\.set\(\s*([^,\s]+)|["'`]set-cookie["'`]\s*,\s*["'`]([^=]+)=|document\.cookie\s*=\s*["'`]([^=]+)=/gi;
+  const nomes = [...codigo.matchAll(criacao)].map((achado) => {
+    const nome = (achado[1] ?? achado[2] ?? achado[3]).replace(/^\$\{|\}$/g, "");
+    if (/^["'`]/.test(nome)) return nome.slice(1, -1);
+    return codigo.match(new RegExp(`const ${nome} = "([^"]+)"`))?.[1] ?? nome;
+  });
+  return [...new Set(nomes)].sort();
+}
+
 test("o texto de privacidade corresponde ao que o portal guarda", async () => {
   const portal = await abrirPortalMemoria();
   try {
@@ -285,6 +303,22 @@ test("o texto de privacidade corresponde ao que o portal guarda", async () => {
     });
     assert.match(cookieDe(entrada, "gecep_sessao"), /Max-Age=28800/);
     assert.match(texto, /gecep_sessao[^.]*\. Vale por até oito horas/);
+
+    // a entrada recusada guarda só o login e por pouco tempo
+    const recusada = await portal.chamar("/api/login", {
+      method: "POST",
+      jar: new Map(),
+      esperado: 303,
+      formulario: { login: "admin", senha: "senha.errada.ficticia", geral: "1", returnTo: "/painel" },
+    });
+    assert.match(cookieDe(recusada, "gecep_login_tentativa"), /^gecep_login_tentativa=admin;.*Max-Age=60/);
+    assert.match(texto, /gecep_login_tentativa[^.]*\.[^.]*sem a senha[^.]*\. Vale por 60 segundos/);
+
+    // todo cookie criado no código precisa aparecer na página
+    const criados = await cookiesDoCodigo();
+    for (const nome of criados) assert.ok(texto.includes(nome), `a página não cita ${nome}`);
+    assert.equal(criados.length, 3);
+    assert.match(texto, /O portal cria três e/);
 
     // os cargos citados são os que leem as mensagens sem uma liberação extra
     const { cargosPainel, podeAcessar } = await import("../app/lib/cargos.ts");

@@ -99,7 +99,7 @@ export default function PaginaPrivacidade() {
 
         <Assunto titulo="Cookies e limites de envio">
           <p>
-            Cookie é um pequeno registro que fica no seu navegador. O portal cria dois e não usa
+            Cookie é um pequeno registro que fica no seu navegador. O portal cria três e não usa
             cookies de propaganda nem de contagem de visitas.
           </p>
           <p>
@@ -110,6 +110,11 @@ export default function PaginaPrivacidade() {
           <p>
             <strong>gecep_sessao</strong> só existe para quem entra no painel da gestão. Vale por
             até oito horas.
+          </p>
+          <p>
+            <strong>gecep_login_tentativa</strong> só aparece quando a entrada no painel não é
+            aceita. Ele guarda o login digitado, sem a senha, para preencher o campo de novo. Vale
+            por 60 segundos.
           </p>
           <p>
             Cada navegador pode enviar até três mensagens por hora. O portal também conta os envios
